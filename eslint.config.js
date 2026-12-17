@@ -23,6 +23,39 @@ export default tseslint.config(
     },
   },
   {
+    files: ['src/**/*.{ts,tsx}'],
+    ignores: ['src/constants/storageKeys.ts', 'src/**/*.test.{ts,tsx}'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector:
+            "CallExpression[callee.property.name=/^(getItem|setItem|removeItem)$/][callee.object.name=/^(localStorage|sessionStorage)$/][arguments.0.type=/^(Literal|TemplateLiteral)$/]",
+          message:
+            'Define browser storage keys in src/constants/storageKeys.ts instead of passing inline literals.',
+        },
+        {
+          selector:
+            "CallExpression[callee.property.name=/^(getItem|setItem|removeItem)$/][callee.object.property.name=/^(localStorage|sessionStorage)$/][arguments.0.type=/^(Literal|TemplateLiteral)$/]",
+          message:
+            'Define browser storage keys in src/constants/storageKeys.ts instead of passing inline literals.',
+        },
+      ],
+    },
+  },
+  {
+    files: ['vite.config.ts', 'vite-plugin-vision-proxy.ts', 'scripts/**/*.mjs'],
+    languageOptions: {
+      globals: {
+        ...globals.node,
+      },
+    },
+    rules: {
+      'react-hooks/rules-of-hooks': 'off',
+      'react-refresh/only-export-components': 'off',
+    },
+  },
+  {
     files: ['playwright.config.ts', 'e2e/**/*.ts'],
     languageOptions: {
       globals: {

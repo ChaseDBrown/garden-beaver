@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { VISION_SETTINGS_STORAGE_KEY } from '../constants/storageKeys';
 import type { SiteBase } from '../types/domain';
 import {
   buildOfflineFixtureExtraction,
@@ -8,6 +9,8 @@ import {
   type VisionProviderMode,
   type VisionSitePhotoInput,
 } from './visionProviders';
+
+export { VISION_SETTINGS_STORAGE_KEY };
 
 export const PointSchema = z.object({
   x: z.number().finite(),
@@ -119,8 +122,6 @@ export interface VisionTestResult {
   latencyMs?: number;
   message: string;
 }
-
-export const VISION_SETTINGS_STORAGE_KEY = 'gardenbeaver.visionSettings.v1';
 
 const inMemorySettingsFallback = new Map<string, string>();
 
