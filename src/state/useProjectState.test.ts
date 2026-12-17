@@ -39,4 +39,47 @@ describe('sampleSite and useProjectState', () => {
     // SiteBase remains shared and unmodified across scenario switches
     expect(result.current.site.existingFeatures.length).toBe(INITIAL_SITE_BASE.existingFeatures.length);
   });
+
+  it('isolates Keep/Remove feature statuses and sunOverrides per Design Scenario while updating SiteBase heights', () => {
+    const { result } = renderHook(() => useProjectState());
+    const firstScenarioId = INITIAL_SCENARIOS[0]!.id;
+    const secondScenarioId = INITIAL_SCENARIOS[1]!.id;
+
+    expect(result.current.activeScenario.id).toBe(firstScenarioId);
+    expect(result.current.activeScenario.featureStatuses['front-red-maple']).toBe('Keep');
+
+    act(() => {
+      result.current.setFeatureStatus('front-red-maple', 'Remove');
+      result.current.addSunOverrideStroke({
+        id: 'stroke-1',
+        x: 20,
+        y: 80,
+        radiusFt: 6,
+        hours: 8,
+      });
+    });
+
+    expect(result.current.activeScenario.featureStatuses['front-red-maple']).toBe('Remove');
+    expect(result.current.activeScenario.sunOverrides).toHaveLength(1);
+    expect(result.current.site.existingFeatures.find((f) => f.id === 'front-red-maple')).toBeDefined();
+
+    // Switching to second scenario shows independent featureStatuses and sunOverrides
+    act(() => {
+      result.current.selectScenario(secondScenarioId);
+    });
+    expect(result.current.activeScenario.featureStatuses['front-red-maple']).toBe('Keep');
+    expect(result.current.activeScenario.sunOverrides).toHaveLength(0);
+
+    // Clearing overrides on first scenario does not affect others; height sliders update SiteBase
+    act(() => {
+      result.current.selectScenario(firstScenarioId);
+      result.current.clearSunOverrides();
+      result.current.setObstacleHeight('house-main', 30);
+      result.current.setFeatureHeight('front-red-maple', 40);
+    });
+
+    expect(result.current.activeScenario.sunOverrides).toHaveLength(0);
+    expect(result.current.site.obstacles.find((o) => o.id === 'house-main')?.heightFt).toBe(30);
+    expect(result.current.site.existingFeatures.find((f) => f.id === 'front-red-maple')?.heightFt).toBe(40);
+  });
 });

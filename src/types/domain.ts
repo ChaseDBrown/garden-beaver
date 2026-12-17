@@ -23,6 +23,8 @@ export type Steepness = 'Flat' | 'Gentle' | 'Moderate' | 'Steep';
 
 export type SunBand = 'Full Shade' | 'Part Shade' | 'Part Sun' | 'Full Sun';
 
+export type SunDisplayMode = 'continuous' | 'bands';
+
 export type FeatureStatus = 'Keep' | 'Remove';
 
 export type LightTransmission = 'Full Shade' | 'Dappled';
@@ -37,7 +39,7 @@ export type SunTimeframe =
   | 'september'
   | 'october';
 
-export type CanvasTool = 'select' | 'pan';
+export type CanvasTool = 'select' | 'pan' | 'sun-brush';
 
 export interface Point {
   /** Real-world feet east of the property's west origin. */
