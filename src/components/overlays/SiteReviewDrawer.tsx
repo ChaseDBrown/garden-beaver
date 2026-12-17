@@ -8,26 +8,35 @@ import {
   FileUp,
   Image as ImageIcon,
   MapPin,
+  Ruler,
   Trash2,
   X,
 } from 'lucide-react';
+import {
+  computeCalibrationMetrics,
+  deriveUsdaZoneFromLatitude,
+} from '../../engine/calibration';
 import { DEFAULT_DB_NAME, loadAssetBlob } from '../../services/persistence';
 import {
   processSurveyUpload,
   renderSurveyPdfPage,
   type RenderedSurveyPage,
 } from '../../services/surveyPdf';
-import type { PropertySurvey, SiteBase, SitePhoto } from '../../types/domain';
+import type { PropertySurvey, SiteBase, SitePhoto, UnitSystem } from '../../types/domain';
 import {
   compassHeadingToScreenHeading,
   estimateFovFromFocalLength35mm,
   gpsToPropertyPosition,
   parseSitePhotoExif,
 } from '../../utils/exif';
+import { formatLength } from '../../utils/units';
 
 export interface SiteReviewDrawerProps {
   site: SiteBase;
+  units?: UnitSystem;
   dbName?: string;
+  showCalibrationRuler?: boolean;
+  hasChipBar?: boolean;
   selectedPhotoId: string | null;
   onSelectPhoto: (photoId: string | null) => void;
   onSetSurvey: (survey: PropertySurvey | undefined) => void;
@@ -35,6 +44,18 @@ export interface SiteReviewDrawerProps {
   onAddPhotos: (photos: SitePhoto[]) => void;
   onRegisterAssetBlob: (assetId: string, blob: Blob) => Promise<string | undefined>;
   onRenderPdfPage?: (pdfAssetId: string, pageNumber: number) => Promise<RenderedSurveyPage>;
+  onToggleCalibrationRuler?: (visible: boolean) => void;
+  onChangeKnownDistance?: (knownDistanceFt: number) => void;
+  onApplyScaleCalibration?: () => void;
+  onSetNorthAngle?: (northAngleDeg: number) => void;
+  onUpdateSiteMeta?: (
+    patch: Partial<
+      Pick<
+        SiteBase,
+        'propertyName' | 'address' | 'latitude' | 'longitude' | 'usdaZone' | 'usdaSubzone'
+      >
+    >,
+  ) => void;
   onDone: () => void;
 }
 
@@ -51,7 +72,10 @@ function stripExtension(name: string): string {
 
 export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
   site,
+  units = 'imperial',
   dbName = DEFAULT_DB_NAME,
+  showCalibrationRuler = true,
+  hasChipBar = false,
   selectedPhotoId,
   onSelectPhoto,
   onSetSurvey,
@@ -59,6 +83,11 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
   onAddPhotos,
   onRegisterAssetBlob,
   onRenderPdfPage,
+  onToggleCalibrationRuler,
+  onChangeKnownDistance,
+  onApplyScaleCalibration,
+  onSetNorthAngle,
+  onUpdateSiteMeta,
   onDone,
 }) => {
   const surveyInputId = useId();
@@ -66,11 +95,24 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
   const pageSelectId = useId();
   const opacitySliderId = useId();
   const underlayToggleId = useId();
+  const rulerToggleId = useId();
+  const knownDistanceId = useId();
+  const northAngleId = useId();
+  const propertyNameId = useId();
+  const addressId = useId();
+  const latId = useId();
+  const lonId = useId();
+  const zoneId = useId();
+  const subzoneId = useId();
 
   const [busyMessage, setBusyMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const survey = site.propertySurvey;
+  const { measuredSpanFt, scaleFactor } = computeCalibrationMetrics(site.calibration);
+  const drawerClass = hasChipBar
+    ? 'floating-card left-popup site-review-drawer has-chip-bar'
+    : 'floating-card left-popup site-review-drawer';
 
   const handleSurveyFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -228,7 +270,7 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
 
   return (
     <section
-      className="floating-card left-popup site-review-drawer"
+      className={drawerClass}
       data-hud="site-review-drawer"
       aria-label="Site Review setup and media"
     >
@@ -433,6 +475,201 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
             );
           })}
         </ul>
+      </div>
+
+      {/* Scale Calibration & Compass North */}
+      <div className="drawer-section">
+        <div className="section-head">
+          <span className="section-label">
+            <Ruler size={12} aria-hidden="true" /> Scale &amp; Compass North
+          </span>
+        </div>
+
+        <label htmlFor={rulerToggleId} className="checkbox-label">
+          <input
+            id={rulerToggleId}
+            type="checkbox"
+            checked={showCalibrationRuler}
+            onChange={(e) => onToggleCalibrationRuler?.(e.target.checked)}
+          />
+          <span>Show 2-point calibration ruler</span>
+        </label>
+
+        <div className="metric-grid">
+          <div className="metric-box">
+            <span className="metric-label">Ruler Span</span>
+            <span className="metric-value mono-val">{formatLength(measuredSpanFt, units, 1)}</span>
+          </div>
+          <div className="metric-box">
+            <span className="metric-label">Scale Factor</span>
+            <span className="metric-value mono-val">{scaleFactor.toFixed(2)}×</span>
+          </div>
+        </div>
+
+        <div className="scenario-form-row">
+          <div className="control-row">
+            <label htmlFor={knownDistanceId} className="control-label">
+              Known Survey Distance (ft)
+            </label>
+            <input
+              id={knownDistanceId}
+              type="number"
+              min={1}
+              max={2000}
+              step={1}
+              value={site.calibration.knownDistanceFt}
+              onChange={(e) => {
+                const v = Number.parseFloat(e.target.value);
+                if (Number.isFinite(v) && v > 0) {
+                  onChangeKnownDistance?.(v);
+                }
+              }}
+            />
+          </div>
+          <button
+            type="button"
+            className="hud-btn primary"
+            disabled={Math.abs(scaleFactor - 1) <= 0.001}
+            onClick={() => onApplyScaleCalibration?.()}
+            title="Rescale Site Base geometry to match Known Survey Distance"
+          >
+            Apply Scale
+          </button>
+        </div>
+
+        <div className="control-row">
+          <div className="control-label-row">
+            <label htmlFor={northAngleId} className="control-label">
+              Compass North Rotation
+            </label>
+            <span className="mono-val control-val">{site.northAngleDeg}° CW</span>
+          </div>
+          <input
+            id={northAngleId}
+            type="range"
+            min={-180}
+            max={180}
+            step={1}
+            value={site.northAngleDeg}
+            onChange={(e) => onSetNorthAngle?.(Number.parseInt(e.target.value, 10))}
+          />
+        </div>
+      </div>
+
+      {/* Property Location & Derived USDA Hardiness Zone */}
+      <div className="drawer-section">
+        <div className="section-head">
+          <span className="section-label">Location &amp; USDA Zone</span>
+          <span className="zone-badge mono-val">
+            Z{site.usdaZone}
+            {site.usdaSubzone}
+          </span>
+        </div>
+
+        <div className="control-row">
+          <label htmlFor={propertyNameId} className="control-label">
+            Property Name
+          </label>
+          <input
+            id={propertyNameId}
+            type="text"
+            value={site.propertyName}
+            onChange={(e) => onUpdateSiteMeta?.({ propertyName: e.target.value })}
+          />
+        </div>
+
+        <div className="control-row">
+          <label htmlFor={addressId} className="control-label">
+            Property Address
+          </label>
+          <input
+            id={addressId}
+            type="text"
+            value={site.address}
+            onChange={(e) => onUpdateSiteMeta?.({ address: e.target.value })}
+          />
+        </div>
+
+        <div className="inline-inputs">
+          <div className="control-row">
+            <label htmlFor={latId} className="control-label">
+              Latitude (°N)
+            </label>
+            <input
+              id={latId}
+              type="number"
+              step={0.01}
+              value={site.latitude}
+              onChange={(e) => {
+                const lat = Number.parseFloat(e.target.value);
+                if (Number.isFinite(lat)) {
+                  const derived = deriveUsdaZoneFromLatitude(lat);
+                  onUpdateSiteMeta?.({
+                    latitude: lat,
+                    usdaZone: derived.usdaZone,
+                    usdaSubzone: derived.usdaSubzone,
+                  });
+                }
+              }}
+            />
+          </div>
+
+          <div className="control-row">
+            <label htmlFor={lonId} className="control-label">
+              Longitude (°E/W)
+            </label>
+            <input
+              id={lonId}
+              type="number"
+              step={0.01}
+              value={site.longitude}
+              onChange={(e) => {
+                const lon = Number.parseFloat(e.target.value);
+                if (Number.isFinite(lon)) {
+                  onUpdateSiteMeta?.({ longitude: lon });
+                }
+              }}
+            />
+          </div>
+        </div>
+
+        <div className="inline-inputs">
+          <div className="control-row">
+            <label htmlFor={zoneId} className="control-label">
+              USDA Zone
+            </label>
+            <input
+              id={zoneId}
+              type="number"
+              min={3}
+              max={11}
+              step={1}
+              value={site.usdaZone}
+              onChange={(e) => {
+                const z = Number.parseInt(e.target.value, 10);
+                if (Number.isFinite(z)) {
+                  onUpdateSiteMeta?.({ usdaZone: Math.max(3, Math.min(11, z)) });
+                }
+              }}
+            />
+          </div>
+
+          <div className="control-row">
+            <label htmlFor={subzoneId} className="control-label">
+              USDA Subzone
+            </label>
+            <select
+              id={subzoneId}
+              value={site.usdaSubzone}
+              onChange={(e) =>
+                onUpdateSiteMeta?.({ usdaSubzone: e.target.value as 'a' | 'b' })
+              }
+            >
+              <option value="a">a</option>
+              <option value="b">b</option>
+            </select>
+          </div>
+        </div>
       </div>
     </section>
   );

@@ -5,13 +5,14 @@ import { LeftRail } from './components/layout/LeftRail';
 import { StatusFooter } from './components/layout/StatusFooter';
 import { BedInspectorPopup } from './components/overlays/BedInspectorPopup';
 import { BottomDock } from './components/overlays/BottomDock';
+import { SiteFixtureInspector } from './components/overlays/SiteFixtureInspector';
 import { SitePhotoInspector } from './components/overlays/SitePhotoInspector';
 import { SiteReviewDrawer } from './components/overlays/SiteReviewDrawer';
 import { computeSiteBounds } from './engine/geometry';
 import { useAssetUrls } from './hooks/useAssetUrls';
 import { useCanvasViewport } from './hooks/useCanvasViewport';
 import { useProjectState } from './state/useProjectState';
-import type { Point } from './types/domain';
+import type { Point, SelectedSiteItem } from './types/domain';
 
 export function App(): React.ReactElement {
   const {
@@ -20,6 +21,7 @@ export function App(): React.ReactElement {
     activeScenario,
     selectedBed,
     selectedBedId,
+    selectedSiteItem,
     units,
     activeTab,
     siteReviewComplete,
@@ -37,6 +39,21 @@ export function App(): React.ReactElement {
     addSitePhotos,
     updateSitePhoto,
     deleteSitePhoto,
+    updateSiteMeta,
+    setNorthAngle,
+    moveCalibrationPoint,
+    setKnownDistance,
+    applyScaleCalibration,
+    moveLotVertex,
+    selectSiteItem,
+    updateObstacle,
+    deleteObstacle,
+    moveObstacleVertex,
+    insertObstacleVertex,
+    deleteObstacleVertex,
+    addExistingFeatureAt,
+    updateExistingFeature,
+    deleteExistingFeature,
     toggleUnits,
     setActiveTab,
     toggleSnapToGrid,
@@ -67,10 +84,25 @@ export function App(): React.ReactElement {
   const [cursorWorld, setCursorWorld] = useState<Point | null>(null);
   const [selectedPhotoId, setSelectedPhotoId] = useState<string | null>(null);
   const [activeVertexIndex, setActiveVertexIndex] = useState<number | null>(null);
+  const [showCalibrationRuler, setShowCalibrationRuler] = useState(true);
 
   const handleSelectBed = (bedId: string | null) => {
     selectBed(bedId);
     setActiveVertexIndex(null);
+  };
+
+  const handleSelectPhoto = (photoId: string | null) => {
+    if (photoId) {
+      selectSiteItem(null);
+    }
+    setSelectedPhotoId(photoId);
+  };
+
+  const handleSelectSiteItem = (item: SelectedSiteItem | null) => {
+    if (item) {
+      setSelectedPhotoId(null);
+    }
+    selectSiteItem(item);
   };
 
   // Clear photo selection when leaving Site Review or if selected photo is removed
@@ -98,6 +130,10 @@ export function App(): React.ReactElement {
   const selectedPhotoUrl = selectedPhoto?.assetId
     ? assetRegistry.urls[selectedPhoto.assetId]
     : undefined;
+
+  const hasSiteReviewChipBar =
+    activeTab === 'site-review' &&
+    (canvasTool === 'draw-obstacle' || canvasTool === 'add-existing');
 
   return (
     <div className="app-shell">
@@ -149,9 +185,19 @@ export function App(): React.ReactElement {
             canvasTool={canvasTool}
             viewport={viewport}
             surveyAssetUrl={surveyAssetUrl}
+            showCalibrationRuler={showCalibrationRuler}
             selectedPhotoId={selectedPhotoId}
-            onSelectPhoto={setSelectedPhotoId}
+            onSelectPhoto={handleSelectPhoto}
             onUpdatePhoto={updateSitePhoto}
+            selectedSiteItem={selectedSiteItem}
+            onSelectSiteItem={handleSelectSiteItem}
+            onMoveCalibrationPoint={moveCalibrationPoint}
+            onMoveLotVertex={moveLotVertex}
+            onMoveObstacleVertex={moveObstacleVertex}
+            onInsertObstacleVertex={insertObstacleVertex}
+            onDeleteObstacleVertex={deleteObstacleVertex}
+            onMoveExistingFeature={(id, pt) => updateExistingFeature(id, { center: pt })}
+            onAddExistingFeatureAt={addExistingFeatureAt}
             selectedBedId={selectedBedId}
             activeVertexIndex={activeVertexIndex}
             draftPoints={draftPoints}
@@ -172,31 +218,57 @@ export function App(): React.ReactElement {
           {activeTab === 'site-review' && (
             <SiteReviewDrawer
               site={site}
+              units={units}
+              showCalibrationRuler={showCalibrationRuler}
+              hasChipBar={hasSiteReviewChipBar}
               selectedPhotoId={selectedPhotoId}
-              onSelectPhoto={setSelectedPhotoId}
+              onSelectPhoto={handleSelectPhoto}
               onSetSurvey={setPropertySurvey}
               onUpdateSurvey={updatePropertySurvey}
               onAddPhotos={addSitePhotos}
               onRegisterAssetBlob={assetRegistry.registerAssetBlob}
+              onToggleCalibrationRuler={setShowCalibrationRuler}
+              onChangeKnownDistance={setKnownDistance}
+              onApplyScaleCalibration={() => applyScaleCalibration()}
+              onSetNorthAngle={setNorthAngle}
+              onUpdateSiteMeta={updateSiteMeta}
               onDone={() => {
                 setSiteReviewComplete(true);
+                selectSiteItem(null);
+                setSelectedPhotoId(null);
                 setActiveTab('sun-beds');
               }}
             />
           )}
 
-          {activeTab === 'site-review' && selectedPhoto && (
+          {activeTab === 'site-review' && selectedPhoto && !selectedSiteItem && (
             <SitePhotoInspector
               photo={selectedPhoto}
               photoIndex={selectedPhotoIndex}
               photoUrl={selectedPhotoUrl}
               northAngleDeg={site.northAngleDeg}
+              hasChipBar={hasSiteReviewChipBar}
               onUpdatePhoto={updateSitePhoto}
               onDeletePhoto={(photoId) => {
                 deleteSitePhoto(photoId);
                 setSelectedPhotoId(null);
               }}
               onClose={() => setSelectedPhotoId(null)}
+            />
+          )}
+
+          {activeTab === 'site-review' && selectedSiteItem && !selectedPhoto && (
+            <SiteFixtureInspector
+              selectedItem={selectedSiteItem}
+              obstacles={site.obstacles}
+              existingFeatures={site.existingFeatures}
+              units={units}
+              hasChipBar={hasSiteReviewChipBar}
+              onUpdateObstacle={updateObstacle}
+              onDeleteObstacle={deleteObstacle}
+              onUpdateExisting={updateExistingFeature}
+              onDeleteExisting={deleteExistingFeature}
+              onClose={() => selectSiteItem(null)}
             />
           )}
 
@@ -229,8 +301,10 @@ export function App(): React.ReactElement {
             canvasTool={canvasTool}
             snapToGrid={snapToGrid}
             draftPointsCount={draftPoints.length}
+            showCalibrationRuler={showCalibrationRuler}
             onTogglePan={togglePanTool}
             onToggleSnap={toggleSnapToGrid}
+            onToggleCalibrationRuler={() => setShowCalibrationRuler((prev) => !prev)}
             onSetCanvasTool={setCanvasTool}
             onFinishDraft={finishDraft}
             onCancelDraft={cancelDraft}

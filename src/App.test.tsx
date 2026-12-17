@@ -220,4 +220,82 @@ describe('GardenBeaver App Shell and Calibrated Site Canvas', () => {
     expect(container.querySelector('[data-hud="inspector-popup"]')).not.toBeInTheDocument();
     expect(screen.queryByText('Garden Bed 5')).not.toBeInTheDocument();
   });
+
+  it('unlocks Site Base fixtures, scale ruler, North rotation, and custom colors in Site Review, then locks fixtures on Done', () => {
+    const { container } = render(<App />);
+
+    // Open Site Review via the quiet bottom-left rail button
+    fireEvent.click(screen.getByRole('button', { name: /Site/i }));
+    expect(container.querySelector('[data-layer="calibration-ruler"]')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Lot corner 1/i })).toBeInTheDocument();
+
+    // Rotate Compass North & edit Property Name + Latitude (deriving USDA Zone)
+    fireEvent.change(screen.getByLabelText(/Compass North Rotation/i), {
+      target: { value: '35' },
+    });
+    expect(within(container.querySelector('[data-hud="compass-rose"]')!).getByText('35°')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/Property Name/i), {
+      target: { value: '910 Cedar Lane' },
+    });
+    expect(within(container.querySelector('[data-hud="context-chip"]')!).getByText('910 Cedar Lane')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/Latitude/i), { target: { value: '44.98' } });
+    expect(within(container.querySelector('[data-hud="context-chip"]')!).getByText('Z5b')).toBeInTheDocument();
+
+    // Click Main Residence obstacle to open SiteFixtureInspector and customize its color
+    const houseGroup = container.querySelector('[data-obstacle-id="house-main"]')!;
+    fireEvent.pointerDown(houseGroup, { clientX: 200, clientY: 200 });
+    const inspector = container.querySelector('[data-hud="inspector-popup"]') as HTMLElement;
+    expect(inspector).toBeInTheDocument();
+    expect(within(inspector).getByText(/Edit Structure \/ Obstacle/i)).toBeInTheDocument();
+
+    fireEvent.click(within(inspector).getByRole('button', { name: /Set color to Charcoal/i }));
+    expect(screen.getByText('Main Residence (2-Story)')).toHaveAttribute('fill', '#ffffff');
+
+    // Clicking a Site Photo pin switches inspector-popup cleanly (mutual exclusion)
+    fireEvent.click(
+      screen.getByRole('button', { name: /Site Photo 1: Front Facade & Mature Maple/i }),
+    );
+    expect(container.querySelectorAll('[data-hud="inspector-popup"]')).toHaveLength(1);
+    expect(screen.getByLabelText(/Site notes/i)).toBeInTheDocument();
+
+    // Add a new structure (+ Structure) and an existing planting (+ Existing Plant)
+    const svg = container.querySelector('svg[data-canvas="site-svg"]')!;
+    fireEvent.click(screen.getByRole('button', { name: 'Add Structure' }));
+    fireEvent.pointerDown(svg, { clientX: 100, clientY: 100 });
+    fireEvent.pointerDown(svg, { clientX: 160, clientY: 100 });
+    fireEvent.pointerDown(svg, { clientX: 160, clientY: 150 });
+    fireEvent.click(screen.getByRole('button', { name: /^Finish$/i }));
+    expect(screen.getByText(/New Structure 9/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add Existing Plant' }));
+    fireEvent.pointerDown(svg, { clientX: 180, clientY: 180 });
+    expect(screen.getByText(/Existing Shrub 6/i)).toBeInTheDocument();
+
+    // Complete Site Review -> moves back to Sun & Beds, locks fixtures, keeps custom color
+    fireEvent.click(
+      within(container.querySelector('[data-hud="site-review-drawer"]')!).getByRole('button', {
+        name: /Done/i,
+      }),
+    );
+
+    expect(container.querySelector('[data-hud="site-review-drawer"]')).not.toBeInTheDocument();
+    expect(container.querySelector('[data-layer="calibration-ruler"]')).not.toBeInTheDocument();
+    expect(container.querySelector('[data-layer="obstacles"]')).toHaveAttribute(
+      'data-interactive',
+      'false',
+    );
+    expect(container.querySelector('[data-layer="existing-features"]')).toHaveAttribute(
+      'data-interactive',
+      'false',
+    );
+    expect(screen.getByText('Main Residence (2-Story)')).toHaveAttribute('fill', '#ffffff');
+
+    // Site button remains tucked in the bottom-left utility rail
+    const leftRail = container.querySelector('[data-hud="left-rail"]')!;
+    expect(
+      within(leftRail.querySelector('.rail-bottom')!).getByRole('button', { name: /Site/i }),
+    ).toBeInTheDocument();
+  });
 });

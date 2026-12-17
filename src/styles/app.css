@@ -330,11 +330,19 @@
   max-block-size: calc(100% - 138px);
 }
 
+.left-popup.has-chip-bar {
+  max-block-size: calc(100% - 180px);
+}
+
 .right-popup {
   top: 88px;
   right: 14px;
   inline-size: min(304px, calc(100% - 28px));
-  max-block-size: calc(100% - 148px);
+  max-block-size: calc(100% - 158px);
+}
+
+.right-popup.has-chip-bar {
+  max-block-size: calc(100% - 200px);
 }
 
 .card-header {
@@ -925,9 +933,54 @@ dialog::backdrop {
   right: 14px;
   width: 304px;
   max-inline-size: calc(100% - 28px);
-  max-block-size: calc(100% - 148px);
+  max-block-size: calc(100% - 158px);
   overflow-y: auto;
   z-index: 20;
+}
+
+.right-popup.has-chip-bar {
+  max-block-size: calc(100% - 200px);
+}
+
+.color-swatch-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.color-swatch-btn {
+  inline-size: 24px;
+  block-size: 24px;
+  min-inline-size: 24px;
+  min-block-size: 24px;
+  padding: 0;
+  border-radius: 999px;
+  border: 2px solid var(--border-strong);
+  cursor: pointer;
+}
+
+.color-swatch-btn.active {
+  border-color: var(--ink-primary);
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.color-picker-input {
+  inline-size: 28px;
+  block-size: 24px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  cursor: pointer;
+}
+
+.color-contrast-preview {
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  font-size: 0.6875rem;
+  font-weight: 700;
 }
 
 .popup-head {
@@ -1220,6 +1273,10 @@ dialog::backdrop {
   background: var(--accent-soft);
   border-color: rgba(184, 93, 59, 0.38);
   color: var(--accent-hover);
+}
+
+.dock-btn.primary {
+  color: var(--ink-primary);
 }
 
 .dock-sep {

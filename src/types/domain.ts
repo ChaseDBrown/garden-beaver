@@ -37,7 +37,17 @@ export type SunTimeframe =
   | 'september'
   | 'october';
 
-export type CanvasTool = 'select' | 'pan' | 'draw-bed' | 'draw-cutout';
+export type CanvasTool =
+  | 'select'
+  | 'pan'
+  | 'draw-bed'
+  | 'draw-cutout'
+  | 'draw-obstacle'
+  | 'add-existing';
+
+export type SelectedSiteItem =
+  | { kind: 'obstacle'; id: string }
+  | { kind: 'existing'; id: string };
 
 export interface Point {
   /** Real-world feet east of the property's west origin. */

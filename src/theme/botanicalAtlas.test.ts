@@ -3,6 +3,7 @@ import {
   BOTANICAL_ATLAS_THEME,
   EDITORIAL_FONTS,
   contrastRatio,
+  getReadableInkForFill,
   pickReadableInk,
 } from './botanicalAtlas';
 
@@ -30,6 +31,9 @@ describe('botanicalAtlas theme and contrast helpers', () => {
     expect(contrastRatio('#000000', '#ffffff')).toBeCloseTo(21, 3);
     expect(pickReadableInk('#efece2')).toBe('#1c3429');
     expect(pickReadableInk('#1c3429')).toBe('#ffffff');
+    expect(getReadableInkForFill('#545E5A')).toBe('#ffffff');
+    expect(getReadableInkForFill('#DFD9CB')).toBe('#1c3429');
+    expect(getReadableInkForFill('not-a-hex')).toBe('#1c3429');
   });
 
   it('provides stratum colors for all four canonical Vertical Strata', () => {
