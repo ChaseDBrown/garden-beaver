@@ -83,13 +83,13 @@ describe('visionProviders adapter request and response formatting', () => {
         mode: 'byok',
         byokProvider: 'gemini',
         apiKey: 'gem-key-456',
-        model: 'gemini-2.5-flash',
+        model: 'gemini-3.5-flash-lite',
       },
       surveyImage,
       sitePhotos,
     });
     expect(geminiReq.url).toBe(
-      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent',
     );
     expect(geminiReq.headers['x-goog-api-key']).toBe('gem-key-456');
     expect(
@@ -140,5 +140,67 @@ describe('visionProviders adapter request and response formatting', () => {
     });
     const lookupBody = lookupReq.body as { messages: Array<{ content: string }> };
     expect(lookupBody.messages[0]?.content).toMatch(/\bcode\b/i);
+  });
+
+  it('requests normalized-1000 coordinates when Property Survey is attached and filters Gemini thought parts', () => {
+    const withSurvey = formatProviderExtractRequest({
+      provider: {
+        mode: 'byok',
+        byokProvider: 'gemini',
+        apiKey: 'gem-key',
+        model: 'gemini-4-hydrogen',
+      },
+      surveyImage: {
+        id: 'survey-1',
+        label: 'Plat',
+        mimeType: 'image/png',
+        base64Data: 'QUJD',
+      },
+      siteContext: {
+        surveyWidthPx: 2000,
+        surveyHeightPx: 1500,
+      },
+    });
+    const gemBody = withSurvey.body as { contents: Array<{ parts: Array<{ text?: string }> }> };
+    const promptText = gemBody.contents[0]?.parts[0]?.text ?? '';
+    expect(promptText).toContain('normalized-1000');
+    expect(promptText).toContain('2000 × 1500 px');
+
+    const withoutSurvey = formatProviderExtractRequest({
+      provider: {
+        mode: 'byok',
+        byokProvider: 'gemini',
+        apiKey: 'gem-key',
+        model: 'gemini-3.5-flash-lite',
+      },
+      sitePhotos: [
+        {
+          id: 'p1',
+          label: 'Yard',
+          mimeType: 'image/jpeg',
+          base64Data: 'QUJD',
+        },
+      ],
+    });
+    const photoOnlyBody = withoutSurvey.body as {
+      contents: Array<{ parts: Array<{ text?: string }> }>;
+    };
+    expect(photoOnlyBody.contents[0]?.parts[0]?.text ?? '').toContain('"coordinateSpace": "feet"');
+
+    // Thinking parts (thought: true) must be excluded from extracted JSON
+    expect(
+      extractTextFromProviderResponse('gemini', {
+        candidates: [
+          {
+            content: {
+              parts: [
+                { thought: true, text: 'Let me think step by step...' },
+                { text: '{"lotWidthFt":75}' },
+              ],
+            },
+          },
+        ],
+      }),
+    ).toBe('{"lotWidthFt":75}');
   });
 });

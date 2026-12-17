@@ -174,7 +174,7 @@ describe('vite-plugin-vision-proxy companion middleware', () => {
         mode: 'byok',
         byokProvider: 'gemini',
         apiKey: 'gem-secret',
-        model: 'gemini-2.5-flash',
+        model: 'gemini-3.5-flash-lite',
       },
       surveyImage: {
         id: 'survey-1',
@@ -188,7 +188,7 @@ describe('vite-plugin-vision-proxy companion middleware', () => {
     expect(geminiResult.res.json()).toMatchObject({
       ok: true,
       provider: 'gemini',
-      model: 'gemini-2.5-flash',
+      model: 'gemini-3.5-flash-lite',
       rawText: '{"lotWidthFt":92}',
     });
   });

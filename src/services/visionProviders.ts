@@ -27,6 +27,8 @@ export interface VisionSiteContext {
   address?: string;
   lotWidthFt?: number;
   lotHeightFt?: number;
+  surveyWidthPx?: number;
+  surveyHeightPx?: number;
   sitePhotoIds?: Array<{ id: string; title: string }>;
 }
 
@@ -88,13 +90,27 @@ export function normalizeOpenAiEndpoint(rawUrl: string): {
   };
 }
 
-export function buildExtractionSystemPrompt(): string {
+export function buildExtractionSystemPrompt(hasSurvey = true): string {
+  const coordInstruction = hasSurvey
+    ? [
+        'Return all 2D point coordinates ("lotBoundary", "obstacles[*].points", "existingFeatures[*].center", "slopeZones[*].points", and "calibration.p1"/"calibration.p2") in normalized image coordinates 0..1000, where (0, 0) is the top-left corner of the Property Survey image and (1000, 1000) is the bottom-right corner.',
+        'Set "coordinateSpace": "normalized-1000".',
+        'Return linear dimensions ("lotWidthFt", "lotHeightFt", "calibration.knownDistanceFt", "heightFt", "canopyRadiusFt", "trunkRadiusFt") in real-world feet.',
+        'If the Property Survey shows a scale bar or a labeled property line dimension, place "calibration.p1" and "calibration.p2" on its endpoints (in 0..1000 coordinates) and put its real-world length in "calibration.knownDistanceFt".',
+      ].join(' ')
+    : [
+        'Set "coordinateSpace": "feet".',
+        'Return all 2D point coordinates ("lotBoundary", "obstacles[*].points", "existingFeatures[*].center", "slopeZones[*].points", and "calibration.p1"/"calibration.p2") in real-world feet with origin top-left.',
+      ].join(' ');
+
   return [
     'You are an architectural landscape site analyst for GardenBeaver.',
     'Analyze the uploaded Property Survey and any supporting Site Photos.',
     'Strip extraneous survey clutter such as utility easements, setback lines, surveyor stamps, metes-and-bounds bearings, and topographic contour labels—record their names in "strippedClutter".',
+    coordInstruction,
     'Return ONLY a single valid JSON object matching this schema:',
     '{',
+    '  "coordinateSpace"?: "normalized-1000" | "feet",',
     '  "propertyName"?: string,',
     '  "address"?: string,',
     '  "latitude"?: number,',
@@ -105,7 +121,7 @@ export function buildExtractionSystemPrompt(): string {
     '  "lotHeightFt": number > 0,',
     '  "northAngleDeg": number (-180..360, clockwise from top of survey),',
     '  "calibration"?: { "p1": {"x": number, "y": number}, "p2": {"x": number, "y": number}, "knownDistanceFt": number > 0 },',
-    '  "lotBoundary": [{"x": number, "y": number}, ...] (>= 3 points in feet, origin top-left),',
+    '  "lotBoundary": [{"x": number, "y": number}, ...] (>= 3 points),',
     '  "obstacles": [{ "id"?: string, "name": string, "kind": "house"|"porch"|"hardscape"|"fence", "points": [{"x":number,"y":number},...], "heightFt": number >= 0, "castsShadow"?: boolean, "isFoundation"?: boolean, "isHardscape"?: boolean }],',
     '  "existingFeatures": [{ "id"?: string, "name": string, "kind": "tree"|"shrub"|"perennial"|"existing-bed", "stratum": "Groundcover"|"Perennial"|"Shrub"|"Tree", "center": {"x":number,"y":number}, "canopyRadiusFt": number > 0, "trunkRadiusFt": number >= 0, "heightFt": number > 0, "transmission": "Full Shade"|"Dappled", "sourcePhotoId"?: string, "notes"?: string }],',
     '  "slopeZones": [{ "id"?: string, "name": string, "points": [{"x":number,"y":number},...], "steepness": "Flat"|"Gentle"|"Moderate"|"Steep", "drainage": "Dry"|"Average"|"Wet", "flowAngleDeg": number, "notes"?: string }],',
@@ -124,6 +140,11 @@ export function buildExtractionUserPrompt(
   }
   if (siteContext?.address) {
     lines.push(`Current address hint: ${siteContext.address}`);
+  }
+  if (siteContext?.surveyWidthPx && siteContext?.surveyHeightPx) {
+    lines.push(
+      `Property Survey image dimensions: ${siteContext.surveyWidthPx} × ${siteContext.surveyHeightPx} px.`,
+    );
   }
   if (siteContext?.lotWidthFt && siteContext?.lotHeightFt) {
     lines.push(
@@ -292,7 +313,7 @@ export function formatProviderExtractRequest(
     throw new Error('Offline fixture provider runs locally without an upstream HTTP request.');
   }
 
-  const systemPrompt = buildExtractionSystemPrompt();
+  const systemPrompt = buildExtractionSystemPrompt(Boolean(payload.surveyImage));
   const userPrompt = buildExtractionUserPrompt(payload.siteContext, payload.sitePhotos);
   const images = collectAllImages(payload);
   return formatMultimodalRequest(payload.provider, systemPrompt, userPrompt, images);
@@ -411,11 +432,11 @@ export function extractTextFromProviderResponse(
       const parts = content?.parts;
       if (Array.isArray(parts)) {
         const text = parts
-          .map((p) =>
-            p && typeof p === 'object' && typeof (p as Record<string, unknown>).text === 'string'
-              ? ((p as Record<string, unknown>).text as string)
-              : '',
+          .filter(
+            (p): p is Record<string, unknown> =>
+              Boolean(p) && typeof p === 'object' && (p as Record<string, unknown>).thought !== true,
           )
+          .map((p) => (typeof p.text === 'string' ? p.text : ''))
           .join('');
         if (text) return text;
       }
@@ -450,6 +471,7 @@ export function buildOfflineFixtureExtraction(
   const photo3Id = photos[2]?.id ?? photos[0]?.id ?? 'photo-3';
 
   return {
+    coordinateSpace: 'feet',
     propertyName: siteContext?.propertyName?.trim() || '742 Maplewood Residence (Survey Extracted)',
     address: siteContext?.address?.trim() || '742 Maplewood Dr, Raleigh, NC 27607',
     latitude: 35.78,

@@ -4,6 +4,7 @@ import {
   estimateFovFromFocalLength35mm,
   gpsToPropertyPosition,
   parseSitePhotoExif,
+  spreadOverlappingPinPosition,
 } from './exif';
 
 /**
@@ -17,6 +18,7 @@ function buildExifJpeg(opts: {
   lonRef?: 'E' | 'W';
   imgDirectionDeg?: number;
   imgDirectionRef?: 'T' | 'M';
+  orientation?: number;
 }): Uint8Array {
   // Build TIFF payload in a 512-byte buffer (little-endian 'II')
   const tiff = new Uint8Array(512);
@@ -30,11 +32,19 @@ function buildExifJpeg(opts: {
   view.setUint32(4, 8, true); // IFD0 starts at offset 8
   cursor = 8;
 
-  // IFD0: 1 entry (GPSInfoIFDPointer = 0x8825)
-  const gpsIfdOffset = 8 + 2 + 12 + 4; // 26
-  view.setUint16(cursor, 1, true);
+  const hasOrientation = opts.orientation !== undefined;
+  const ifd0Count = hasOrientation ? 2 : 1;
+  const gpsIfdOffset = 8 + 2 + ifd0Count * 12 + 4;
+  view.setUint16(cursor, ifd0Count, true);
   cursor += 2;
-  view.setUint16(cursor, 0x8825, true);
+  if (hasOrientation) {
+    view.setUint16(cursor, 0x0112, true); // Orientation
+    view.setUint16(cursor + 2, 3, true); // SHORT
+    view.setUint32(cursor + 4, 1, true);
+    view.setUint16(cursor + 8, opts.orientation!, true);
+    cursor += 12;
+  }
+  view.setUint16(cursor, 0x8825, true); // GPSInfoIFDPointer
   view.setUint16(cursor + 2, 4, true); // LONG
   view.setUint32(cursor + 4, 1, true);
   view.setUint32(cursor + 8, gpsIfdOffset, true);
@@ -239,5 +249,18 @@ describe('EXIF parsing and property coordinate mapping', () => {
     expect(estimateFovFromFocalLength35mm(26)).toBeGreaterThan(60);
     expect(estimateFovFromFocalLength35mm(50)).toBeCloseTo(39.6, 0);
     expect(estimateFovFromFocalLength35mm(undefined)).toBe(56);
+  });
+
+  it('extracts EXIF Orientation without falsely flagging exifDetected and spreads overlapping pins', async () => {
+    const rotatedNoGps = buildExifJpeg({ orientation: 6 });
+    const parsed = await parseSitePhotoExif(rotatedNoGps);
+    expect(parsed.orientation).toBe(6);
+    expect(parsed.exifDetected).toBe(false);
+
+    const occupied = [{ x: 4, y: 4 }];
+    const p2 = spreadOverlappingPinPosition({ x: 4, y: 4 }, occupied, 80, 100, 6);
+    expect(Math.hypot(p2.x - 4, p2.y - 4)).toBeGreaterThanOrEqual(5.9);
+    expect(p2.x).toBeGreaterThanOrEqual(4);
+    expect(p2.y).toBeGreaterThanOrEqual(4);
   });
 });

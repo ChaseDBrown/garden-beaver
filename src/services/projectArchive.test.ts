@@ -373,4 +373,35 @@ describe('.gardenbeaver ZIP Project Archive', () => {
     expect(imported.record.scenarios[0]?.featureHeightOverrides).toEqual({ 'front-red-maple': 42 });
     expect(imported.record.scenarios[1]?.obstacleHeightOverrides).toBeUndefined();
   });
+
+  it('round-trips SitePhoto manualPosition and exifClamped metadata', async () => {
+    const dbName = makeTestDbName('photo-meta');
+    const siteWithFlags = {
+      ...INITIAL_SITE_BASE,
+      sitePhotos: INITIAL_SITE_BASE.sitePhotos.map((p, idx) =>
+        idx === 0 ? { ...p, manualPosition: true, exifClamped: true } : p,
+      ),
+    };
+
+    const bytes = await exportProjectArchiveBytes(
+      {
+        site: siteWithFlags,
+        scenarios: INITIAL_SCENARIOS,
+        activeScenarioId: INITIAL_SCENARIOS[0]!.id,
+        customSpecies: [],
+        settings: {
+          units: 'imperial',
+          activeTab: 'site-review',
+          siteReviewComplete: false,
+          snapToGrid: true,
+          gridStepFt: 1,
+        },
+      },
+      { dbName },
+    );
+
+    const imported = await importProjectArchiveBytes(bytes, { dbName });
+    expect(imported.record.site.sitePhotos[0]?.manualPosition).toBe(true);
+    expect(imported.record.site.sitePhotos[0]?.exifClamped).toBe(true);
+  });
 });

@@ -43,8 +43,11 @@ export interface SiteCanvasProps {
   surveyComparisonMode?: SurveyComparisonMode;
   showCalibrationRuler?: boolean;
   selectedPhotoId?: string | null;
+  placingPhotoId?: string | null;
   onSelectPhoto?: (photoId: string | null) => void;
   onUpdatePhoto?: (photoId: string, patch: Partial<SitePhoto>) => void;
+  onPlacePhotoAt?: (photoId: string, pt: Point) => void;
+  onCancelPlacePhoto?: () => void;
   selectedSiteItem?: SelectedSiteItem | null;
   onSelectSiteItem?: (item: SelectedSiteItem | null) => void;
   onMoveCalibrationPoint?: (which: 'p1' | 'p2', pt: Point) => void;
@@ -135,8 +138,11 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
   surveyComparisonMode = 'overlay',
   showCalibrationRuler = true,
   selectedPhotoId = null,
+  placingPhotoId = null,
   onSelectPhoto,
   onUpdatePhoto,
+  onPlacePhotoAt,
+  onCancelPlacePhoto,
   selectedSiteItem = null,
   onSelectSiteItem,
   onMoveCalibrationPoint,
@@ -204,7 +210,9 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setDrag(null);
-        if (
+        if (placingPhotoId && onCancelPlacePhoto) {
+          onCancelPlacePhoto();
+        } else if (
           canvasTool === 'draw-bed' ||
           canvasTool === 'draw-cutout' ||
           canvasTool === 'draw-obstacle' ||
@@ -219,7 +227,7 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [armedSpecies, canvasTool, onCancelDraft, onDisarmSpecies]);
+  }, [armedSpecies, canvasTool, onCancelDraft, onCancelPlacePhoto, onDisarmSpecies, placingPhotoId]);
 
   const clampToLot = (pt: Point): Point => ({
     x: Math.round(Math.max(0, Math.min(site.lotWidthFt, pt.x)) * 10) / 10,
@@ -267,6 +275,14 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
       } else {
         onAddDraftPoint(snapped);
       }
+      return;
+    }
+
+    if (activeTab === 'site-review' && placingPhotoId && e.button === 0 && !wantsPan) {
+      e.preventDefault();
+      const rawWorld = viewport.clientToWorldPoint(e.clientX, e.clientY);
+      const snapped = snapPoint(rawWorld, snapToGrid, effectiveSnapStepFt);
+      onPlacePhotoAt?.(placingPhotoId, clampToLot(snapped));
       return;
     }
 
@@ -370,7 +386,11 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
     }
 
     if (drag?.type === 'photo-pin' && onUpdatePhoto) {
-      onUpdatePhoto(drag.photoId, { position: clampToLot(snapped) });
+      onUpdatePhoto(drag.photoId, {
+        position: clampToLot(snapped),
+        manualPosition: true,
+        exifClamped: false,
+      });
     } else if (drag?.type === 'plant-placement' && onMovePlacement) {
       const plantPt = snapPoint(rawWorld, snapToGrid, fineSnapStepFt);
       onMovePlacement(drag.placementId, plantPt);
@@ -487,6 +507,10 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
       : null;
 
   const isPanning = drag?.type === 'pan';
+  const containerWidthPx =
+    viewport.containerRef.current?.getBoundingClientRect().width || 1000;
+  const worldUnitsPerPixel = viewport.viewBox.width / Math.max(1, containerWidthPx);
+
   const svgClasses = [
     'site-svg',
     canvasTool === 'pan' ? 'pan-mode' : '',
@@ -514,6 +538,7 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
         onPointerLeave={handlePointerLeave}
+        style={placingPhotoId ? { cursor: 'crosshair' } : undefined}
       >
         <GridAndSurveyLayer
           lotBoundary={site.lotBoundary}
@@ -609,6 +634,7 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
           <SitePhotosLayer
             sitePhotos={site.sitePhotos}
             selectedPhotoId={selectedPhotoId}
+            worldUnitsPerPixel={worldUnitsPerPixel}
             onSelectPhoto={(photoId) => {
               onSelectSiteItem?.(null);
               onSelectPhoto?.(photoId);

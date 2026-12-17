@@ -1,6 +1,11 @@
 import { z } from 'zod';
 import { VISION_SETTINGS_STORAGE_KEY } from '../constants/storageKeys';
-import type { SiteBase } from '../types/domain';
+import type { Point, SiteBase } from '../types/domain';
+import {
+  DEFAULT_VISION_MAX_JSON_BYTES,
+  fitImagesToPayloadBudget,
+  HARD_VISION_MAX_JSON_BYTES,
+} from '../utils/imageProcessing';
 import {
   buildOfflineFixtureExtraction,
   type ByokProvider,
@@ -61,6 +66,7 @@ export const ExtractedSlopeZoneSchema = z.object({
 const LotBoundarySchema = z.array(PointSchema).min(3);
 
 export const VisionExtractionOutputSchema = z.object({
+  coordinateSpace: z.enum(['normalized-1000', 'feet']).optional(),
   propertyName: z.string().min(1).optional(),
   address: z.string().min(1).optional(),
   latitude: z.number().finite().min(-90).max(90).optional(),
@@ -88,11 +94,13 @@ export type ParseVisionExtractionResult =
       status: 'ok';
       data: VisionExtractionOutput;
       warnings: string[];
+      resizeNotice?: string;
     }
   | {
       status: 'partial';
       data: Partial<VisionExtractionOutput>;
       warnings: string[];
+      resizeNotice?: string;
     }
   | {
       status: 'error';
@@ -100,6 +108,7 @@ export type ParseVisionExtractionResult =
         | 'INVALID_JSON'
         | 'SCHEMA_VALIDATION_FAILED'
         | 'MISSING_MEDIA'
+        | 'PAYLOAD_TOO_LARGE'
         | 'PROXY_ERROR'
         | 'NETWORK_ERROR';
       message: string;
@@ -126,9 +135,35 @@ export interface VisionTestResult {
 const inMemorySettingsFallback = new Map<string, string>();
 
 export const DEFAULT_BYOK_MODELS: Record<ByokProvider, string> = {
-  gemini: 'gemini-2.5-flash',
+  gemini: 'gemini-3.5-flash-lite',
   openai: 'gpt-4.1-mini',
   anthropic: 'claude-sonnet-4-20250514',
+};
+
+export interface ByokModelPreset {
+  id: string;
+  label: string;
+}
+
+export const BYOK_MODEL_PRESETS: Partial<Record<ByokProvider, readonly ByokModelPreset[]>> = {
+  gemini: [
+    {
+      id: 'gemini-3.1-flash-lite',
+      label: 'Gemini 3.1 Flash-Lite — Lowest cost (previous gen)',
+    },
+    {
+      id: 'gemini-3.5-flash-lite',
+      label: 'Gemini 3.5 Flash-Lite — Default (fastest/low cost)',
+    },
+    {
+      id: 'gemini-3.6-flash',
+      label: 'Gemini 3.6 Flash — Balanced',
+    },
+    {
+      id: 'gemini-4-hydrogen',
+      label: 'Gemini 4 Hydrogen — Higher accuracy (thinking)',
+    },
+  ],
 };
 
 export function getDefaultVisionSettings(): VisionSettings {
@@ -218,10 +253,13 @@ export function loadVisionSettings(
             : defaults.byokApiKeys.anthropic,
       },
       byokModels: {
-        gemini:
-          typeof parsed.byokModels?.gemini === 'string' && parsed.byokModels.gemini.trim()
-            ? parsed.byokModels.gemini
-            : defaults.byokModels.gemini,
+        gemini: (() => {
+          const savedGemini = parsed.byokModels?.gemini?.trim();
+          if (!savedGemini || savedGemini === 'gemini-2.5-flash') {
+            return defaults.byokModels.gemini;
+          }
+          return savedGemini;
+        })(),
         openai:
           typeof parsed.byokModels?.openai === 'string' && parsed.byokModels.openai.trim()
             ? parsed.byokModels.openai
@@ -347,6 +385,7 @@ function recoverPartialExtraction(
   const scalarSchemas: Array<{
     key: keyof Pick<
       VisionExtractionOutput,
+      | 'coordinateSpace'
       | 'propertyName'
       | 'address'
       | 'latitude'
@@ -362,6 +401,7 @@ function recoverPartialExtraction(
     schema: z.ZodTypeAny;
     countsTowardSite: boolean;
   }> = [
+    { key: 'coordinateSpace', schema: z.enum(['normalized-1000', 'feet']), countsTowardSite: false },
     { key: 'propertyName', schema: z.string().min(1), countsTowardSite: true },
     { key: 'address', schema: z.string().min(1), countsTowardSite: true },
     { key: 'latitude', schema: z.number().finite().min(-90).max(90), countsTowardSite: true },
@@ -536,12 +576,185 @@ export async function testVisionProvider(
   }
 }
 
+function roundTenths(value: number): number {
+  return Math.round(value * 10) / 10;
+}
+
+function mapExtractionPoints(
+  data: Partial<VisionExtractionOutput>,
+  mapper: (pt: Point) => Point,
+): Partial<VisionExtractionOutput> {
+  return {
+    ...data,
+    ...(data.calibration
+      ? {
+          calibration: {
+            ...data.calibration,
+            p1: mapper(data.calibration.p1),
+            p2: mapper(data.calibration.p2),
+          },
+        }
+      : {}),
+    ...(data.lotBoundary
+      ? { lotBoundary: data.lotBoundary.map(mapper) }
+      : {}),
+    ...(data.obstacles
+      ? {
+          obstacles: data.obstacles.map((obs) => ({
+            ...obs,
+            points: obs.points.map(mapper),
+          })),
+        }
+      : {}),
+    ...(data.existingFeatures
+      ? {
+          existingFeatures: data.existingFeatures.map((feat) => ({
+            ...feat,
+            center: mapper(feat.center),
+          })),
+        }
+      : {}),
+    ...(data.slopeZones
+      ? {
+          slopeZones: data.slopeZones.map((zone) => ({
+            ...zone,
+            points: zone.points.map(mapper),
+          })),
+        }
+      : {}),
+  };
+}
+
+/**
+ * Converts normalized 0..1000 image coordinates (or applies extracted scale calibration)
+ * deterministically into real-world feet aligned with the Property Survey aspect ratio.
+ */
+export function resolveExtractionCoordinates(
+  data: Partial<VisionExtractionOutput>,
+  surveyDims?: { widthPx: number; heightPx: number },
+): { data: Partial<VisionExtractionOutput>; warnings: string[] } {
+  const warnings: string[] = [];
+  let resolved: Partial<VisionExtractionOutput> = { ...data };
+
+  const hasValidSurveyDims =
+    surveyDims !== undefined && surveyDims.widthPx > 0 && surveyDims.heightPx > 0;
+
+  if (resolved.coordinateSpace === 'normalized-1000' && hasValidSurveyDims) {
+    const { widthPx, heightPx } = surveyDims;
+    const toPx = (pt: Point): Point => ({
+      x: (pt.x / 1000) * widthPx,
+      y: (pt.y / 1000) * heightPx,
+    });
+
+    const pixelData = mapExtractionPoints(resolved, toPx);
+
+    let ftPerPx: number | undefined;
+    if (pixelData.calibration && pixelData.calibration.knownDistanceFt > 0) {
+      const spanPx = Math.hypot(
+        pixelData.calibration.p2.x - pixelData.calibration.p1.x,
+        pixelData.calibration.p2.y - pixelData.calibration.p1.y,
+      );
+      if (spanPx > 1) {
+        ftPerPx = pixelData.calibration.knownDistanceFt / spanPx;
+      }
+    }
+
+    if (ftPerPx === undefined && pixelData.lotWidthFt && pixelData.lotWidthFt > 0) {
+      if (pixelData.lotBoundary && pixelData.lotBoundary.length >= 3) {
+        const xs = pixelData.lotBoundary.map((p) => p.x);
+        const pxWidth = Math.max(...xs) - Math.min(...xs);
+        if (pxWidth > 1) {
+          ftPerPx = pixelData.lotWidthFt / pxWidth;
+        }
+      }
+      if (ftPerPx === undefined) {
+        ftPerPx = pixelData.lotWidthFt / widthPx;
+      }
+    }
+
+    if (ftPerPx === undefined && pixelData.lotHeightFt && pixelData.lotHeightFt > 0) {
+      ftPerPx = pixelData.lotHeightFt / heightPx;
+    }
+
+    if (ftPerPx === undefined || !Number.isFinite(ftPerPx) || ftPerPx <= 0) {
+      ftPerPx = 100 / Math.max(widthPx, heightPx);
+      warnings.push(
+        'Could not determine survey scale automatically — verify with the 2-point calibration ruler.',
+      );
+    }
+
+    resolved = {
+      ...mapExtractionPoints(pixelData, (px) => ({
+        x: roundTenths(px.x * ftPerPx!),
+        y: roundTenths(px.y * ftPerPx!),
+      })),
+      lotWidthFt: roundTenths(widthPx * ftPerPx),
+      lotHeightFt: roundTenths(heightPx * ftPerPx),
+      coordinateSpace: 'feet',
+    };
+  } else {
+    if (resolved.calibration && resolved.calibration.knownDistanceFt > 0) {
+      const span = Math.hypot(
+        resolved.calibration.p2.x - resolved.calibration.p1.x,
+        resolved.calibration.p2.y - resolved.calibration.p1.y,
+      );
+      if (span > 1e-3) {
+        const factor = resolved.calibration.knownDistanceFt / span;
+        if (Math.abs(factor - 1) > 0.02) {
+          resolved = {
+            ...mapExtractionPoints(resolved, (pt) => ({
+              x: roundTenths(pt.x * factor),
+              y: roundTenths(pt.y * factor),
+            })),
+            ...(resolved.lotWidthFt !== undefined
+              ? { lotWidthFt: roundTenths(resolved.lotWidthFt * factor) }
+              : {}),
+            ...(resolved.lotHeightFt !== undefined
+              ? { lotHeightFt: roundTenths(resolved.lotHeightFt * factor) }
+              : {}),
+          };
+        }
+      }
+    }
+
+    if (
+      resolved.lotBoundary &&
+      resolved.lotBoundary.length >= 3 &&
+      (resolved.lotWidthFt || resolved.lotHeightFt)
+    ) {
+      const maxX = Math.max(...resolved.lotBoundary.map((p) => p.x));
+      const maxY = Math.max(...resolved.lotBoundary.map((p) => p.y));
+      const maxDeclared = Math.max(resolved.lotWidthFt ?? 0, resolved.lotHeightFt ?? 0);
+      if (maxDeclared > 0 && Math.max(maxX, maxY) > maxDeclared * 1.5) {
+        warnings.push(
+          'Extracted boundary exceeds declared lot bounds — check the 2-point calibration ruler.',
+        );
+      }
+    }
+  }
+
+  const w = resolved.lotWidthFt;
+  const h = resolved.lotHeightFt;
+  if (
+    (w !== undefined && (w > 2000 || w < 5)) ||
+    (h !== undefined && (h > 2000 || h < 5))
+  ) {
+    warnings.push(
+      'Extracted dimensions look unusually large or small — verify with the 2-point calibration ruler.',
+    );
+  }
+
+  return { data: resolved, warnings };
+}
+
 export interface RunVisionExtractionInput {
   settings: VisionSettings;
   site: SiteBase;
   surveyBlob?: Blob | null;
   photoBlobs?: Record<string, Blob>;
   fetchImpl?: typeof fetch;
+  maxJsonBytes?: number;
+  hardMaxJsonBytes?: number;
 }
 
 export async function runVisionExtraction({
@@ -550,6 +763,8 @@ export async function runVisionExtraction({
   surveyBlob,
   photoBlobs = {},
   fetchImpl = globalThis.fetch,
+  maxJsonBytes = DEFAULT_VISION_MAX_JSON_BYTES,
+  hardMaxJsonBytes = HARD_VISION_MAX_JSON_BYTES,
 }: RunVisionExtractionInput): Promise<ParseVisionExtractionResult> {
   if (settings.mode === 'offline-fixture') {
     const fixture = buildOfflineFixtureExtraction({
@@ -557,24 +772,60 @@ export async function runVisionExtraction({
       address: site.address,
       lotWidthFt: site.lotWidthFt,
       lotHeightFt: site.lotHeightFt,
+      surveyWidthPx: site.propertySurvey?.widthPx,
+      surveyHeightPx: site.propertySurvey?.heightPx,
       sitePhotoIds: site.sitePhotos.map((p) => ({ id: p.id, title: p.title })),
     });
     return parseVisionExtractionResponse(fixture);
   }
 
+  const activePhotos = site.sitePhotos.flatMap((photo) => {
+    const blob = photo.assetId ? photoBlobs[photo.assetId] : undefined;
+    return blob ? [{ photo, blob }] : [];
+  });
+
+  if (!surveyBlob && activePhotos.length === 0) {
+    return {
+      status: 'error',
+      errorCode: 'MISSING_MEDIA',
+      message:
+        'Upload a Property Survey or Site Photo first, or switch Vision Provider Settings to Offline Fixture mode.',
+      warnings: [],
+    };
+  }
+
+  const fitted = await fitImagesToPayloadBudget({
+    surveyBlob: surveyBlob ?? null,
+    photoBlobs: activePhotos.map(({ photo, blob }) => ({ id: photo.id, blob })),
+    maxJsonBytes,
+    hardMaxJsonBytes,
+  });
+
+  if (fitted.exceedsHardLimit) {
+    const mb = (fitted.finalJsonBytes / (1024 * 1024)).toFixed(1);
+    return {
+      status: 'error',
+      errorCode: 'PAYLOAD_TOO_LARGE',
+      message: `Images still exceed the 25 MB upload limit after automatic resizing (~${mb} MB). Remove a few Site Photos and try again.`,
+      warnings: [],
+    };
+  }
+
+  const fittedPhotoMap = new Map(fitted.photoBlobs.map((entry) => [entry.id, entry.blob]));
+
   let surveyImage: VisionImageInput | undefined;
-  if (surveyBlob) {
+  if (fitted.surveyBlob) {
     surveyImage = {
       id: site.propertySurvey?.assetId ?? 'survey-upload',
       label: site.propertySurvey?.fileName ?? 'Property Survey',
-      mimeType: surveyBlob.type || site.propertySurvey?.mimeType || 'image/png',
-      base64Data: await blobToBase64(surveyBlob),
+      mimeType: fitted.surveyBlob.type || site.propertySurvey?.mimeType || 'image/png',
+      base64Data: await blobToBase64(fitted.surveyBlob),
     };
   }
 
   const sitePhotos: VisionSitePhotoInput[] = [];
-  for (const photo of site.sitePhotos) {
-    const blob = photo.assetId ? photoBlobs[photo.assetId] : undefined;
+  for (const { photo } of activePhotos) {
+    const blob = fittedPhotoMap.get(photo.id);
     if (!blob) continue;
     sitePhotos.push({
       id: photo.id,
@@ -587,15 +838,9 @@ export async function runVisionExtraction({
     });
   }
 
-  if (!surveyImage && sitePhotos.length === 0) {
-    return {
-      status: 'error',
-      errorCode: 'MISSING_MEDIA',
-      message:
-        'Upload a Property Survey or Site Photo first, or switch Vision Provider Settings to Offline Fixture mode.',
-      warnings: [],
-    };
-  }
+  const resizeNotice = fitted.wasResized
+    ? `Automatically resized ${fitted.resizedCount} image${fitted.resizedCount === 1 ? '' : 's'} to fit the 25 MB upload limit (${(fitted.finalJsonBytes / (1024 * 1024)).toFixed(1)} MB sent; originals preserved).`
+    : undefined;
 
   const provider = toProviderTargetConfig(settings);
   try {
@@ -611,6 +856,8 @@ export async function runVisionExtraction({
           address: site.address,
           lotWidthFt: site.lotWidthFt,
           lotHeightFt: site.lotHeightFt,
+          surveyWidthPx: site.propertySurvey?.widthPx,
+          surveyHeightPx: site.propertySurvey?.heightPx,
           sitePhotoIds: site.sitePhotos.map((p) => ({ id: p.id, title: p.title })),
         },
       }),
@@ -631,7 +878,32 @@ export async function runVisionExtraction({
       };
     }
 
-    return parseVisionExtractionResponse(json.rawText);
+    const parsed = parseVisionExtractionResponse(json.rawText);
+    if (parsed.status === 'error') {
+      return parsed;
+    }
+
+    const surveyDims =
+      site.propertySurvey && site.propertySurvey.widthPx > 0 && site.propertySurvey.heightPx > 0
+        ? { widthPx: site.propertySurvey.widthPx, heightPx: site.propertySurvey.heightPx }
+        : undefined;
+    const resolved = resolveExtractionCoordinates(parsed.data, surveyDims);
+
+    if (parsed.status === 'ok') {
+      return {
+        status: 'ok',
+        data: resolved.data as VisionExtractionOutput,
+        warnings: [...parsed.warnings, ...resolved.warnings],
+        ...(resizeNotice ? { resizeNotice } : {}),
+      };
+    }
+
+    return {
+      status: 'partial',
+      data: resolved.data,
+      warnings: [...parsed.warnings, ...resolved.warnings],
+      ...(resizeNotice ? { resizeNotice } : {}),
+    };
   } catch (err) {
     return {
       status: 'error',

@@ -104,7 +104,7 @@ describe('plantLookup', () => {
       mode: 'byok',
       byokProvider: 'openai',
       byokApiKeys: { gemini: '', openai: 'sk-test', anthropic: '' },
-      byokModels: { gemini: 'gemini-2.5-flash', openai: 'gpt-4.1-mini', anthropic: 'claude-sonnet-4-20250514' },
+      byokModels: { gemini: 'gemini-3.5-flash-lite', openai: 'gpt-4.1-mini', anthropic: 'claude-sonnet-4-20250514' },
     };
     saveVisionSettings(byokSettings);
 

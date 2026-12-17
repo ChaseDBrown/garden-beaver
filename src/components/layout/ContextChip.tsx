@@ -289,8 +289,9 @@ export const ContextChip: React.FC<ContextChipProps> = ({
               {onCreateBlankSite && confirmBlankSite && (
                 <div className="scenario-confirm-box" role="alertdialog" aria-label="Confirm new blank site">
                   <p className="scenario-popover-note">
-                    This replaces the current project with a blank Site Base. Export a .gardenbeaver
-                    archive first to keep your work.
+                    GardenBeaver stores one active project locally. This deletes and replaces the
+                    current project (including custom Plant Species) unless you export a
+                    .gardenbeaver archive first.
                   </p>
                   <div className="scenario-archive-actions">
                     <button

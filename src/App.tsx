@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, X } from 'lucide-react';
 import { type CanopyViewMode } from './components/canvas/PlacementsLayer';
 import { SiteCanvas } from './components/canvas/SiteCanvas';
@@ -71,6 +71,7 @@ export function App(): React.ReactElement {
     draftPoints,
     selectScenario,
     createBlankSite,
+    clearSiteBase,
     createScenario,
     duplicateScenario,
     renameScenario,
@@ -80,6 +81,7 @@ export function App(): React.ReactElement {
     addSitePhotos,
     updateSitePhoto,
     deleteSitePhoto,
+    deleteSitePhotos,
     updateSiteMeta,
     setNorthAngle,
     moveCalibrationPoint,
@@ -135,15 +137,45 @@ export function App(): React.ReactElement {
     hydrateProject,
   } = useProjectState();
 
-  const bounds = useMemo(
-    () => computeSiteBounds(site.lotWidthFt, site.lotHeightFt, site.lotBoundary),
-    [site.lotBoundary, site.lotHeightFt, site.lotWidthFt],
-  );
+  const [surveyComparisonMode, setSurveyComparisonMode] =
+    useState<SurveyComparisonMode>('overlay');
+
+  const bounds = useMemo(() => {
+    if (
+      activeTab === 'site-review' &&
+      surveyComparisonMode === 'extracted-base' &&
+      site.lotBoundary.length >= 3
+    ) {
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const pt of site.lotBoundary) {
+        if (pt.x < minX) minX = pt.x;
+        if (pt.y < minY) minY = pt.y;
+        if (pt.x > maxX) maxX = pt.x;
+        if (pt.y > maxY) maxY = pt.y;
+      }
+      if (maxX > minX && maxY > minY) {
+        return {
+          minX,
+          minY,
+          maxX,
+          maxY,
+          width: maxX - minX,
+          height: maxY - minY,
+        };
+      }
+    }
+    return computeSiteBounds(site.lotWidthFt, site.lotHeightFt, site.lotBoundary);
+  }, [activeTab, site.lotBoundary, site.lotHeightFt, site.lotWidthFt, surveyComparisonMode]);
   const viewport = useCanvasViewport(bounds);
   const assetRegistry = useAssetUrls(site);
+  const pendingFitRef = useRef(false);
 
   const [cursorWorld, setCursorWorld] = useState<Point | null>(null);
   const [selectedPhotoId, setSelectedPhotoId] = useState<string | null>(null);
+  const [placingPhotoId, setPlacingPhotoId] = useState<string | null>(null);
   const [activeVertexIndex, setActiveVertexIndex] = useState<number | null>(null);
   const [showCalibrationRuler, setShowCalibrationRuler] = useState(true);
 
@@ -158,8 +190,6 @@ export function App(): React.ReactElement {
 
   const [visionSettings, setVisionSettings] = useState<VisionSettings>(() => loadVisionSettings());
   const [isVisionSettingsOpen, setIsVisionSettingsOpen] = useState(false);
-  const [surveyComparisonMode, setSurveyComparisonMode] =
-    useState<SurveyComparisonMode>('overlay');
 
   const [showCatalog, setShowCatalog] = useState(false);
   const [armedSpeciesId, setArmedSpeciesId] = useState<string | null>(null);
@@ -172,10 +202,22 @@ export function App(): React.ReactElement {
   const [archiveError, setArchiveError] = useState<string | null>(null);
   const [isArchiveBusy, setIsArchiveBusy] = useState(false);
 
-  const sunMapGrid = useMemo(
-    () => computeSunMap(site, activeScenario, sunTimeframe, 1),
-    [activeScenario, site, sunTimeframe],
+  const sunCellSizeFt = useMemo(
+    () => Math.max(1, Math.ceil(Math.sqrt((site.lotWidthFt * site.lotHeightFt) / 40_000))),
+    [site.lotHeightFt, site.lotWidthFt],
   );
+
+  const sunMapGrid = useMemo(
+    () => computeSunMap(site, activeScenario, sunTimeframe, sunCellSizeFt),
+    [activeScenario, site, sunCellSizeFt, sunTimeframe],
+  );
+
+  useEffect(() => {
+    if (pendingFitRef.current) {
+      pendingFitRef.current = false;
+      viewport.fitToView();
+    }
+  }, [bounds, viewport]);
 
   const speciesMap = useMemo(() => buildSpeciesMap(customSpecies), [customSpecies]);
 
@@ -227,7 +269,9 @@ export function App(): React.ReactElement {
 
   const handleApplyVisionExtraction = (extraction: Partial<VisionExtractionOutput>) => {
     applyVisionExtraction(extraction);
-    setSurveyComparisonMode('overlay');
+    setSurveyComparisonMode('extracted-base');
+    pendingFitRef.current = true;
+    viewport.fitToView();
   };
 
   const handleToggleCatalog = () => {
@@ -306,7 +350,9 @@ export function App(): React.ReactElement {
       const { record } = await importProjectArchiveFile(file);
       hydrateProject(record);
       assetRegistry.refreshAssets();
+      pendingFitRef.current = true;
       setSelectedPhotoId(null);
+      setPlacingPhotoId(null);
       setActiveVertexIndex(null);
       setActiveDockPopover('none');
       setShowCatalog(false);
@@ -326,8 +372,29 @@ export function App(): React.ReactElement {
   const handleCreateBlankSite = () => {
     createBlankSite();
     assetRegistry.refreshAssets();
+    pendingFitRef.current = true;
     viewport.fitToView();
     setSelectedPhotoId(null);
+    setPlacingPhotoId(null);
+    setActiveVertexIndex(null);
+    setActiveDockPopover('none');
+    setShowCatalog(false);
+    setArmedSpeciesId(null);
+    setShowBuffersPopover(false);
+    setShowScheduleDrawer(false);
+    setIsPlantingPlanOpen(false);
+    setSurveyComparisonMode('overlay');
+    setShowCalibrationRuler(true);
+    setArchiveError(null);
+  };
+
+  const handleClearSiteBase = () => {
+    clearSiteBase();
+    assetRegistry.refreshAssets();
+    pendingFitRef.current = true;
+    viewport.fitToView();
+    setSelectedPhotoId(null);
+    setPlacingPhotoId(null);
     setActiveVertexIndex(null);
     setActiveDockPopover('none');
     setShowCatalog(false);
@@ -403,12 +470,16 @@ export function App(): React.ReactElement {
   useEffect(() => {
     if (activeTab !== 'site-review') {
       setSelectedPhotoId(null);
+      setPlacingPhotoId(null);
       return;
     }
     if (selectedPhotoId && !site.sitePhotos.some((p) => p.id === selectedPhotoId)) {
       setSelectedPhotoId(null);
     }
-  }, [activeTab, selectedPhotoId, site.sitePhotos]);
+    if (placingPhotoId && (!selectedPhotoId || placingPhotoId !== selectedPhotoId)) {
+      setPlacingPhotoId(null);
+    }
+  }, [activeTab, placingPhotoId, selectedPhotoId, site.sitePhotos]);
 
   const selectedPhotoIndex = useMemo(
     () => site.sitePhotos.findIndex((p) => p.id === selectedPhotoId),
@@ -487,8 +558,18 @@ export function App(): React.ReactElement {
             surveyComparisonMode={surveyComparisonMode}
             showCalibrationRuler={showCalibrationRuler}
             selectedPhotoId={selectedPhotoId}
+            placingPhotoId={placingPhotoId}
             onSelectPhoto={handleSelectPhoto}
             onUpdatePhoto={updateSitePhoto}
+            onPlacePhotoAt={(photoId, pt) => {
+              updateSitePhoto(photoId, {
+                position: pt,
+                manualPosition: true,
+                exifClamped: false,
+              });
+              setPlacingPhotoId(null);
+            }}
+            onCancelPlacePhoto={() => setPlacingPhotoId(null)}
             selectedSiteItem={selectedSiteItem}
             onSelectSiteItem={handleSelectSiteItem}
             onMoveCalibrationPoint={moveCalibrationPoint}
@@ -583,6 +664,22 @@ export function App(): React.ReactElement {
             </div>
           )}
 
+          {activeTab === 'site-review' && placingPhotoId && selectedPhoto && (
+            <div className="floating-armed-pill" data-hud="placing-photo-pill" role="status">
+              <span className="armed-pill-text">
+                Click canvas to place pin for <strong>{selectedPhoto.title}</strong>
+              </span>
+              <button
+                type="button"
+                className="chip-action-btn primary"
+                onClick={() => setPlacingPhotoId(null)}
+              >
+                <X size={12} aria-hidden="true" />
+                <span>Cancel</span>
+              </button>
+            </div>
+          )}
+
           {activeTab === 'site-review' && (
             <SiteReviewDrawer
               site={site}
@@ -596,6 +693,16 @@ export function App(): React.ReactElement {
               onSetSurvey={setPropertySurvey}
               onUpdateSurvey={updatePropertySurvey}
               onAddPhotos={addSitePhotos}
+              onDeletePhotos={(photoIds) => {
+                deleteSitePhotos(photoIds);
+                if (selectedPhotoId && photoIds.includes(selectedPhotoId)) {
+                  setSelectedPhotoId(null);
+                }
+                if (placingPhotoId && photoIds.includes(placingPhotoId)) {
+                  setPlacingPhotoId(null);
+                }
+              }}
+              onClearSiteBase={handleClearSiteBase}
               onRegisterAssetBlob={assetRegistry.registerAssetBlob}
               onToggleCalibrationRuler={setShowCalibrationRuler}
               onChangeKnownDistance={setKnownDistance}
@@ -621,12 +728,24 @@ export function App(): React.ReactElement {
               photoUrl={selectedPhotoUrl}
               northAngleDeg={site.northAngleDeg}
               hasChipBar={hasSiteReviewChipBar}
+              isPlacingPin={placingPhotoId === selectedPhoto.id}
+              onTogglePlacePin={() =>
+                setPlacingPhotoId((prev) =>
+                  prev === selectedPhoto.id ? null : selectedPhoto.id,
+                )
+              }
               onUpdatePhoto={updateSitePhoto}
               onDeletePhoto={(photoId) => {
                 deleteSitePhoto(photoId);
                 setSelectedPhotoId(null);
+                if (placingPhotoId === photoId) {
+                  setPlacingPhotoId(null);
+                }
               }}
-              onClose={() => setSelectedPhotoId(null)}
+              onClose={() => {
+                setSelectedPhotoId(null);
+                setPlacingPhotoId(null);
+              }}
             />
           )}
 

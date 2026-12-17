@@ -1,5 +1,6 @@
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import { normalizeImageOrientation } from '../utils/imageProcessing';
 
 let workerConfigured = false;
 
@@ -274,12 +275,13 @@ export async function processSurveyUpload(
     };
   }
 
-  const dims = await readImageDimensions(file);
+  const { blob: normalizedBlob } = await normalizeImageOrientation(file);
+  const dims = await readImageDimensions(normalizedBlob);
   return {
     sourceType: 'image',
     fileName,
-    rasterBlob: file,
-    mimeType: file.type || 'image/png',
+    rasterBlob: normalizedBlob,
+    mimeType: normalizedBlob.type || file.type || 'image/png',
     pageCount: 1,
     selectedPage: 1,
     widthPx: dims.widthPx,

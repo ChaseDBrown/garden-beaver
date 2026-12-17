@@ -2,6 +2,7 @@ import React, { useEffect, useId, useState } from 'react';
 import { CheckCircle2, Cloud, Cpu, Eye, EyeOff, FlaskConical, Loader2, X, XCircle } from 'lucide-react';
 import { useLightDismissDialog } from '../../hooks/useLightDismissDialog';
 import {
+  BYOK_MODEL_PRESETS,
   DEFAULT_BYOK_MODELS,
   testVisionProvider,
   type VisionSettings,
@@ -31,9 +32,11 @@ export const VisionSettingsModal: React.FC<VisionSettingsModalProps> = ({
   const byokProviderId = useId();
   const byokKeyId = useId();
   const byokModelId = useId();
+  const byokCustomModelId = useId();
 
   const [draft, setDraft] = useState<VisionSettings>(settings);
   const [showKey, setShowKey] = useState(false);
+  const [isCustomModelSelected, setIsCustomModelSelected] = useState(false);
   const [isTesting, setIsTesting] = useState(false);
   const [testResult, setTestResult] = useState<VisionTestResult | null>(null);
 
@@ -42,6 +45,11 @@ export const VisionSettingsModal: React.FC<VisionSettingsModalProps> = ({
       setDraft(settings);
       setTestResult(null);
       setShowKey(false);
+      const presets = BYOK_MODEL_PRESETS[settings.byokProvider];
+      const currentModel = settings.byokModels[settings.byokProvider];
+      setIsCustomModelSelected(
+        Boolean(presets && !presets.some((preset) => preset.id === currentModel)),
+      );
     }
   }, [open, settings]);
 
@@ -70,6 +78,10 @@ export const VisionSettingsModal: React.FC<VisionSettingsModalProps> = ({
   };
 
   const activeByok = draft.byokProvider;
+  const activePresets = BYOK_MODEL_PRESETS[activeByok];
+  const activeModel = draft.byokModels[activeByok];
+  const matchesPreset = Boolean(activePresets?.some((preset) => preset.id === activeModel));
+  const showCustomModelInput = Boolean(activePresets && (isCustomModelSelected || !matchesPreset));
 
   return (
     <dialog
@@ -199,6 +211,12 @@ export const VisionSettingsModal: React.FC<VisionSettingsModalProps> = ({
                   value={activeByok}
                   onChange={(e) => {
                     const nextProvider = e.target.value as ByokProvider;
+                    const nextModel =
+                      draft.byokModels[nextProvider] || DEFAULT_BYOK_MODELS[nextProvider];
+                    const nextPresets = BYOK_MODEL_PRESETS[nextProvider];
+                    setIsCustomModelSelected(
+                      Boolean(nextPresets && !nextPresets.some((p) => p.id === nextModel)),
+                    );
                     setDraft((prev) => ({
                       ...prev,
                       byokProvider: nextProvider,
@@ -257,21 +275,77 @@ export const VisionSettingsModal: React.FC<VisionSettingsModalProps> = ({
                 <label htmlFor={byokModelId} className="control-label">
                   Model Name
                 </label>
-                <input
-                  id={byokModelId}
-                  type="text"
-                  className="hud-input"
-                  value={draft.byokModels[activeByok]}
-                  onChange={(e) =>
-                    setDraft((prev) => ({
-                      ...prev,
-                      byokModels: {
-                        ...prev.byokModels,
-                        [activeByok]: e.target.value,
-                      },
-                    }))
-                  }
-                />
+                {activePresets ? (
+                  <>
+                    <select
+                      id={byokModelId}
+                      className="hud-select"
+                      value={showCustomModelInput ? '__custom__' : activeModel}
+                      onChange={(e) => {
+                        const value = e.target.value;
+                        if (value === '__custom__') {
+                          setIsCustomModelSelected(true);
+                        } else {
+                          setIsCustomModelSelected(false);
+                          setDraft((prev) => ({
+                            ...prev,
+                            byokModels: {
+                              ...prev.byokModels,
+                              [activeByok]: value,
+                            },
+                          }));
+                        }
+                        setTestResult(null);
+                      }}
+                    >
+                      {activePresets.map((preset) => (
+                        <option key={preset.id} value={preset.id}>
+                          {preset.label}
+                        </option>
+                      ))}
+                      <option value="__custom__">Custom model ID…</option>
+                    </select>
+                    {showCustomModelInput && (
+                      <div className="control-row">
+                        <label htmlFor={byokCustomModelId} className="control-label">
+                          Custom Model ID
+                        </label>
+                        <input
+                          id={byokCustomModelId}
+                          type="text"
+                          className="hud-input"
+                          placeholder="e.g. gemini-3.5-flash-lite"
+                          value={activeModel}
+                          onChange={(e) =>
+                            setDraft((prev) => ({
+                              ...prev,
+                              byokModels: {
+                                ...prev.byokModels,
+                                [activeByok]: e.target.value,
+                              },
+                            }))
+                          }
+                        />
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <input
+                    id={byokModelId}
+                    type="text"
+                    className="hud-input"
+                    value={activeModel}
+                    onChange={(e) =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        byokModels: {
+                          ...prev.byokModels,
+                          [activeByok]: e.target.value,
+                        },
+                      }))
+                    }
+                  />
+                )}
               </div>
             </div>
           )}

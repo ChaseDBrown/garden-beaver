@@ -1013,4 +1013,95 @@ describe('sampleSite and useProjectState', () => {
     expect(state.site.slopeZones.some((z) => z.id === added.id)).toBe(false);
     expect(state.selectedSiteItem).toBeNull();
   });
+
+  it('batch deletes Site Photos, re-projects unmoved GPS photos on extraction/location change, and clears Site Base while preserving customSpecies', () => {
+    let state = createInitialProjectState();
+
+    const gpsAuto = {
+      id: 'gps-auto',
+      title: 'Auto GPS',
+      position: { x: 4, y: 4 },
+      headingDeg: 0,
+      fovDeg: 56,
+      exifDetected: true,
+      capturedNote: '',
+      extractedInsights: [],
+      exifLatitude: 36.0,
+      exifLongitude: -79.0,
+      exifHeadingDeg: 0,
+      manualPosition: false,
+      exifClamped: true,
+    };
+    const gpsManual = {
+      id: 'gps-manual',
+      title: 'Manual Moved GPS',
+      position: { x: 20, y: 25 },
+      headingDeg: 0,
+      fovDeg: 56,
+      exifDetected: true,
+      capturedNote: '',
+      extractedInsights: [],
+      exifLatitude: 36.0,
+      exifLongitude: -79.0,
+      manualPosition: true,
+      exifClamped: false,
+    };
+
+    state = projectReducer(state, { type: 'ADD_SITE_PHOTOS', photos: [gpsAuto, gpsManual] });
+    state = projectReducer(state, {
+      type: 'APPLY_VISION_EXTRACTION',
+      extraction: {
+        latitude: 36.0,
+        longitude: -79.0,
+        lotWidthFt: 100,
+        lotHeightFt: 120,
+        northAngleDeg: 0,
+      },
+    });
+
+    const updatedAuto = state.site.sitePhotos.find((p) => p.id === 'gps-auto')!;
+    const updatedManual = state.site.sitePhotos.find((p) => p.id === 'gps-manual')!;
+    expect(updatedAuto.position).toEqual({ x: 50, y: 60 });
+    expect(updatedAuto.exifClamped).toBe(false);
+    expect(updatedManual.position).toEqual({ x: 20, y: 25 });
+
+    // Batch delete Site Photos
+    state = projectReducer(state, {
+      type: 'DELETE_SITE_PHOTOS',
+      photoIds: ['gps-auto', 'gps-manual'],
+    });
+    expect(state.site.sitePhotos.some((p) => p.id === 'gps-auto')).toBe(false);
+    expect(state.site.sitePhotos.some((p) => p.id === 'gps-manual')).toBe(false);
+
+    // Clear Site Base resets site & scenarios but preserves customSpecies
+    const customPlant = {
+      id: 'custom-iris',
+      code: 'IRI',
+      commonName: 'Dwarf Crested Iris',
+      botanicalName: 'Iris cristata',
+      stratum: 'Groundcover' as const,
+      foliage: 'Deciduous' as const,
+      matureWidthFt: 1.5,
+      yearOneWidthFt: 0.75,
+      matureHeightFt: 0.5,
+      sunMinHours: 2,
+      sunMaxHours: 6,
+      zoneMin: 4,
+      zoneMax: 8,
+      moisture: ['Medium' as const],
+      bloomSeason: 'Spring',
+      bloomColor: '#7B68EE',
+      foliageColor: '#4E7D4A',
+      isCustom: true,
+      notes: '',
+    };
+    state = projectReducer(state, { type: 'ADD_CUSTOM_SPECIES', species: customPlant });
+    state = projectReducer(state, { type: 'CLEAR_SITE_BASE' });
+    expect(state.site.propertyName).toBe('Untitled Site');
+    expect(state.site.obstacles).toHaveLength(0);
+    expect(state.scenarios).toHaveLength(1);
+    expect(state.scenarios[0]!.gardenBeds).toHaveLength(0);
+    expect(state.customSpecies).toEqual([customPlant]);
+    expect(state.activeTab).toBe('site-review');
+  });
 });
