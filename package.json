@@ -13,7 +13,9 @@
     "check": "tsc --noEmit && npm run lint && npm run test"
   },
   "dependencies": {
+    "exifr": "^7.1.3",
     "lucide-react": "^0.511.0",
+    "pdfjs-dist": "^6.5.438",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },
@@ -27,6 +29,7 @@
     "eslint": "^9.26.0",
     "eslint-plugin-react-hooks": "^5.2.0",
     "eslint-plugin-react-refresh": "^0.4.20",
+    "fake-indexeddb": "^6.2.9",
     "globals": "^16.0.0",
     "jsdom": "^26.1.0",
     "typescript": "^5.8.3",

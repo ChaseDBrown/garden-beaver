@@ -6,6 +6,7 @@ import type {
   DesignScenario,
   Point,
   SiteBase,
+  SitePhoto,
   UnitSystem,
   WorkflowTab,
 } from '../../types/domain';
@@ -13,6 +14,7 @@ import { FT_TO_M } from '../../utils/units';
 import { CompassRose, ZoomHud } from './CanvasHud';
 import { FixturesLayer } from './FixturesLayer';
 import { GridAndSurveyLayer } from './GridAndSurveyLayer';
+import { SitePhotosLayer } from './SitePhotosLayer';
 
 export interface SiteCanvasProps {
   site: SiteBase;
@@ -23,6 +25,10 @@ export interface SiteCanvasProps {
   gridStepFt: number;
   canvasTool: CanvasTool;
   viewport: CanvasViewportController;
+  surveyAssetUrl?: string;
+  selectedPhotoId?: string | null;
+  onSelectPhoto?: (photoId: string | null) => void;
+  onUpdatePhoto?: (photoId: string, patch: Partial<SitePhoto>) => void;
   onCursorMove: (pt: Point | null) => void;
 }
 
@@ -35,12 +41,23 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
   gridStepFt,
   canvasTool,
   viewport,
+  surveyAssetUrl,
+  selectedPhotoId = null,
+  onSelectPhoto,
+  onUpdatePhoto,
   onCursorMove,
 }) => {
   const [isPanning, setIsPanning] = useState(false);
   const lastPanPosRef = useRef<Point | null>(null);
+  const draggingPhotoIdRef = useRef<string | null>(null);
+  const svgRef = useRef<SVGSVGElement>(null);
 
   const effectiveSnapStepFt = units === 'imperial' ? gridStepFt : 0.5 / FT_TO_M;
+
+  const clampToLot = (pt: Point): Point => ({
+    x: Math.round(Math.max(0, Math.min(site.lotWidthFt, pt.x)) * 10) / 10,
+    y: Math.round(Math.max(0, Math.min(site.lotHeightFt, pt.y)) * 10) / 10,
+  });
 
   const handleWheel = (e: React.WheelEvent<SVGSVGElement>) => {
     e.preventDefault();
@@ -55,7 +72,20 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
       e.currentTarget.setPointerCapture?.(e.pointerId);
       setIsPanning(true);
       lastPanPosRef.current = { x: e.clientX, y: e.clientY };
+      return;
     }
+
+    if (activeTab === 'site-review' && e.target === e.currentTarget) {
+      onSelectPhoto?.(null);
+    }
+  };
+
+  const handlePinPointerDown = (photoId: string, e: React.PointerEvent<SVGGElement>) => {
+    if (canvasTool === 'pan' || e.button === 1 || e.shiftKey) return;
+    e.stopPropagation();
+    svgRef.current?.setPointerCapture?.(e.pointerId);
+    draggingPhotoIdRef.current = photoId;
+    onSelectPhoto?.(photoId);
   };
 
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
@@ -70,10 +100,19 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
 
     const rawWorld = viewport.clientToWorldPoint(e.clientX, e.clientY);
     const snapped = snapPoint(rawWorld, snapToGrid, effectiveSnapStepFt);
+
+    if (draggingPhotoIdRef.current && onUpdatePhoto) {
+      onUpdatePhoto(draggingPhotoIdRef.current, { position: clampToLot(snapped) });
+    }
+
     onCursorMove(snapped);
   };
 
   const handlePointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (draggingPhotoIdRef.current) {
+      e.currentTarget.releasePointerCapture?.(e.pointerId);
+      draggingPhotoIdRef.current = null;
+    }
     if (isPanning) {
       e.currentTarget.releasePointerCapture?.(e.pointerId);
       setIsPanning(false);
@@ -82,7 +121,7 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
   };
 
   const handlePointerLeave = () => {
-    if (!isPanning) {
+    if (!isPanning && !draggingPhotoIdRef.current) {
       onCursorMove(null);
     }
   };
@@ -98,6 +137,7 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
   return (
     <div className="canvas-shell" ref={viewport.containerRef}>
       <svg
+        ref={svgRef}
         data-canvas="site-svg"
         className={svgClasses}
         viewBox={`${viewport.viewBox.x} ${viewport.viewBox.y} ${viewport.viewBox.width} ${viewport.viewBox.height}`}
@@ -117,6 +157,9 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
           lotHeightFt={site.lotHeightFt}
           viewBox={viewport.viewBox}
           units={units}
+          propertySurvey={site.propertySurvey}
+          surveyAssetUrl={surveyAssetUrl}
+          showSurveyUnderlay={activeTab === 'site-review'}
         />
 
         <FixturesLayer
@@ -126,6 +169,15 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
           featureStatuses={activeScenario.featureStatuses}
           activeTab={activeTab}
         />
+
+        {activeTab === 'site-review' && (
+          <SitePhotosLayer
+            sitePhotos={site.sitePhotos}
+            selectedPhotoId={selectedPhotoId}
+            onSelectPhoto={(photoId) => onSelectPhoto?.(photoId)}
+            onPinPointerDown={handlePinPointerDown}
+          />
+        )}
       </svg>
 
       <CompassRose northAngleDeg={site.northAngleDeg} />

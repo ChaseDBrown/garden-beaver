@@ -1,6 +1,6 @@
 import React from 'react';
 import { BOTANICAL_ATLAS_THEME } from '../../theme/botanicalAtlas';
-import type { Point, UnitSystem } from '../../types/domain';
+import type { Point, PropertySurvey, UnitSystem } from '../../types/domain';
 import type { ViewBox } from '../../engine/viewport';
 import { FT_TO_M } from '../../utils/units';
 
@@ -10,6 +10,9 @@ export interface GridAndSurveyLayerProps {
   lotHeightFt: number;
   viewBox: ViewBox;
   units: UnitSystem;
+  propertySurvey?: PropertySurvey;
+  surveyAssetUrl?: string;
+  showSurveyUnderlay?: boolean;
 }
 
 function pointsToAttr(points: readonly Point[]): string {
@@ -22,6 +25,9 @@ export const GridAndSurveyLayer: React.FC<GridAndSurveyLayerProps> = ({
   lotHeightFt,
   viewBox,
   units,
+  propertySurvey,
+  surveyAssetUrl,
+  showSurveyUnderlay = false,
 }) => {
   const { canvas } = BOTANICAL_ATLAS_THEME;
 
@@ -80,6 +86,21 @@ export const GridAndSurveyLayer: React.FC<GridAndSurveyLayerProps> = ({
       {/* Property lot lawn fill */}
       {lotBoundary.length >= 3 && (
         <polygon points={pointsToAttr(lotBoundary)} fill={canvas.lawn} />
+      )}
+
+      {/* Toggleable Property Survey underlay (Site Review) */}
+      {showSurveyUnderlay && propertySurvey?.visible && surveyAssetUrl && (
+        <image
+          data-layer="property-survey-underlay"
+          href={surveyAssetUrl}
+          x={0}
+          y={0}
+          width={lotWidthFt}
+          height={lotHeightFt}
+          preserveAspectRatio="xMidYMid meet"
+          opacity={propertySurvey.opacity}
+          pointerEvents="none"
+        />
       )}
 
       {/* Minor Coordinate Grid lines */}

@@ -1,9 +1,20 @@
-import { useCallback, useMemo, useReducer } from 'react';
-import { INITIAL_SCENARIOS, INITIAL_SITE_BASE } from '../data/sampleSite';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { DEFAULT_CLEARANCE_SETTINGS, INITIAL_SCENARIOS, INITIAL_SITE_BASE } from '../data/sampleSite';
+import {
+  DEFAULT_DB_NAME,
+  loadProjectRecord,
+  pruneUnusedAssets,
+  saveProjectRecord,
+  type PersistedProjectRecord,
+} from '../services/persistence';
 import type {
   CanvasTool,
+  ClearanceSettings,
   DesignScenario,
+  FeatureStatus,
+  PropertySurvey,
   SiteBase,
+  SitePhoto,
   UnitSystem,
   WorkflowTab,
 } from '../types/domain';
@@ -18,17 +29,87 @@ export interface ProjectState {
   snapToGrid: boolean;
   gridStepFt: number;
   canvasTool: CanvasTool;
+  clearanceSettings: ClearanceSettings;
 }
 
 export type ProjectAction =
   | { type: 'SELECT_SCENARIO'; scenarioId: string }
+  | { type: 'CREATE_SCENARIO'; name: string; description?: string; id?: string }
+  | { type: 'DUPLICATE_SCENARIO'; sourceScenarioId?: string; newName?: string; id?: string }
+  | { type: 'RENAME_SCENARIO'; scenarioId: string; name: string }
+  | { type: 'DELETE_SCENARIO'; scenarioId: string }
+  | { type: 'SET_PROPERTY_SURVEY'; survey: PropertySurvey | undefined }
+  | { type: 'UPDATE_PROPERTY_SURVEY'; patch: Partial<PropertySurvey> }
+  | { type: 'ADD_SITE_PHOTOS'; photos: SitePhoto[] }
+  | { type: 'UPDATE_SITE_PHOTO'; photoId: string; patch: Partial<SitePhoto> }
+  | { type: 'DELETE_SITE_PHOTO'; photoId: string }
   | { type: 'TOGGLE_UNITS' }
   | { type: 'SET_UNITS'; units: UnitSystem }
   | { type: 'SET_ACTIVE_TAB'; tab: WorkflowTab }
   | { type: 'TOGGLE_SNAP_TO_GRID' }
   | { type: 'SET_GRID_STEP'; stepFt: number }
   | { type: 'SET_CANVAS_TOOL'; tool: CanvasTool }
-  | { type: 'SET_SITE_REVIEW_COMPLETE'; complete: boolean };
+  | { type: 'SET_SITE_REVIEW_COMPLETE'; complete: boolean }
+  | { type: 'HYDRATE_PROJECT'; record: PersistedProjectRecord };
+
+export interface UseProjectStateOptions {
+  dbName?: string;
+  persistDebounceMs?: number;
+}
+
+function generateId(prefix: string): string {
+  if (typeof globalThis.crypto?.randomUUID === 'function') {
+    return `${prefix}-${globalThis.crypto.randomUUID().slice(0, 8)}`;
+  }
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
+function buildDefaultFeatureStatuses(site: SiteBase): Record<string, FeatureStatus> {
+  const statuses: Record<string, FeatureStatus> = {};
+  for (const feat of site.existingFeatures) {
+    statuses[feat.id] = 'Keep';
+  }
+  return statuses;
+}
+
+function cloneScenario(
+  source: DesignScenario,
+  newId: string,
+  newName: string,
+): DesignScenario {
+  const bedIdMap = new Map<string, string>();
+  const clonedBeds = source.gardenBeds.map((bed) => {
+    const nextBedId = generateId('bed');
+    bedIdMap.set(bed.id, nextBedId);
+    return {
+      ...bed,
+      id: nextBedId,
+      vertices: bed.vertices.map((v) => ({ ...v })),
+      cutouts: bed.cutouts.map((ring) => ring.map((pt) => ({ ...pt }))),
+    };
+  });
+
+  const clonedPlacements = source.plantPlacements.map((p) => ({
+    ...p,
+    id: generateId('plant'),
+    bedId: bedIdMap.get(p.bedId) ?? p.bedId,
+  }));
+
+  const clonedOverrides = source.sunOverrides.map((ov) => ({
+    ...ov,
+    id: generateId('sun-ov'),
+  }));
+
+  return {
+    id: newId,
+    name: newName,
+    description: source.description,
+    featureStatuses: { ...source.featureStatuses },
+    gardenBeds: clonedBeds,
+    plantPlacements: clonedPlacements,
+    sunOverrides: clonedOverrides,
+  };
+}
 
 export function createInitialProjectState(): ProjectState {
   return {
@@ -41,6 +122,7 @@ export function createInitialProjectState(): ProjectState {
     snapToGrid: true,
     gridStepFt: 1,
     canvasTool: 'select',
+    clearanceSettings: DEFAULT_CLEARANCE_SETTINGS,
   };
 }
 
@@ -51,6 +133,115 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
       if (!exists) return state;
       return { ...state, activeScenarioId: action.scenarioId };
     }
+    case 'CREATE_SCENARIO': {
+      const trimmed = action.name.trim() || `Design Scenario ${state.scenarios.length + 1}`;
+      const id = action.id ?? generateId('scenario');
+      const created: DesignScenario = {
+        id,
+        name: trimmed,
+        description: action.description ?? '',
+        featureStatuses: buildDefaultFeatureStatuses(state.site),
+        gardenBeds: [],
+        plantPlacements: [],
+        sunOverrides: [],
+      };
+      return {
+        ...state,
+        scenarios: [...state.scenarios, created],
+        activeScenarioId: created.id,
+      };
+    }
+    case 'DUPLICATE_SCENARIO': {
+      const sourceId = action.sourceScenarioId ?? state.activeScenarioId;
+      const source =
+        state.scenarios.find((sc) => sc.id === sourceId) ?? state.scenarios[0];
+      if (!source) return state;
+      const nextName = action.newName?.trim() || `${source.name} (Copy)`;
+      const nextId = action.id ?? generateId('scenario');
+      const duplicated = cloneScenario(source, nextId, nextName);
+      return {
+        ...state,
+        scenarios: [...state.scenarios, duplicated],
+        activeScenarioId: duplicated.id,
+      };
+    }
+    case 'RENAME_SCENARIO': {
+      const trimmed = action.name.trim();
+      if (!trimmed) return state;
+      return {
+        ...state,
+        scenarios: state.scenarios.map((sc) =>
+          sc.id === action.scenarioId ? { ...sc, name: trimmed } : sc,
+        ),
+      };
+    }
+    case 'DELETE_SCENARIO': {
+      if (state.scenarios.length <= 1) return state;
+      const idx = state.scenarios.findIndex((sc) => sc.id === action.scenarioId);
+      if (idx === -1) return state;
+      const remaining = state.scenarios.filter((sc) => sc.id !== action.scenarioId);
+      const nextActive =
+        state.activeScenarioId === action.scenarioId
+          ? (remaining[Math.min(idx, remaining.length - 1)]?.id ?? remaining[0]!.id)
+          : state.activeScenarioId;
+      return {
+        ...state,
+        scenarios: remaining,
+        activeScenarioId: nextActive,
+      };
+    }
+    case 'SET_PROPERTY_SURVEY':
+      return {
+        ...state,
+        site: {
+          ...state.site,
+          propertySurvey: action.survey,
+        },
+      };
+    case 'UPDATE_PROPERTY_SURVEY': {
+      if (!state.site.propertySurvey) return state;
+      return {
+        ...state,
+        site: {
+          ...state.site,
+          propertySurvey: {
+            ...state.site.propertySurvey,
+            ...action.patch,
+          },
+        },
+      };
+    }
+    case 'ADD_SITE_PHOTOS': {
+      if (action.photos.length === 0) return state;
+      return {
+        ...state,
+        site: {
+          ...state.site,
+          sitePhotos: [...state.site.sitePhotos, ...action.photos],
+        },
+      };
+    }
+    case 'UPDATE_SITE_PHOTO': {
+      const exists = state.site.sitePhotos.some((p) => p.id === action.photoId);
+      if (!exists) return state;
+      return {
+        ...state,
+        site: {
+          ...state.site,
+          sitePhotos: state.site.sitePhotos.map((photo) =>
+            photo.id === action.photoId ? { ...photo, ...action.patch } : photo,
+          ),
+        },
+      };
+    }
+    case 'DELETE_SITE_PHOTO':
+      return {
+        ...state,
+        site: {
+          ...state.site,
+          sitePhotos: state.site.sitePhotos.filter((photo) => photo.id !== action.photoId),
+        },
+      };
     case 'TOGGLE_UNITS':
       return { ...state, units: state.units === 'imperial' ? 'metric' : 'imperial' };
     case 'SET_UNITS':
@@ -65,13 +256,104 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
       return { ...state, canvasTool: action.tool };
     case 'SET_SITE_REVIEW_COMPLETE':
       return { ...state, siteReviewComplete: action.complete };
+    case 'HYDRATE_PROJECT': {
+      const { record } = action;
+      const validScenarios =
+        record.scenarios.length > 0 ? record.scenarios : INITIAL_SCENARIOS;
+      const activeExists = validScenarios.some((sc) => sc.id === record.activeScenarioId);
+      return {
+        ...state,
+        site: record.site,
+        scenarios: validScenarios,
+        activeScenarioId: activeExists ? record.activeScenarioId : validScenarios[0]!.id,
+        units: record.settings.units,
+        activeTab: record.settings.activeTab,
+        siteReviewComplete: record.settings.siteReviewComplete,
+        snapToGrid: record.settings.snapToGrid,
+        gridStepFt: record.settings.gridStepFt,
+        clearanceSettings: record.settings.clearanceSettings ?? DEFAULT_CLEARANCE_SETTINGS,
+      };
+    }
     default:
       return state;
   }
 }
 
-export function useProjectState() {
-  const [state, dispatch] = useReducer(projectReducer, undefined, createInitialProjectState);
+export function useProjectState(options: UseProjectStateOptions = {}) {
+  const dbName = options.dbName ?? DEFAULT_DB_NAME;
+  const persistDebounceMs = options.persistDebounceMs ?? 150;
+
+  const [state, rawDispatch] = useReducer(projectReducer, undefined, createInitialProjectState);
+  const [isHydrated, setIsHydrated] = useState(false);
+
+  const hasUserMutatedRef = useRef(false);
+  const skipNextPersistRef = useRef(false);
+  const latestStateRef = useRef(state);
+  latestStateRef.current = state;
+
+  const dispatch = useCallback((action: ProjectAction) => {
+    if (action.type !== 'HYDRATE_PROJECT') {
+      hasUserMutatedRef.current = true;
+    }
+    rawDispatch(action);
+  }, []);
+
+  // Load persisted project from IndexedDB on mount
+  useEffect(() => {
+    let cancelled = false;
+    loadProjectRecord({ dbName })
+      .then((record) => {
+        if (cancelled) return;
+        if (record && !hasUserMutatedRef.current) {
+          skipNextPersistRef.current = true;
+          rawDispatch({ type: 'HYDRATE_PROJECT', record });
+        }
+        setIsHydrated(true);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setIsHydrated(true);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [dbName]);
+
+  // Auto-save state mutations to IndexedDB
+  useEffect(() => {
+    if (!isHydrated && !hasUserMutatedRef.current) return;
+    if (skipNextPersistRef.current) {
+      skipNextPersistRef.current = false;
+      return;
+    }
+    if (!hasUserMutatedRef.current) return;
+
+    const persistNow = () => {
+      const s = latestStateRef.current;
+      void saveProjectRecord(
+        {
+          site: s.site,
+          scenarios: s.scenarios,
+          activeScenarioId: s.activeScenarioId,
+          settings: {
+            units: s.units,
+            activeTab: s.activeTab,
+            siteReviewComplete: s.siteReviewComplete,
+            snapToGrid: s.snapToGrid,
+            gridStepFt: s.gridStepFt,
+            clearanceSettings: s.clearanceSettings,
+          },
+        },
+        { dbName },
+      ).then(() => pruneUnusedAssets(s.site, { dbName }));
+    };
+
+    const timer = window.setTimeout(persistNow, persistDebounceMs);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [state, isHydrated, dbName, persistDebounceMs]);
 
   const activeScenario = useMemo(
     () => state.scenarios.find((s) => s.id === state.activeScenarioId) ?? state.scenarios[0]!,
@@ -80,33 +362,95 @@ export function useProjectState() {
 
   const selectScenario = useCallback(
     (scenarioId: string) => dispatch({ type: 'SELECT_SCENARIO', scenarioId }),
-    [],
+    [dispatch],
   );
-  const toggleUnits = useCallback(() => dispatch({ type: 'TOGGLE_UNITS' }), []);
+  const createScenario = useCallback(
+    (name: string, description?: string) =>
+      dispatch({ type: 'CREATE_SCENARIO', name, description }),
+    [dispatch],
+  );
+  const duplicateScenario = useCallback(
+    (sourceScenarioId?: string, newName?: string) =>
+      dispatch({ type: 'DUPLICATE_SCENARIO', sourceScenarioId, newName }),
+    [dispatch],
+  );
+  const renameScenario = useCallback(
+    (scenarioId: string, name: string) =>
+      dispatch({ type: 'RENAME_SCENARIO', scenarioId, name }),
+    [dispatch],
+  );
+  const deleteScenario = useCallback(
+    (scenarioId: string) => dispatch({ type: 'DELETE_SCENARIO', scenarioId }),
+    [dispatch],
+  );
+
+  const setPropertySurvey = useCallback(
+    (survey: PropertySurvey | undefined) => dispatch({ type: 'SET_PROPERTY_SURVEY', survey }),
+    [dispatch],
+  );
+  const updatePropertySurvey = useCallback(
+    (patch: Partial<PropertySurvey>) => dispatch({ type: 'UPDATE_PROPERTY_SURVEY', patch }),
+    [dispatch],
+  );
+  const addSitePhotos = useCallback(
+    (photos: SitePhoto[]) => dispatch({ type: 'ADD_SITE_PHOTOS', photos }),
+    [dispatch],
+  );
+  const updateSitePhoto = useCallback(
+    (photoId: string, patch: Partial<SitePhoto>) =>
+      dispatch({ type: 'UPDATE_SITE_PHOTO', photoId, patch }),
+    [dispatch],
+  );
+  const deleteSitePhoto = useCallback(
+    (photoId: string) => dispatch({ type: 'DELETE_SITE_PHOTO', photoId }),
+    [dispatch],
+  );
+
+  const toggleUnits = useCallback(() => dispatch({ type: 'TOGGLE_UNITS' }), [dispatch]);
+  const setUnits = useCallback(
+    (units: UnitSystem) => dispatch({ type: 'SET_UNITS', units }),
+    [dispatch],
+  );
   const setActiveTab = useCallback(
     (tab: WorkflowTab) => dispatch({ type: 'SET_ACTIVE_TAB', tab }),
-    [],
+    [dispatch],
   );
-  const toggleSnapToGrid = useCallback(() => dispatch({ type: 'TOGGLE_SNAP_TO_GRID' }), []);
+  const toggleSnapToGrid = useCallback(() => dispatch({ type: 'TOGGLE_SNAP_TO_GRID' }), [dispatch]);
   const setCanvasTool = useCallback(
     (tool: CanvasTool) => dispatch({ type: 'SET_CANVAS_TOOL', tool }),
-    [],
+    [dispatch],
   );
   const togglePanTool = useCallback(() => {
     dispatch({
       type: 'SET_CANVAS_TOOL',
       tool: state.canvasTool === 'pan' ? 'select' : 'pan',
     });
-  }, [state.canvasTool]);
+  }, [dispatch, state.canvasTool]);
+  const setSiteReviewComplete = useCallback(
+    (complete: boolean) => dispatch({ type: 'SET_SITE_REVIEW_COMPLETE', complete }),
+    [dispatch],
+  );
 
   return {
     ...state,
+    isHydrated,
     activeScenario,
     selectScenario,
+    createScenario,
+    duplicateScenario,
+    renameScenario,
+    deleteScenario,
+    setPropertySurvey,
+    updatePropertySurvey,
+    addSitePhotos,
+    updateSitePhoto,
+    deleteSitePhoto,
     toggleUnits,
+    setUnits,
     setActiveTab,
     toggleSnapToGrid,
     setCanvasTool,
     togglePanTool,
+    setSiteReviewComplete,
   };
 }

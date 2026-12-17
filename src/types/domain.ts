@@ -94,6 +94,20 @@ export interface SlopeZone {
   notes: string;
 }
 
+export interface PropertySurvey {
+  assetId: string;
+  pdfAssetId?: string;
+  fileName: string;
+  mimeType: string;
+  sourceType: 'image' | 'pdf';
+  pageCount: number;
+  selectedPage: number;
+  widthPx: number;
+  heightPx: number;
+  opacity: number;
+  visible: boolean;
+}
+
 export interface SitePhoto {
   id: string;
   title: string;
@@ -105,6 +119,13 @@ export interface SitePhoto {
   capturedNote: string;
   extractedInsights: string[];
   sceneKey?: string;
+  assetId?: string;
+  fileName?: string;
+  mimeType?: string;
+  exifLatitude?: number;
+  exifLongitude?: number;
+  exifHeadingDeg?: number;
+  takenAt?: string;
 }
 
 export interface ScaleCalibration {
@@ -130,6 +151,7 @@ export interface SiteBase {
   existingFeatures: ExistingFeature[];
   slopeZones: SlopeZone[];
   sitePhotos: SitePhoto[];
+  propertySurvey?: PropertySurvey;
 }
 
 export interface GardenBed {
