@@ -1,5 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Copy, Download, FolderPlus, Pencil, SlidersHorizontal, Trash2, Upload, X } from 'lucide-react';
+import {
+  Copy,
+  Download,
+  FilePlus2,
+  FolderPlus,
+  Pencil,
+  SlidersHorizontal,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
 import type { DesignScenario, SiteBase } from '../../types/domain';
 
 export interface ContextChipProps {
@@ -11,6 +21,7 @@ export interface ContextChipProps {
   onDuplicateScenario: (scenarioId: string) => void;
   onRenameScenario: (scenarioId: string, name: string) => void;
   onDeleteScenario: (scenarioId: string) => void;
+  onCreateBlankSite?: () => void;
   onExportArchive?: () => void | Promise<void>;
   onImportArchive?: (file: File) => void | Promise<void>;
   archiveError?: string | null;
@@ -26,6 +37,7 @@ export const ContextChip: React.FC<ContextChipProps> = ({
   onDuplicateScenario,
   onRenameScenario,
   onDeleteScenario,
+  onCreateBlankSite,
   onExportArchive,
   onImportArchive,
   archiveError = null,
@@ -34,6 +46,7 @@ export const ContextChip: React.FC<ContextChipProps> = ({
   const [menuOpen, setMenuOpen] = useState(false);
   const [newName, setNewName] = useState('');
   const [renameInput, setRenameInput] = useState('');
+  const [confirmBlankSite, setConfirmBlankSite] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const archiveInputRef = useRef<HTMLInputElement>(null);
 
@@ -47,7 +60,10 @@ export const ContextChip: React.FC<ContextChipProps> = ({
   }, [activeScenario]);
 
   useEffect(() => {
-    if (!menuOpen) return;
+    if (!menuOpen) {
+      setConfirmBlankSite(false);
+      return;
+    }
     const handlePointerDown = (e: PointerEvent) => {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
         setMenuOpen(false);
@@ -227,36 +243,77 @@ export const ContextChip: React.FC<ContextChipProps> = ({
             </button>
           </div>
 
-          {(onExportArchive || onImportArchive) && (
+          {(onExportArchive || onImportArchive || onCreateBlankSite) && (
             <div className="scenario-archive-section">
-              <span className="section-label">Project Archive (.gardenbeaver)</span>
+              <span className="section-label">Project &amp; Archive (.gardenbeaver)</span>
               <p className="scenario-popover-note">
                 Bundles shared Site Base, raw survey/Site Photo files, and all Design Scenarios.
               </p>
-              <div className="scenario-archive-actions">
-                {onExportArchive && (
-                  <button
-                    type="button"
-                    className="hud-btn"
-                    disabled={isArchiveBusy}
-                    onClick={() => void onExportArchive()}
-                  >
-                    <Download size={13} aria-hidden="true" />
-                    <span>Export .gardenbeaver</span>
-                  </button>
-                )}
-                {onImportArchive && (
-                  <button
-                    type="button"
-                    className="hud-btn"
-                    disabled={isArchiveBusy}
-                    onClick={() => archiveInputRef.current?.click()}
-                  >
-                    <Upload size={13} aria-hidden="true" />
-                    <span>Import .gardenbeaver</span>
-                  </button>
-                )}
-              </div>
+              {(onExportArchive || onImportArchive) && (
+                <div className="scenario-archive-actions">
+                  {onExportArchive && (
+                    <button
+                      type="button"
+                      className="hud-btn"
+                      disabled={isArchiveBusy}
+                      onClick={() => void onExportArchive()}
+                    >
+                      <Download size={13} aria-hidden="true" />
+                      <span>Export .gardenbeaver</span>
+                    </button>
+                  )}
+                  {onImportArchive && (
+                    <button
+                      type="button"
+                      className="hud-btn"
+                      disabled={isArchiveBusy}
+                      onClick={() => archiveInputRef.current?.click()}
+                    >
+                      <Upload size={13} aria-hidden="true" />
+                      <span>Import .gardenbeaver</span>
+                    </button>
+                  )}
+                </div>
+              )}
+              {onCreateBlankSite && !confirmBlankSite && (
+                <button
+                  type="button"
+                  className="hud-btn danger scenario-blank-site-btn"
+                  disabled={isArchiveBusy}
+                  onClick={() => setConfirmBlankSite(true)}
+                >
+                  <FilePlus2 size={13} aria-hidden="true" />
+                  <span>New Blank Site</span>
+                </button>
+              )}
+              {onCreateBlankSite && confirmBlankSite && (
+                <div className="scenario-confirm-box" role="alertdialog" aria-label="Confirm new blank site">
+                  <p className="scenario-popover-note">
+                    This replaces the current project with a blank Site Base. Export a .gardenbeaver
+                    archive first to keep your work.
+                  </p>
+                  <div className="scenario-archive-actions">
+                    <button
+                      type="button"
+                      className="hud-btn"
+                      onClick={() => setConfirmBlankSite(false)}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      className="hud-btn danger"
+                      onClick={() => {
+                        onCreateBlankSite();
+                        setConfirmBlankSite(false);
+                        setMenuOpen(false);
+                      }}
+                    >
+                      Create Blank Site
+                    </button>
+                  </div>
+                </div>
+              )}
               {archiveError && (
                 <p className="drawer-banner warn" role="alert">
                   {archiveError}

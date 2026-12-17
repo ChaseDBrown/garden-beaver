@@ -368,4 +368,65 @@ describe('GardenBeaver App Shell and Calibrated Site Canvas', () => {
       globalThis.Image = OrigImage;
     }
   });
+
+  it('starts a New Blank Site from ContextChip and switches into Site Review with empty fixtures', () => {
+    const { container } = render(<App />);
+
+    fireEvent.click(screen.getByRole('button', { name: /Manage Design Scenarios/i }));
+    fireEvent.click(screen.getByRole('button', { name: /New Blank Site/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Create Blank Site/i }));
+
+    expect(screen.getByText('Untitled Site')).toBeInTheDocument();
+    expect(container.querySelector('[data-hud="site-review-drawer"]')).toBeInTheDocument();
+    expect(container.querySelectorAll('[data-obstacle-id]')).toHaveLength(0);
+    expect(container.querySelectorAll('[data-feature-id]')).toHaveLength(0);
+    expect(container.querySelectorAll('[data-slope-zone-id]')).toHaveLength(0);
+
+    const leftRail = container.querySelector('[data-hud="left-rail"]')!;
+    expect(
+      within(leftRail.querySelector('.rail-nav')!).getByRole('button', { name: /Site/i }),
+    ).toBeInTheDocument();
+  });
+
+  it('selects, edits, draws, and locks Slope Zones across Site Review and Sun & Beds', () => {
+    const { container } = render(<App />);
+
+    // Enter Site Review
+    fireEvent.click(screen.getByRole('button', { name: /Site/i }));
+    const slopeLayer = container.querySelector('[data-layer="slope-zones"]');
+    expect(slopeLayer).toHaveAttribute('data-interactive', 'true');
+
+    // Select an existing Slope Zone polygon and update steepness/drainage
+    const rearSwalePoly = container.querySelector('[data-slope-zone-id="rear-swale"] polygon')!;
+    fireEvent.pointerDown(rearSwalePoly);
+    expect(screen.getByRole('heading', { name: /Edit Slope Zone/i })).toBeInTheDocument();
+    expect(container.querySelector('[data-layer="slope-zone-handles"]')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/^Steepness$/i), { target: { value: 'Steep' } });
+    fireEvent.change(screen.getByLabelText(/^Drainage$/i), { target: { value: 'Dry' } });
+    expect(screen.getByText(/Slope: Steep · Dry/i)).toBeInTheDocument();
+
+    // Draw a new Slope Zone using + Slope
+    const svg = container.querySelector('svg[data-canvas="site-svg"]')!;
+    fireEvent.click(screen.getByRole('button', { name: 'Add Slope Zone' }));
+    fireEvent.pointerDown(svg, { clientX: 200, clientY: 200 });
+    fireEvent.pointerDown(svg, { clientX: 260, clientY: 200 });
+    fireEvent.pointerDown(svg, { clientX: 260, clientY: 260 });
+    fireEvent.click(screen.getByRole('button', { name: /^Finish$/i }));
+
+    expect(screen.getByLabelText(/Zone Name/i)).toHaveValue('Slope Zone 3');
+    expect(container.querySelectorAll('[data-slope-zone-id]')).toHaveLength(3);
+
+    // Leaving Site Review locks Slope Zones
+    fireEvent.click(
+      within(container.querySelector('[data-hud="site-review-drawer"]')!).getByRole('button', {
+        name: /Done/i,
+      }),
+    );
+    expect(container.querySelector('[data-layer="slope-zones"]')).toHaveAttribute(
+      'data-interactive',
+      'false',
+    );
+    expect(container.querySelector('[data-layer="slope-zone-handles"]')).not.toBeInTheDocument();
+  });
 });

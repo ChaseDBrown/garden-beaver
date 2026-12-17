@@ -122,4 +122,49 @@ describe('SiteFixtureInspector', () => {
     fireEvent.click(screen.getByRole('button', { name: /Delete Existing Planting/i }));
     expect(onDeleteExisting).toHaveBeenCalledWith(maple.id);
   });
+
+  it('edits Slope Zone name, steepness, drainage, downslope direction, notes, and deletes', () => {
+    const onUpdateSlopeZone = vi.fn();
+    const onDeleteSlopeZone = vi.fn();
+    const zone = INITIAL_SITE_BASE.slopeZones[0]!;
+
+    render(
+      <SiteFixtureInspector
+        selectedItem={{ kind: 'slope-zone', id: zone.id }}
+        obstacles={INITIAL_SITE_BASE.obstacles}
+        existingFeatures={INITIAL_SITE_BASE.existingFeatures}
+        slopeZones={[zone]}
+        units="imperial"
+        onUpdateObstacle={vi.fn()}
+        onDeleteObstacle={vi.fn()}
+        onUpdateExisting={vi.fn()}
+        onDeleteExisting={vi.fn()}
+        onUpdateSlopeZone={onUpdateSlopeZone}
+        onDeleteSlopeZone={onDeleteSlopeZone}
+        onClose={vi.fn()}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText(/Zone Name/i), {
+      target: { value: 'Sunny Front Grade' },
+    });
+    expect(onUpdateSlopeZone).toHaveBeenCalledWith(zone.id, { name: 'Sunny Front Grade' });
+
+    fireEvent.change(screen.getByLabelText(/Steepness/i), { target: { value: 'Moderate' } });
+    expect(onUpdateSlopeZone).toHaveBeenCalledWith(zone.id, { steepness: 'Moderate' });
+
+    fireEvent.change(screen.getByLabelText(/Drainage/i), { target: { value: 'Dry' } });
+    expect(onUpdateSlopeZone).toHaveBeenCalledWith(zone.id, { drainage: 'Dry' });
+
+    fireEvent.change(screen.getByLabelText(/Downslope Direction/i), { target: { value: '225' } });
+    expect(onUpdateSlopeZone).toHaveBeenCalledWith(zone.id, { flowAngleDeg: 225 });
+
+    fireEvent.change(screen.getByLabelText(/Notes/i), {
+      target: { value: 'Sandy berm near curb.' },
+    });
+    expect(onUpdateSlopeZone).toHaveBeenCalledWith(zone.id, { notes: 'Sandy berm near curb.' });
+
+    fireEvent.click(screen.getByRole('button', { name: /Delete Slope Zone/i }));
+    expect(onDeleteSlopeZone).toHaveBeenCalledWith(zone.id);
+  });
 });

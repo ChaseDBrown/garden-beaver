@@ -36,7 +36,7 @@ export const BedsLayer: React.FC<BedsLayerProps> = ({
   const canSelect = activeTab === 'sun-beds' && canvasTool === 'select';
 
   return (
-    <g data-layer="garden-beds">
+    <g data-layer="garden-beds" pointerEvents={canSelect ? 'auto' : 'none'}>
       <defs>
         <pattern
           id="mulch-stipple"
