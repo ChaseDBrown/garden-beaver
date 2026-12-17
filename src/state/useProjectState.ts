@@ -1283,6 +1283,11 @@ export function useProjectState(options: UseProjectStateOptions = {}) {
     (settings: ClearanceSettings) => dispatch({ type: 'SET_CLEARANCE_SETTINGS', settings }),
     [dispatch],
   );
+  const hydrateProject = useCallback((record: PersistedProjectRecord) => {
+    hasUserMutatedRef.current = true;
+    skipNextPersistRef.current = true;
+    rawDispatch({ type: 'HYDRATE_PROJECT', record });
+  }, []);
 
   return {
     ...state,
@@ -1351,5 +1356,6 @@ export function useProjectState(options: UseProjectStateOptions = {}) {
     duplicatePlantPlacement,
     deletePlantPlacement,
     setClearanceSettings,
+    hydrateProject,
   };
 }

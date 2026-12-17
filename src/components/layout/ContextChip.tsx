@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Copy, FolderPlus, Pencil, SlidersHorizontal, Trash2, X } from 'lucide-react';
+import { Copy, Download, FolderPlus, Pencil, SlidersHorizontal, Trash2, Upload, X } from 'lucide-react';
 import type { DesignScenario, SiteBase } from '../../types/domain';
 
 export interface ContextChipProps {
@@ -11,6 +11,10 @@ export interface ContextChipProps {
   onDuplicateScenario: (scenarioId: string) => void;
   onRenameScenario: (scenarioId: string, name: string) => void;
   onDeleteScenario: (scenarioId: string) => void;
+  onExportArchive?: () => void | Promise<void>;
+  onImportArchive?: (file: File) => void | Promise<void>;
+  archiveError?: string | null;
+  isArchiveBusy?: boolean;
 }
 
 export const ContextChip: React.FC<ContextChipProps> = ({
@@ -22,11 +26,16 @@ export const ContextChip: React.FC<ContextChipProps> = ({
   onDuplicateScenario,
   onRenameScenario,
   onDeleteScenario,
+  onExportArchive,
+  onImportArchive,
+  archiveError = null,
+  isArchiveBusy = false,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
   const [newName, setNewName] = useState('');
   const [renameInput, setRenameInput] = useState('');
   const containerRef = useRef<HTMLDivElement>(null);
+  const archiveInputRef = useRef<HTMLInputElement>(null);
 
   const activeScenario =
     scenarios.find((s) => s.id === activeScenarioId) ?? scenarios[0];
@@ -73,6 +82,13 @@ export const ContextChip: React.FC<ContextChipProps> = ({
     onRenameScenario(activeScenario.id, trimmed);
   };
 
+  const handleArchiveFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !onImportArchive) return;
+    void onImportArchive(file);
+  };
+
   return (
     <div className="rail-context-chip" data-hud="context-chip" ref={containerRef}>
       <span className="rail-prop">{site.propertyName}</span>
@@ -111,6 +127,18 @@ export const ContextChip: React.FC<ContextChipProps> = ({
         Z{site.usdaZone}
         {site.usdaSubzone}
       </span>
+
+      {onImportArchive && (
+        <input
+          ref={archiveInputRef}
+          type="file"
+          accept=".gardenbeaver,application/zip"
+          data-testid="import-archive-input"
+          className="visually-hidden"
+          aria-label="Import .gardenbeaver project archive"
+          onChange={handleArchiveFileChange}
+        />
+      )}
 
       {menuOpen && activeScenario && (
         <div
@@ -198,6 +226,44 @@ export const ContextChip: React.FC<ContextChipProps> = ({
               <span>Delete</span>
             </button>
           </div>
+
+          {(onExportArchive || onImportArchive) && (
+            <div className="scenario-archive-section">
+              <span className="section-label">Project Archive (.gardenbeaver)</span>
+              <p className="scenario-popover-note">
+                Bundles shared Site Base, raw survey/Site Photo files, and all Design Scenarios.
+              </p>
+              <div className="scenario-archive-actions">
+                {onExportArchive && (
+                  <button
+                    type="button"
+                    className="hud-btn"
+                    disabled={isArchiveBusy}
+                    onClick={() => void onExportArchive()}
+                  >
+                    <Download size={13} aria-hidden="true" />
+                    <span>Export .gardenbeaver</span>
+                  </button>
+                )}
+                {onImportArchive && (
+                  <button
+                    type="button"
+                    className="hud-btn"
+                    disabled={isArchiveBusy}
+                    onClick={() => archiveInputRef.current?.click()}
+                  >
+                    <Upload size={13} aria-hidden="true" />
+                    <span>Import .gardenbeaver</span>
+                  </button>
+                )}
+              </div>
+              {archiveError && (
+                <p className="drawer-banner warn" role="alert">
+                  {archiveError}
+                </p>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>
