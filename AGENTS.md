@@ -4,3 +4,17 @@
 - **Architecture decisions**: Read [docs/adr/](docs/adr/) before changing geometry, solar modeling, vision extraction, scenario persistence, or workspace layout.
 - **UX reference**: Branch `prototype/phase-1` archives the validated Phase 1 throwaway prototype (summarized in ADR-0005). Treat it as visual and interaction reference only; build production code cleanly from scratch.
 - **Git object format**: This repository uses SHA-256 Git objects (`--object-format=sha256`).
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs are tracked in GitHub Issues (`ChaseDBrown/garden-beaver` via `gh`). See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Uses the five default canonical triage labels (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context layout (`GLOSSARY.md` and `docs/adr/` at the repo root). See `docs/agents/domain.md`.
