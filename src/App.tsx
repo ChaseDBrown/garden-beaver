@@ -321,7 +321,7 @@ export function App(): React.ReactElement {
     if (!armedSpecies) return;
     const containingBed = findContainingBed(pt, activeScenario.gardenBeds);
     addPlantPlacement({
-      bedId: containingBed?.id ?? activeScenario.gardenBeds[0]?.id ?? '',
+      bedId: containingBed?.id ?? '',
       speciesId: armedSpecies.id,
       x: pt.x,
       y: pt.y,
@@ -637,7 +637,9 @@ export function App(): React.ReactElement {
               scenarioName={activeScenario.name}
               existingFeatures={site.existingFeatures}
               featureStatuses={activeScenario.featureStatuses}
+              featureHeightOverrides={activeScenario.featureHeightOverrides}
               obstacles={site.obstacles}
+              obstacleHeightOverrides={activeScenario.obstacleHeightOverrides}
               units={units}
               onSetFeatureStatus={setFeatureStatus}
               onSetFeatureHeight={setFeatureHeight}
@@ -784,6 +786,7 @@ export function App(): React.ReactElement {
 
       <CustomPlantModal
         isOpen={isCustomPlantModalOpen}
+        visionSettings={visionSettings}
         onClose={() => setIsCustomPlantModalOpen(false)}
         onSave={(species) => {
           addCustomSpecies(species);

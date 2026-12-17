@@ -326,4 +326,64 @@ describe('solarEngine', () => {
     expect(contMid).not.toEqual(contLow);
     expect(contMid).not.toEqual(contHigh);
   });
+
+  it('applies scenario-scoped obstacleHeightOverrides and featureHeightOverrides without mutating SiteBase', () => {
+    const site = createOpenTestSite({
+      lotWidthFt: 60,
+      lotHeightFt: 60,
+      obstacles: [
+        {
+          id: 'wall-1',
+          name: 'Test Wall',
+          kind: 'house',
+          points: [
+            { x: 20, y: 30 },
+            { x: 40, y: 30 },
+            { x: 40, y: 35 },
+            { x: 20, y: 35 },
+          ],
+          heightFt: 6,
+          castsShadow: true,
+        },
+      ],
+      existingFeatures: [
+        {
+          id: 'shrub-1',
+          name: 'Tall Hedge',
+          kind: 'shrub',
+          stratum: 'Shrub',
+          center: { x: 10, y: 35 },
+          canopyRadiusFt: 3,
+          trunkRadiusFt: 0.3,
+          heightFt: 2,
+          transmission: 'Full Shade',
+          notes: '',
+        },
+      ],
+    });
+
+    const baseScenario = createEmptyScenario({
+      featureStatuses: { 'shrub-1': 'Keep' },
+    });
+    const tallerScenario = createEmptyScenario({
+      featureStatuses: { 'shrub-1': 'Keep' },
+      obstacleHeightOverrides: { 'wall-1': 32 },
+      featureHeightOverrides: { 'shrub-1': 18 },
+    });
+
+    const baseGrid = computeSunMap(site, baseScenario, 'october');
+    const tallerGrid = computeSunMap(site, tallerScenario, 'october');
+
+    // North of the wall (y=18) receives much deeper shade when overridden to 32 ft
+    expect(sampleSunHoursAt(tallerGrid, { x: 30, y: 18 })).toBeLessThan(
+      sampleSunHoursAt(baseGrid, { x: 30, y: 18 }) - 1,
+    );
+    // North of the shrub (y=24) receives more shade when overridden to 18 ft
+    expect(sampleSunHoursAt(tallerGrid, { x: 10, y: 24 })).toBeLessThan(
+      sampleSunHoursAt(baseGrid, { x: 10, y: 24 }) - 0.5,
+    );
+    // SiteBase remains untouched
+    expect(site.obstacles[0]!.heightFt).toBe(6);
+    expect(site.existingFeatures[0]!.heightFt).toBe(2);
+  });
 });

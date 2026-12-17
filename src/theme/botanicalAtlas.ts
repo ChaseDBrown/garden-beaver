@@ -1,4 +1,4 @@
-import type { VerticalStratum } from '../types/domain';
+import type { Obstacle, VerticalStratum } from '../types/domain';
 
 export const EDITORIAL_FONTS = {
   heading: "'Fraunces', Georgia, serif",
@@ -106,6 +106,21 @@ export function pickReadableInk(backgroundHex: string): '#1c3429' | '#ffffff' {
   return contrastRatio(darkInk, backgroundHex) >= contrastRatio(lightInk, backgroundHex)
     ? darkInk
     : lightInk;
+}
+
+export function getObstacleFill(obstacle: Pick<Obstacle, 'kind' | 'color'>): string {
+  if (obstacle.color) return obstacle.color;
+  const { canvas } = BOTANICAL_ATLAS_THEME;
+  switch (obstacle.kind) {
+    case 'house':
+      return canvas.houseFill;
+    case 'porch':
+      return canvas.porchFill;
+    case 'hardscape':
+      return canvas.hardscapeFill;
+    case 'fence':
+      return canvas.fenceFill;
+  }
 }
 
 export function getReadableInkForFill(fillHex: string): '#1c3429' | '#ffffff' {

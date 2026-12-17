@@ -265,4 +265,95 @@ describe('vite-plugin-vision-proxy companion middleware', () => {
       error: { code: 'INVALID_REQUEST' },
     });
   });
+
+  it('rejects non-loopback local-openai hosts with HTTP 400 unless GARDENBEAVER_ALLOW_REMOTE_LOCAL_VLM=1', async () => {
+    const fetchMock = vi.fn(async () =>
+      new Response(JSON.stringify({ data: [] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+    const middleware = createVisionProxyMiddleware({
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+
+    vi.stubEnv('GARDENBEAVER_ALLOW_REMOTE_LOCAL_VLM', '');
+
+    try {
+      for (const blockedUrl of [
+        'http://169.254.169.254/latest/meta-data',
+        'http://192.168.1.50:8080/v1',
+        'http://example.com:8080/v1',
+      ]) {
+        const res = await runMiddleware(middleware, 'POST', '/api/vision/test', {
+          provider: {
+            mode: 'local-openai',
+            endpointUrl: blockedUrl,
+            model: 'llama3.2',
+          },
+        });
+        expect(res.res.statusCode).toBe(400);
+        expect(res.res.json()).toMatchObject({
+          ok: false,
+          error: { code: 'INVALID_REQUEST' },
+        });
+        expect(String((res.res.json().error as { message?: string })?.message)).toMatch(
+          /loopback|localhost|remote/i,
+        );
+      }
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      // Loopback IPv6 and localhost remain allowed
+      for (const allowedUrl of [
+        'http://localhost:8080/v1',
+        'http://127.0.0.1:8080/v1',
+        'http://[::1]:8080/v1',
+      ]) {
+        const okRes = await runMiddleware(middleware, 'POST', '/api/vision/test', {
+          provider: {
+            mode: 'local-openai',
+            endpointUrl: allowedUrl,
+            model: 'llama3.2',
+          },
+        });
+        expect(okRes.res.statusCode).toBe(200);
+      }
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+
+      // Explicitly allowing remote local VLM bypasses loopback restriction
+      vi.stubEnv('GARDENBEAVER_ALLOW_REMOTE_LOCAL_VLM', '1');
+      const remoteOk = await runMiddleware(middleware, 'POST', '/api/vision/test', {
+        provider: {
+          mode: 'local-openai',
+          endpointUrl: 'http://192.168.1.50:8080/v1',
+          model: 'llama3.2',
+        },
+      });
+      expect(remoteOk.res.statusCode).toBe(200);
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('returns HTTP 413 Payload Too Large when request body exceeds maxBodyBytes without calling upstream', async () => {
+    const fetchMock = vi.fn();
+    const middleware = createVisionProxyMiddleware({
+      fetchImpl: fetchMock as unknown as typeof fetch,
+      maxBodyBytes: 64,
+    });
+
+    const oversized = JSON.stringify({
+      provider: { mode: 'offline-fixture' },
+      padding: 'x'.repeat(256),
+    });
+
+    const result = await runMiddleware(middleware, 'POST', '/api/vision/test', oversized);
+    expect(result.res.statusCode).toBe(413);
+    expect(result.res.json()).toMatchObject({
+      ok: false,
+      error: { code: 'PAYLOAD_TOO_LARGE', status: 413 },
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 });

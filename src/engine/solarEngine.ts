@@ -10,7 +10,7 @@ import type {
   SunMapGrid,
   SunTimeframe,
 } from '../types/domain';
-import { pointInPolygon, rayPolygonMaxDistance } from './geometry';
+import { pointInPolygon, rayPolygonMinDistance } from './geometry';
 
 const DEG_TO_RAD = Math.PI / 180;
 
@@ -21,18 +21,23 @@ export interface SolarRay {
   weightHours: number;
 }
 
-interface ObstacleCaster {
+interface ShadowObstacle {
   obstacle: Obstacle;
+  heightFt: number;
   minX: number;
   minY: number;
   maxX: number;
   maxY: number;
 }
 
-function buildObstacleCasters(obstacles: readonly Obstacle[]): ObstacleCaster[] {
-  const casters: ObstacleCaster[] = [];
+function buildShadowObstacles(
+  obstacles: readonly Obstacle[],
+  scenario: DesignScenario,
+): ShadowObstacle[] {
+  const shadowObstacles: ShadowObstacle[] = [];
   for (const obstacle of obstacles) {
-    if (!obstacle.castsShadow || obstacle.heightFt <= 0 || obstacle.points.length < 3) continue;
+    const heightFt = scenario.obstacleHeightOverrides?.[obstacle.id] ?? obstacle.heightFt;
+    if (!obstacle.castsShadow || heightFt <= 0 || obstacle.points.length < 3) continue;
     let minX = Infinity;
     let minY = Infinity;
     let maxX = -Infinity;
@@ -43,9 +48,9 @@ function buildObstacleCasters(obstacles: readonly Obstacle[]): ObstacleCaster[] 
       if (pt.x > maxX) maxX = pt.x;
       if (pt.y > maxY) maxY = pt.y;
     }
-    casters.push({ obstacle, minX, minY, maxX, maxY });
+    shadowObstacles.push({ obstacle, heightFt, minX, minY, maxX, maxY });
   }
-  return casters;
+  return shadowObstacles;
 }
 
 export interface TimeframeOption {
@@ -122,7 +127,7 @@ export function buildSolarRays(
   return rays;
 }
 
-interface CanopyCaster {
+interface ShadowCanopy {
   feature: ExistingFeature;
   radiusSq: number;
   trunkClearanceFt: number;
@@ -130,24 +135,25 @@ interface CanopyCaster {
   passFactor: number;
 }
 
-function buildCanopyCasters(
+function buildShadowCanopies(
   features: readonly ExistingFeature[],
   scenario: DesignScenario,
-): CanopyCaster[] {
-  const casters: CanopyCaster[] = [];
+): ShadowCanopy[] {
+  const canopies: ShadowCanopy[] = [];
   for (const feature of features) {
     const status = scenario.featureStatuses[feature.id] ?? 'Keep';
     if (status !== 'Keep') continue;
-    if (feature.canopyRadiusFt <= 0 || feature.heightFt <= 0) continue;
-    casters.push({
+    const heightFt = scenario.featureHeightOverrides?.[feature.id] ?? feature.heightFt;
+    if (feature.canopyRadiusFt <= 0 || heightFt <= 0) continue;
+    canopies.push({
       feature,
       radiusSq: feature.canopyRadiusFt * feature.canopyRadiusFt,
-      trunkClearanceFt: feature.stratum === 'Tree' ? feature.heightFt * 0.28 : 0,
-      canopyTopFt: feature.heightFt,
+      trunkClearanceFt: feature.stratum === 'Tree' ? heightFt * 0.28 : 0,
+      canopyTopFt: heightFt,
       passFactor: feature.transmission === 'Dappled' ? 0.42 : 0.12,
     });
   }
-  return casters;
+  return canopies;
 }
 
 /** Computes a ~1 ft scalar Sun Map grid for the given SiteBase, DesignScenario, and timeframe. */
@@ -161,8 +167,8 @@ export function computeSunMap(
   const heightCells = Math.max(1, Math.ceil(site.lotHeightFt / cellSizeFt));
   const hours = new Float32Array(widthCells * heightCells);
   const rays = buildSolarRays(site.latitude, site.northAngleDeg, timeframe);
-  const obstacleCasters = buildObstacleCasters(site.obstacles);
-  const canopyCasters = buildCanopyCasters(site.existingFeatures, scenario);
+  const shadowObstacles = buildShadowObstacles(site.obstacles, scenario);
+  const shadowCanopies = buildShadowCanopies(site.existingFeatures, scenario);
 
   let minHours = Infinity;
   let maxHours = -Infinity;
@@ -174,13 +180,13 @@ export function computeSunMap(
       const pt: Point = { x: wx, y: wy };
 
       let insideOpaqueObstacle = false;
-      for (const caster of obstacleCasters) {
+      for (const shadowObs of shadowObstacles) {
         if (
-          wx >= caster.minX &&
-          wx <= caster.maxX &&
-          wy >= caster.minY &&
-          wy <= caster.maxY &&
-          pointInPolygon(pt, caster.obstacle.points)
+          wx >= shadowObs.minX &&
+          wx <= shadowObs.maxX &&
+          wy >= shadowObs.minY &&
+          wy <= shadowObs.maxY &&
+          pointInPolygon(pt, shadowObs.obstacle.points)
         ) {
           insideOpaqueObstacle = true;
           break;
@@ -193,23 +199,23 @@ export function computeSunMap(
           let transmission = 1;
           const rayDir: Point = { x: ray.dx, y: ray.dy };
 
-          for (const caster of obstacleCasters) {
-            const maxShadowDist = caster.obstacle.heightFt / ray.tanAlt;
+          for (const shadowObs of shadowObstacles) {
+            const maxShadowDist = shadowObs.heightFt / ray.tanAlt;
             // Coarse AABB projection guard before exact edge intersection
-            if (ray.dx > 0 && wx > caster.maxX) continue;
-            if (ray.dx < 0 && wx < caster.minX) continue;
-            if (ray.dy > 0 && wy > caster.maxY) continue;
-            if (ray.dy < 0 && wy < caster.minY) continue;
+            if (ray.dx > 0 && wx > shadowObs.maxX) continue;
+            if (ray.dx < 0 && wx < shadowObs.minX) continue;
+            if (ray.dy > 0 && wy > shadowObs.maxY) continue;
+            if (ray.dy < 0 && wy < shadowObs.minY) continue;
             if (
-              wx + maxShadowDist < caster.minX ||
-              wx - maxShadowDist > caster.maxX ||
-              wy + maxShadowDist < caster.minY ||
-              wy - maxShadowDist > caster.maxY
+              wx + maxShadowDist < shadowObs.minX ||
+              wx - maxShadowDist > shadowObs.maxX ||
+              wy + maxShadowDist < shadowObs.minY ||
+              wy - maxShadowDist > shadowObs.maxY
             ) {
               continue;
             }
 
-            const hitT = rayPolygonMaxDistance(pt, rayDir, caster.obstacle.points);
+            const hitT = rayPolygonMinDistance(pt, rayDir, shadowObs.obstacle.points);
             if (hitT !== null && hitT <= maxShadowDist) {
               transmission = 0;
               break;
@@ -217,7 +223,7 @@ export function computeSunMap(
           }
 
           if (transmission > 0) {
-            for (const canopy of canopyCasters) {
+            for (const canopy of shadowCanopies) {
               const tox = canopy.feature.center.x - wx;
               const toy = canopy.feature.center.y - wy;
               const proj = tox * ray.dx + toy * ray.dy;

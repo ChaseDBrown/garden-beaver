@@ -578,4 +578,46 @@ describe('placementEngine', () => {
     expect(diagnostics['p-bed-override']!.violations.some((v) => v.kind === 'moisture')).toBe(false);
     expect(diagnostics['p-zone-mismatch']!.violations.some((v) => v.kind === 'hardiness')).toBe(true);
   });
+
+  it('does not inherit bed moistureOverride for outside-bed placements (bedId === "") and emits out-of-bed warning', () => {
+    const sunGrid = makeUniformSunGrid(60, 60, 7);
+    const scenario = makeScenario({
+      gardenBeds: [
+        {
+          id: 'bed-wet-override',
+          name: 'Rain Garden',
+          vertices: [
+            { x: 6, y: 20, smooth: false },
+            { x: 20, y: 20, smooth: false },
+            { x: 20, y: 34, smooth: false },
+            { x: 6, y: 34, smooth: false },
+          ],
+          cutouts: [],
+          mulchType: 'Stone',
+          mulchDepthInches: 3,
+          moistureOverride: 'Wet',
+          defaultSpacingMode: 'Natural Touch',
+        },
+      ],
+      plantPlacements: [
+        // Outside all beds, sitting in Average drainage SlopeZone -> Medium moisture (matches test-perennial ['Dry', 'Medium'])
+        { id: 'p-outside-avg', bedId: '', speciesId: 'test-perennial', x: 35, y: 28 },
+        // Outside all beds, sitting inside Wet swale (y=50) -> moisture warning (Wet) and out-of-bed
+        { id: 'p-outside-wet', bedId: '', speciesId: 'test-perennial', x: 35, y: 50 },
+      ],
+    });
+
+    const diagnostics = evaluateScenarioPlacements(
+      BASE_SITE,
+      scenario,
+      TEST_CATALOG,
+      sunGrid,
+      DEFAULT_CLEARANCE,
+    );
+
+    expect(diagnostics['p-outside-avg']!.violations.some((v) => v.kind === 'out-of-bed')).toBe(true);
+    expect(diagnostics['p-outside-avg']!.violations.some((v) => v.kind === 'moisture')).toBe(false);
+    expect(diagnostics['p-outside-wet']!.violations.some((v) => v.kind === 'out-of-bed')).toBe(true);
+    expect(diagnostics['p-outside-wet']!.violations.some((v) => v.kind === 'moisture')).toBe(true);
+  });
 });

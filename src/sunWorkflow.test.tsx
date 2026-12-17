@@ -72,16 +72,34 @@ describe('Sun Map & Manual Override Brush workflow in Sun & Beds mode', () => {
     fireEvent.click(within(mapleRow).getByRole('button', { name: 'Remove' }));
     expect(screen.getByText(/Mature Red Maple · Removed/i)).toBeInTheDocument();
 
-    // Switching to second scenario keeps Mature Red Maple as Keep (SiteBase not mutated)
+    // Kept shrubs also render height sliders
+    const azaleaRow = within(treesPopover).getByTestId('feature-row-existing-porch-azalea');
+    const azaleaSlider = within(azaleaRow).getByLabelText(/Existing Encore Azalea height/i) as HTMLInputElement;
+    expect(azaleaSlider).toBeInTheDocument();
+    fireEvent.change(azaleaSlider, { target: { value: '7' } });
+    expect(within(azaleaRow).getByText('7 ft')).toBeInTheDocument();
+
+    // Switching to second scenario keeps Mature Red Maple as Keep and isolates shrub height override (SiteBase not mutated)
     fireEvent.change(screen.getByLabelText('Active Design Scenario'), {
       target: { value: 'scenario-cypress-removed' },
     });
     expect(screen.getByText(/Mature Red Maple · Fixed/i)).toBeInTheDocument();
+    const azaleaSliderOther = within(treesPopover).getByLabelText(
+      /Existing Encore Azalea height/i,
+    ) as HTMLInputElement;
+    expect(azaleaSliderOther.value).toBe('4');
 
-    // Adjust Main Residence height slider
+    // Adjust Main Residence height slider in second scenario; verify first scenario retains base height
     const houseSlider = within(treesPopover).getByLabelText(/Main Residence \(2-Story\) height/i);
     fireEvent.change(houseSlider, { target: { value: '32' } });
     expect(within(treesPopover).getByText('32 ft')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Active Design Scenario'), {
+      target: { value: 'scenario-pollinator' },
+    });
+    const houseSliderFirst = within(treesPopover).getByLabelText(
+      /Main Residence \(2-Story\) height/i,
+    ) as HTMLInputElement;
+    expect(houseSliderFirst.value).not.toBe('32');
   });
 
   it('paints Manual Sun Override Brush strokes per Design Scenario and resets cleanly', () => {

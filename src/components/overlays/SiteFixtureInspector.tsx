@@ -1,6 +1,10 @@
 import React, { useId } from 'react';
 import { Building2, Trash2, Trees, X } from 'lucide-react';
-import { BOTANICAL_ATLAS_THEME, getReadableInkForFill } from '../../theme/botanicalAtlas';
+import {
+  BOTANICAL_ATLAS_THEME,
+  getObstacleFill,
+  getReadableInkForFill,
+} from '../../theme/botanicalAtlas';
 import type {
   ExistingFeature,
   ExistingFeatureKind,
@@ -56,20 +60,6 @@ function stratumToKind(stratum: VerticalStratum): ExistingFeatureKind {
   }
 }
 
-function defaultObstacleHex(kind: ObstacleKind): string {
-  const { canvas } = BOTANICAL_ATLAS_THEME;
-  switch (kind) {
-    case 'house':
-      return canvas.houseFill;
-    case 'porch':
-      return canvas.porchFill;
-    case 'hardscape':
-      return canvas.hardscapeFill;
-    case 'fence':
-      return canvas.fenceFill;
-  }
-}
-
 export const SiteFixtureInspector: React.FC<SiteFixtureInspectorProps> = ({
   selectedItem,
   obstacles,
@@ -91,7 +81,7 @@ export const SiteFixtureInspector: React.FC<SiteFixtureInspectorProps> = ({
     const obs = obstacles.find((o) => o.id === selectedItem.id);
     if (!obs) return null;
 
-    const currentFill = obs.color ?? defaultObstacleHex(obs.kind);
+    const currentFill = getObstacleFill(obs);
     const adaptiveInk = getReadableInkForFill(currentFill);
 
     return (

@@ -1,7 +1,7 @@
 import { buildPlantSchedule } from '../engine/plantSchedule';
 import { BOTANICAL_ATLAS_THEME } from '../theme/botanicalAtlas';
 import type { DesignScenario, PlantSpecies, SiteBase, UnitSystem } from '../types/domain';
-import { formatMulchBulk } from '../utils/units';
+import { formatLength, formatMulchBulk } from '../utils/units';
 
 export interface RenderPlantingPlanPngOptions {
   site: SiteBase;
@@ -52,13 +52,22 @@ export async function renderPlantingPlanPngBlob(
   const vbW = viewBox && viewBox.width > 0 ? viewBox.width : Math.max(40, site.lotWidthFt + 12);
   const vbH = viewBox && viewBox.height > 0 ? viewBox.height : Math.max(40, site.lotHeightFt + 12);
 
+  const schedule = buildPlantSchedule(site, scenario, speciesMap);
+
   const headerHeight = 148;
-  const footerHeight = 120;
   const pad = 48;
   const drawingWidth = targetWidthPx - pad * 2;
   const drawingHeight = Math.round(drawingWidth * (vbH / vbW));
+
+  const scheduleGap = 28;
+  const summaryBandHeight = schedule.removedExistingFeatures.length > 0 ? 104 : 68;
+  const tableHeaderHeight = 44;
+  const tableRowHeight = 38;
+  const tableBodyHeight = Math.max(1, schedule.rows.length) * tableRowHeight;
+  const scheduleSectionHeight = summaryBandHeight + tableHeaderHeight + tableBodyHeight + 16;
+
   const canvasWidth = targetWidthPx;
-  const canvasHeight = headerHeight + drawingHeight + footerHeight + pad;
+  const canvasHeight = headerHeight + drawingHeight + scheduleGap + scheduleSectionHeight + pad;
 
   const svgMarkup = serializeArchitecturalSvg(svgElement);
   const svgBlob = new Blob([svgMarkup], { type: 'image/svg+xml;charset=utf-8' });
@@ -105,35 +114,105 @@ export async function renderPlantingPlanPngBlob(
     // Architectural SVG plan
     ctx.drawImage(img, pad, headerHeight, drawingWidth, drawingHeight);
 
-    // Footer Plant Schedule summary strip
-    const schedule = buildPlantSchedule(site, scenario, speciesMap);
-    const footerTop = headerHeight + drawingHeight + 24;
+    // Embedded full Plant Schedule section
+    const sectionTop = headerHeight + drawingHeight + scheduleGap;
     ctx.fillStyle = '#f7f5ee';
-    ctx.fillRect(pad, footerTop, drawingWidth, footerHeight - 28);
+    ctx.fillRect(pad, sectionTop, drawingWidth, scheduleSectionHeight);
     ctx.strokeStyle = '#d5cfc0';
     ctx.lineWidth = 2;
-    ctx.strokeRect(pad, footerTop, drawingWidth, footerHeight - 28);
+    ctx.strokeRect(pad, sectionTop, drawingWidth, scheduleSectionHeight);
+
+    const innerLeft = pad + 20;
+    const innerWidth = drawingWidth - 40;
 
     ctx.fillStyle = '#1c3429';
-    ctx.font = '700 22px sans-serif';
+    ctx.font = '700 24px Georgia, serif';
     const mulchText = `${formatMulchBulk(schedule.totalMulchCuFt, units)} (${schedule.totalMulchBags2CuFt} × 2 cu ft bags)`;
     ctx.fillText(
       `Plant Schedule: ${schedule.totalPlants} plants (${schedule.rows.length} species)  ·  Bulk Mulch: ${mulchText}`,
-      pad + 20,
-      footerTop + 36,
+      innerLeft,
+      sectionTop + 38,
+      innerWidth,
     );
 
-    ctx.fillStyle = '#4a5950';
-    ctx.font = '500 19px sans-serif';
-    const topSpecies = schedule.rows
-      .slice(0, 6)
-      .map((r) => `${r.species.code} ×${r.quantity} ${r.species.commonName}`)
-      .join('  |  ');
-    const removeNote =
-      schedule.removedExistingFeatures.length > 0
-        ? `   ·   Remove: ${schedule.removedExistingFeatures.map((f) => f.name).join(', ')}`
-        : '';
-    ctx.fillText(`${topSpecies}${removeNote}`, pad + 20, footerTop + 70, drawingWidth - 40);
+    if (schedule.removedExistingFeatures.length > 0) {
+      ctx.fillStyle = '#9e260e';
+      ctx.font = '600 18px sans-serif';
+      const removedNames = schedule.removedExistingFeatures.map((f) => f.name).join(', ');
+      ctx.fillText(`Remove Existing Features: ${removedNames}`, innerLeft, sectionTop + 74, innerWidth);
+    }
+
+    // Column layout (Code, Plant, Stratum, Qty, Spread, Sun, Beds)
+    const columns = [
+      { label: 'Code', x: 0, width: Math.round(innerWidth * 0.06) },
+      { label: 'Plant', x: Math.round(innerWidth * 0.06), width: Math.round(innerWidth * 0.30) },
+      { label: 'Stratum', x: Math.round(innerWidth * 0.36), width: Math.round(innerWidth * 0.12) },
+      { label: 'Qty', x: Math.round(innerWidth * 0.48), width: Math.round(innerWidth * 0.06) },
+      { label: 'Spread', x: Math.round(innerWidth * 0.54), width: Math.round(innerWidth * 0.10) },
+      { label: 'Sun', x: Math.round(innerWidth * 0.64), width: Math.round(innerWidth * 0.10) },
+      { label: 'Beds', x: Math.round(innerWidth * 0.74), width: Math.round(innerWidth * 0.26) },
+    ] as const;
+
+    const tableHeaderTop = sectionTop + summaryBandHeight;
+    ctx.fillStyle = '#ece8dc';
+    ctx.fillRect(pad + 2, tableHeaderTop, drawingWidth - 4, tableHeaderHeight);
+    ctx.fillStyle = '#1c3429';
+    ctx.font = '700 17px sans-serif';
+    for (const col of columns) {
+      ctx.fillText(col.label, innerLeft + col.x, tableHeaderTop + 28, col.width - 10);
+    }
+    ctx.fillStyle = '#b8b19f';
+    ctx.fillRect(pad + 2, tableHeaderTop + tableHeaderHeight - 1, drawingWidth - 4, 2);
+
+    const rowsTop = tableHeaderTop + tableHeaderHeight;
+    if (schedule.rows.length === 0) {
+      ctx.fillStyle = '#6c776f';
+      ctx.font = '500 17px sans-serif';
+      ctx.fillText('No plants placed in this Design Scenario.', innerLeft, rowsTop + 25, innerWidth);
+    } else {
+      schedule.rows.forEach((row, idx) => {
+        const rowTop = rowsTop + idx * tableRowHeight;
+        if (idx % 2 === 1) {
+          ctx.fillStyle = '#fcfbf7';
+          ctx.fillRect(pad + 2, rowTop, drawingWidth - 4, tableRowHeight);
+        }
+        const textY = rowTop + 25;
+        ctx.fillStyle = '#1c3429';
+        ctx.font = '700 16px ui-monospace, monospace';
+        ctx.fillText(row.species.code, innerLeft + columns[0].x, textY, columns[0].width - 10);
+
+        ctx.font = '600 16px sans-serif';
+        const plantLabel = row.species.botanicalName
+          ? `${row.species.commonName} (${row.species.botanicalName})`
+          : row.species.commonName;
+        ctx.fillText(plantLabel, innerLeft + columns[1].x, textY, columns[1].width - 12);
+
+        ctx.fillStyle = '#4a5950';
+        ctx.font = '500 16px sans-serif';
+        ctx.fillText(row.species.stratum, innerLeft + columns[2].x, textY, columns[2].width - 10);
+
+        ctx.font = '600 16px ui-monospace, monospace';
+        ctx.fillText(String(row.quantity), innerLeft + columns[3].x, textY, columns[3].width - 10);
+        ctx.fillText(
+          formatLength(row.species.matureWidthFt, units, 1),
+          innerLeft + columns[4].x,
+          textY,
+          columns[4].width - 10,
+        );
+        ctx.fillText(
+          `${row.species.sunMinHours}–${row.species.sunMaxHours}h`,
+          innerLeft + columns[5].x,
+          textY,
+          columns[5].width - 10,
+        );
+
+        ctx.font = '500 15px sans-serif';
+        ctx.fillText(row.bedNames.join(', '), innerLeft + columns[6].x, textY, columns[6].width - 10);
+
+        ctx.fillStyle = '#d5cfc0';
+        ctx.fillRect(pad + 2, rowTop + tableRowHeight - 1, drawingWidth - 4, 1);
+      });
+    }
 
     const pngBlob = await new Promise<Blob>((resolve, reject) => {
       canvas.toBlob(

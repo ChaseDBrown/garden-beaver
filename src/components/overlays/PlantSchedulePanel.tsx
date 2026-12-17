@@ -2,7 +2,7 @@ import React, { useId, useMemo } from 'react';
 import { ClipboardList, Download, FileSpreadsheet, Trash2, X } from 'lucide-react';
 import { buildPlantSchedule } from '../../engine/plantSchedule';
 import type { DesignScenario, PlantSpecies, SiteBase, UnitSystem } from '../../types/domain';
-import { formatLength, formatMulchBulk } from '../../utils/units';
+import { formatLength, formatMulchBulk, formatMulchDepth } from '../../utils/units';
 
 export interface PlantSchedulePanelProps {
   site: SiteBase;
@@ -103,7 +103,7 @@ export const PlantSchedulePanel: React.FC<PlantSchedulePanelProps> = ({
           <div className="schedule-bed-mulch-list">
             {schedule.bedMulch.map((b) => (
               <span key={b.bedId} className="bed-mulch-chip">
-                {b.bedName}: {formatMulchBulk(b.cuFt, units)} @ {b.mulchDepthInches}&quot;
+                {b.bedName}: {formatMulchBulk(b.cuFt, units)} @ {formatMulchDepth(b.mulchDepthInches, units)}
               </span>
             ))}
           </div>

@@ -2,6 +2,7 @@ import React, { useEffect, useId, useState } from 'react';
 import { CheckCircle2, Cloud, Cpu, Eye, EyeOff, FlaskConical, Loader2, X, XCircle } from 'lucide-react';
 import { useLightDismissDialog } from '../../hooks/useLightDismissDialog';
 import {
+  DEFAULT_BYOK_MODELS,
   testVisionProvider,
   type VisionSettings,
   type VisionTestResult,
@@ -15,12 +16,6 @@ export interface VisionSettingsModalProps {
   onClose: () => void;
   testProvider?: (settings: VisionSettings) => Promise<VisionTestResult>;
 }
-
-const DEFAULT_BYOK_MODELS: Record<ByokProvider, string> = {
-  gemini: 'gemini-2.5-flash',
-  openai: 'gpt-4.1-mini',
-  anthropic: 'claude-sonnet-4-20250514',
-};
 
 export const VisionSettingsModal: React.FC<VisionSettingsModalProps> = ({
   open,

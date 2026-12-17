@@ -71,14 +71,14 @@ export const PlacementsLayer: React.FC<PlacementsLayerProps> = ({
     ? diagnosticsById[selectedPlacement.id]
     : undefined;
 
-  const conflictTargets: PlantPlacement[] = [];
+  const violationTargets: PlantPlacement[] = [];
   if (interactive && selectedPlacement && selectedDiagnostics) {
     const seen = new Set<string>();
     for (const v of selectedDiagnostics.violations) {
       if (v.kind === 'spacing' && v.relatedPlacementId && !seen.has(v.relatedPlacementId)) {
         seen.add(v.relatedPlacementId);
         const other = placementById.get(v.relatedPlacementId);
-        if (other) conflictTargets.push(other);
+        if (other) violationTargets.push(other);
       }
     }
   }
@@ -253,12 +253,12 @@ export const PlacementsLayer: React.FC<PlacementsLayerProps> = ({
         );
       })}
 
-      {/* Dashed conflict connector lines when a placement with spacing conflicts is selected */}
+      {/* Dashed violation connector lines when a placement with spacing violations is selected */}
       {selectedPlacement &&
-        conflictTargets.map((other) => (
+        violationTargets.map((other) => (
           <line
-            key={`conflict-${selectedPlacement.id}-${other.id}`}
-            data-conflict-line="true"
+            key={`violation-${selectedPlacement.id}-${other.id}`}
+            data-violation-line="true"
             x1={selectedPlacement.x}
             y1={selectedPlacement.y}
             x2={other.x}

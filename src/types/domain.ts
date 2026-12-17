@@ -232,6 +232,8 @@ export interface DesignScenario {
   gardenBeds: GardenBed[];
   plantPlacements: PlantPlacement[];
   sunOverrides: SunOverrideStroke[];
+  obstacleHeightOverrides?: Record<string, number>;
+  featureHeightOverrides?: Record<string, number>;
 }
 
 export interface SunMapGrid {

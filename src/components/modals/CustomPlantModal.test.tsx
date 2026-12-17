@@ -1,8 +1,12 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { getDefaultVisionSettings, type VisionSettings } from '../../services/visionExtraction';
 import { CustomPlantModal } from './CustomPlantModal';
 
 describe('CustomPlantModal', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
   it('opens a native <dialog> with closedby="any", accessible heading, and no redundant ARIA role', () => {
     const onClose = vi.fn();
     const onSave = vi.fn();
@@ -89,5 +93,77 @@ describe('CustomPlantModal', () => {
     fireEvent.pointerDown(dialog, { clientX: 20, clientY: 20 });
     fireEvent.pointerUp(dialog, { clientX: 20, clientY: 20 });
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('forwards visionSettings through /api/vision/plant-lookup and displays warning on proxy error', async () => {
+    const localSettings: VisionSettings = {
+      ...getDefaultVisionSettings(),
+      mode: 'local-openai',
+      localEndpointUrl: 'http://127.0.0.1:8080/v1',
+      localModel: 'Qwen4-35B-A3B-GGUF',
+    };
+
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            ok: true,
+            provider: 'local-openai',
+            model: 'Qwen4-35B-A3B-GGUF',
+            rawText: JSON.stringify({
+              commonName: 'Native Pawpaw',
+              botanicalName: 'Asimina triloba',
+              code: 'PAW',
+              stratum: 'Tree',
+              foliage: 'Deciduous',
+              matureWidthFt: 18,
+              yearOneWidthFt: 4,
+              matureHeightFt: 24,
+              sunMinHours: 3,
+              sunMaxHours: 7,
+              zoneMin: 5,
+              zoneMax: 9,
+              moisture: ['Medium', 'Wet'],
+            }),
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ ok: false, error: { message: 'VLM timeout' } }),
+          { status: 504, headers: { 'content-type': 'application/json' } },
+        ),
+      );
+
+    render(
+      <CustomPlantModal
+        isOpen={true}
+        visionSettings={localSettings}
+        onClose={vi.fn()}
+        onSave={vi.fn()}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText(/Common Name/i), {
+      target: { value: 'Native Pawpaw' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Auto-Fill Specs/i }));
+
+    await waitFor(() => {
+      expect(screen.getByLabelText(/3-Letter Code/i)).toHaveValue('PAW');
+    });
+    expect(fetchSpy).toHaveBeenCalledWith(
+      '/api/vision/plant-lookup',
+      expect.objectContaining({ method: 'POST' }),
+    );
+    expect(screen.getByLabelText(/Botanical Name/i)).toHaveValue('Asimina triloba');
+
+    // Second click triggers non-OK warning
+    fireEvent.click(screen.getByRole('button', { name: /Auto-Fill Specs/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/VLM timeout/i)).toBeInTheDocument();
+    });
   });
 });

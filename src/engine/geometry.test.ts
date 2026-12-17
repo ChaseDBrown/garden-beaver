@@ -10,7 +10,7 @@ import {
   pointInPolygon,
   polygonArea,
   polygonCentroid,
-  rayPolygonMaxDistance,
+  rayPolygonMinDistance,
   raySegmentIntersect,
   sampleBedOutline,
   signedDistanceToPolygon,
@@ -207,7 +207,7 @@ describe('geometry engine', () => {
       { x: 14, y: 8 },
       { x: 10, y: 8 },
     ];
-    expect(rayPolygonMaxDistance({ x: 0, y: 5 }, { x: 1, y: 0 }, box)).toBeCloseTo(10, 5);
+    expect(rayPolygonMinDistance({ x: 0, y: 5 }, { x: 1, y: 0 }, box)).toBeCloseTo(10, 5);
 
     const bounds = computeSiteBounds(80, 110, [
       { x: 4, y: 4 },

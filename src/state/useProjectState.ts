@@ -190,6 +190,12 @@ function cloneScenario(
     gardenBeds: clonedBeds,
     plantPlacements: clonedPlacements,
     sunOverrides: clonedOverrides,
+    ...(source.obstacleHeightOverrides
+      ? { obstacleHeightOverrides: { ...source.obstacleHeightOverrides } }
+      : {}),
+    ...(source.featureHeightOverrides
+      ? { featureHeightOverrides: { ...source.featureHeightOverrides } }
+      : {}),
   };
 }
 
@@ -595,7 +601,10 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
         selectedSiteItem: null,
         draftPoints: [],
         canvasTool:
-          state.canvasTool === 'pan' || state.canvasTool === 'sun-brush'
+          state.canvasTool === 'pan' ||
+          (state.activeTab === action.tab &&
+            state.canvasTool === 'sun-brush' &&
+            action.tab === 'sun-beds')
             ? state.canvasTool
             : 'select',
       };
@@ -658,25 +667,21 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
         sunOverrides: [],
       }));
     case 'SET_OBSTACLE_HEIGHT':
-      return {
-        ...state,
-        site: {
-          ...state.site,
-          obstacles: state.site.obstacles.map((obs) =>
-            obs.id === action.obstacleId ? { ...obs, heightFt: Math.max(0, action.heightFt) } : obs,
-          ),
+      return updateActiveScenario(state, (sc) => ({
+        ...sc,
+        obstacleHeightOverrides: {
+          ...sc.obstacleHeightOverrides,
+          [action.obstacleId]: Math.max(0, action.heightFt),
         },
-      };
+      }));
     case 'SET_FEATURE_HEIGHT':
-      return {
-        ...state,
-        site: {
-          ...state.site,
-          existingFeatures: state.site.existingFeatures.map((feat) =>
-            feat.id === action.featureId ? { ...feat, heightFt: Math.max(1, action.heightFt) } : feat,
-          ),
+      return updateActiveScenario(state, (sc) => ({
+        ...sc,
+        featureHeightOverrides: {
+          ...sc.featureHeightOverrides,
+          [action.featureId]: Math.max(1, action.heightFt),
         },
-      };
+      }));
     case 'SELECT_BED':
       return { ...state, selectedBedId: action.bedId };
     case 'ADD_DRAFT_POINT':
@@ -753,6 +758,7 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
         updateBedInScenario(sc, action.bedId, (bed) => ({ ...bed, ...action.patch })),
       );
     case 'DELETE_BED':
+      if (!action.bedId) return state;
       return {
         ...updateActiveScenario(state, (sc) => ({
           ...sc,
@@ -984,7 +990,7 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
                   ...p,
                   x: action.point.x,
                   y: action.point.y,
-                  bedId: containingBed ? containingBed.id : p.bedId,
+                  bedId: containingBed ? containingBed.id : '',
                 }
               : p,
           ),

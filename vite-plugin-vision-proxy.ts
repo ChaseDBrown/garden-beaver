@@ -47,6 +47,36 @@ const VISION_ROUTES = new Set([
 ]);
 
 const DEFAULT_MAX_BODY_BYTES = 25 * 1024 * 1024;
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
+
+class PayloadTooLargeError extends Error {
+  readonly status = 413 as const;
+
+  constructor(maxBytes: number) {
+    super(`Request payload exceeds ${maxBytes} bytes limit.`);
+    this.name = 'PayloadTooLargeError';
+  }
+}
+
+function isLoopbackHostname(hostname: string): boolean {
+  return LOOPBACK_HOSTS.has(hostname.toLowerCase());
+}
+
+function getProcessEnv(): Record<string, string | undefined> | undefined {
+  return (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
+}
+
+function assertAllowedLocalUpstreamUrl(rawUrl: string): void {
+  if (getProcessEnv()?.GARDENBEAVER_ALLOW_REMOTE_LOCAL_VLM === '1') {
+    return;
+  }
+  const parsed = new URL(rawUrl);
+  if (!isLoopbackHostname(parsed.hostname)) {
+    throw new Error(
+      `Local VLM endpoint host "${parsed.hostname}" is not a loopback address. Use localhost, 127.0.0.1, or [::1], or set GARDENBEAVER_ALLOW_REMOTE_LOCAL_VLM=1 to allow remote hosts.`,
+    );
+  }
+}
 
 function sendJson(res: ProxyResponse, statusCode: number, payload: unknown): void {
   res.statusCode = statusCode;
@@ -92,19 +122,27 @@ function readJsonBody(
   return new Promise((resolve, reject) => {
     const chunks: Uint8Array[] = [];
     let totalBytes = 0;
+    let exceeded = false;
+    let settled = false;
 
     req.on('data', (chunk: Uint8Array | string) => {
+      if (exceeded || settled) return;
       const bytes =
         typeof chunk === 'string' ? new TextEncoder().encode(chunk) : chunk;
       totalBytes += bytes.byteLength;
       if (totalBytes > maxBytes) {
-        reject(new Error(`Request payload exceeds ${maxBytes} bytes limit.`));
+        exceeded = true;
+        chunks.length = 0;
+        settled = true;
+        reject(new PayloadTooLargeError(maxBytes));
         return;
       }
       chunks.push(bytes);
     });
 
     req.on('end', () => {
+      if (exceeded || settled) return;
+      settled = true;
       const combined = new Uint8Array(totalBytes);
       let offset = 0;
       for (const chunk of chunks) {
@@ -129,6 +167,9 @@ function readJsonBody(
     });
 
     req.on('error', (err: Error) => {
+      if (settled) return;
+      settled = true;
+      chunks.length = 0;
       reject(err);
     });
   });
@@ -200,6 +241,10 @@ export function createVisionProxyMiddleware(
       try {
         body = await readJsonBody(req, maxBodyBytes);
       } catch (err) {
+        if (err instanceof PayloadTooLargeError) {
+          sendProxyError(res, err.status, 'PAYLOAD_TOO_LARGE', err.message);
+          return;
+        }
         sendProxyError(
           res,
           400,
@@ -285,6 +330,9 @@ export function createVisionProxyMiddleware(
             sitePhotos: body.sitePhotos as VisionExtractionRequestPayload['sitePhotos'],
             siteContext: body.siteContext as VisionExtractionRequestPayload['siteContext'],
           });
+        }
+        if (provider.mode === 'local-openai') {
+          assertAllowedLocalUpstreamUrl(upstream.url);
         }
       } catch (err) {
         sendProxyError(

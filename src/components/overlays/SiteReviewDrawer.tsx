@@ -609,7 +609,7 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
         />
 
         <p className="drawer-hint">
-          Drag pins on the map to adjust placement; click any pin to preview photo &amp; notes.
+          Drag pins on the canvas to adjust placement; click any pin to preview photo &amp; notes.
         </p>
 
         <ul className="photo-list" aria-label="Uploaded Site Photos">

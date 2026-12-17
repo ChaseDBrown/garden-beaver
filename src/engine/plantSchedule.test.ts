@@ -218,4 +218,24 @@ describe('Plant Schedule Engine', () => {
     expect(csv).toContain('13 bags (2 cu ft)');
     expect(csv).toContain('Remove Existing Feature,Overgrown Leyland Cypress');
   });
+
+  it('attributes outside-bed placements (bedId === "") to Outside Bed instead of gardenBeds[0]', () => {
+    const speciesMap = buildSpeciesMap();
+    const bed = makeRectBed('bed-first', 'First Bed', 10, 10, 3);
+    const scenario: DesignScenario = {
+      id: 'sc-outside',
+      name: 'Outside Test',
+      description: '',
+      featureStatuses: {},
+      gardenBeds: [bed],
+      sunOverrides: [],
+      plantPlacements: [
+        { id: 'p-out', bedId: '', speciesId: 'coneflower', x: 40, y: 40 },
+      ],
+    };
+
+    const schedule = buildPlantSchedule(INITIAL_SITE_BASE, scenario, speciesMap);
+    expect(schedule.rows).toHaveLength(1);
+    expect(schedule.rows[0]?.bedNames).toEqual(['Outside Bed']);
+  });
 });
