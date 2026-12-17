@@ -2,6 +2,7 @@ import React, { useId } from 'react';
 import {
   Building2,
   Check,
+  Flower2,
   Hand,
   Magnet,
   MousePointer2,
@@ -9,6 +10,8 @@ import {
   PenTool,
   RotateCcw,
   Ruler,
+  ShieldAlert,
+  Sprout,
   Sun,
   TreePine,
   Trees,
@@ -16,6 +19,7 @@ import {
 } from 'lucide-react';
 import type { CanvasTool, UnitSystem, WorkflowTab } from '../../types/domain';
 import { formatLength } from '../../utils/units';
+import type { CanopyViewMode } from '../canvas/PlacementsLayer';
 
 export type SunBedsDockPopover = 'none' | 'sun' | 'trees';
 
@@ -25,6 +29,9 @@ export interface BottomDockProps {
   snapToGrid: boolean;
   units?: UnitSystem;
   activeDockPopover?: SunBedsDockPopover;
+  showCatalog?: boolean;
+  canopyViewMode?: CanopyViewMode;
+  showBuffersPopover?: boolean;
   brushHours?: number;
   brushRadiusFt?: number;
   overrideCount?: number;
@@ -39,6 +46,9 @@ export interface BottomDockProps {
   onToggleSunPopover?: () => void;
   onToggleTreesPopover?: () => void;
   onToggleSunBrush?: () => void;
+  onToggleCatalog?: () => void;
+  onToggleCanopyViewMode?: () => void;
+  onToggleBuffersPopover?: () => void;
   onChangeBrushHours?: (hours: number) => void;
   onChangeBrushRadius?: (radiusFt: number) => void;
   onResetSunOverrides?: () => void;
@@ -56,6 +66,9 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   snapToGrid,
   units = 'imperial',
   activeDockPopover = 'none',
+  showCatalog = false,
+  canopyViewMode = 'mature',
+  showBuffersPopover = false,
   brushHours = 6,
   brushRadiusFt = 6,
   overrideCount = 0,
@@ -70,6 +83,9 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   onToggleSunPopover,
   onToggleTreesPopover,
   onToggleSunBrush,
+  onToggleCatalog,
+  onToggleCanopyViewMode,
+  onToggleBuffersPopover,
   onChangeBrushHours,
   onChangeBrushRadius,
   onResetSunOverrides,
@@ -289,6 +305,48 @@ export const BottomDock: React.FC<BottomDockProps> = ({
               >
                 <Paintbrush size={14} aria-hidden="true" />
                 <span>Sun Brush</span>
+              </button>
+            )}
+            <span className="dock-sep" aria-hidden="true" />
+          </>
+        )}
+
+        {activeTab === 'planting' && (
+          <>
+            {onToggleCatalog && (
+              <button
+                type="button"
+                className="dock-btn primary"
+                aria-label="Add Plant"
+                aria-pressed={showCatalog}
+                onClick={onToggleCatalog}
+              >
+                <Flower2 size={14} aria-hidden="true" />
+                <span>Add Plant</span>
+              </button>
+            )}
+            {onToggleCanopyViewMode && (
+              <button
+                type="button"
+                className="dock-btn"
+                aria-label="Mature vs Year 1 canopy preview"
+                aria-pressed={canopyViewMode === 'year-1'}
+                onClick={onToggleCanopyViewMode}
+              >
+                <Sprout size={14} aria-hidden="true" />
+                <span>{canopyViewMode === 'year-1' ? 'Year 1' : 'Mature'}</span>
+              </button>
+            )}
+            {onToggleBuffersPopover && (
+              <button
+                type="button"
+                className="dock-btn"
+                aria-label="Clearance Buffers"
+                aria-pressed={showBuffersPopover}
+                onClick={onToggleBuffersPopover}
+              >
+                <ShieldAlert size={14} aria-hidden="true" />
+                <span>Buffers</span>
               </button>
             )}
             <span className="dock-sep" aria-hidden="true" />

@@ -5,6 +5,9 @@ import type { CanvasViewportController } from '../../hooks/useCanvasViewport';
 import type {
   CanvasTool,
   DesignScenario,
+  PlacementDiagnostics,
+  PlantColorMode,
+  PlantSpecies,
   Point,
   SelectedSiteItem,
   SiteBase,
@@ -16,10 +19,12 @@ import type {
   WorkflowTab,
 } from '../../types/domain';
 import { formatLength, FT_TO_M } from '../../utils/units';
+import { PlantHoverTooltip } from '../overlays/PlantHoverTooltip';
 import { BedHandlesLayer, BedsLayer } from './BedsLayer';
 import { CompassRose, ZoomHud } from './CanvasHud';
 import { FixturesLayer } from './FixturesLayer';
 import { GridAndSurveyLayer } from './GridAndSurveyLayer';
+import { type CanopyViewMode, PlacementsLayer } from './PlacementsLayer';
 import { SitePhotosLayer } from './SitePhotosLayer';
 import { SlopeZonesLayer } from './SlopeZonesLayer';
 import { SunMapLayer } from './SunMapLayer';
@@ -76,11 +81,22 @@ export interface SiteCanvasProps {
     pt: Point,
   ) => void;
   onDeleteBedCutout: (bedId: string, cutoutIndex: number) => void;
+  speciesMap?: ReadonlyMap<string, PlantSpecies>;
+  diagnosticsById?: Readonly<Record<string, PlacementDiagnostics>>;
+  plantColorMode?: PlantColorMode;
+  canopyViewMode?: CanopyViewMode;
+  selectedPlacementId?: string | null;
+  armedSpecies?: PlantSpecies | null;
+  onSelectPlacement?: (placementId: string | null) => void;
+  onPlaceArmedPlant?: (pt: Point) => void;
+  onMovePlacement?: (placementId: string, pt: Point) => void;
+  onDisarmSpecies?: () => void;
 }
 
 type DragState =
   | { type: 'pan'; lastClientX: number; lastClientY: number }
   | { type: 'photo-pin'; photoId: string }
+  | { type: 'plant-placement'; placementId: string }
   | { type: 'calibration-point'; which: 'p1' | 'p2' }
   | { type: 'lot-vertex'; index: number }
   | { type: 'obs-vertex'; obstacleId: string; index: number }
@@ -147,12 +163,28 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
   onDeleteBedVertex,
   onMoveBedCutoutVertex,
   onDeleteBedCutout,
+  speciesMap = new Map<string, PlantSpecies>(),
+  diagnosticsById = {},
+  plantColorMode = 'stratum',
+  canopyViewMode = 'mature',
+  selectedPlacementId = null,
+  armedSpecies = null,
+  onSelectPlacement,
+  onPlaceArmedPlant,
+  onMovePlacement,
+  onDisarmSpecies,
 }) => {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [drag, setDrag] = useState<DragState | null>(null);
   const [hoverWorld, setHoverWorld] = useState<Point | null>(null);
   const [isPaintingBrush, setIsPaintingBrush] = useState(false);
   const [brushCursorWorld, setBrushCursorWorld] = useState<Point | null>(null);
+  const [hoveredPlacement, setHoveredPlacement] = useState<{
+    id: string;
+    clientX: number;
+    clientY: number;
+    containerRect: DOMRect | null;
+  } | null>(null);
   const lastBrushPtRef = useRef<Point | null>(null);
 
   const effectiveSnapStepFt = units === 'imperial' ? gridStepFt : 0.5 / FT_TO_M;
@@ -169,12 +201,14 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
           canvasTool === 'add-existing'
         ) {
           onCancelDraft();
+        } else if (armedSpecies && onDisarmSpecies) {
+          onDisarmSpecies();
         }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [canvasTool, onCancelDraft]);
+  }, [armedSpecies, canvasTool, onCancelDraft, onDisarmSpecies]);
 
   const clampToLot = (pt: Point): Point => ({
     x: Math.round(Math.max(0, Math.min(site.lotWidthFt, pt.x)) * 10) / 10,
@@ -237,10 +271,46 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
       return;
     }
 
+    if (activeTab === 'planting' && e.button === 0) {
+      if (armedSpecies && onPlaceArmedPlant) {
+        const rawWorld = viewport.clientToWorldPoint(e.clientX, e.clientY);
+        const snapped = snapPoint(rawWorld, snapToGrid, fineSnapStepFt);
+        onPlaceArmedPlant(snapped);
+        return;
+      }
+      if (canvasTool === 'select') {
+        onSelectPlacement?.(null);
+        return;
+      }
+    }
+
     if (activeTab === 'site-review' && canvasTool === 'select') {
       onSelectPhoto?.(null);
       onSelectSiteItem?.(null);
     }
+  };
+
+  const handleStartPlacementDrag = (placementId: string, e: React.PointerEvent<SVGGElement>) => {
+    if (canvasTool === 'pan' || e.button === 1 || e.shiftKey) return;
+    if (armedSpecies) return;
+    e.stopPropagation();
+    svgRef.current?.setPointerCapture?.(e.pointerId);
+    setHoveredPlacement(null);
+    setDrag({ type: 'plant-placement', placementId });
+    onSelectPlacement?.(placementId);
+  };
+
+  const handleHoverPlacement = (placementId: string | null, clientX: number, clientY: number) => {
+    if (!placementId || drag || armedSpecies) {
+      setHoveredPlacement(null);
+      return;
+    }
+    setHoveredPlacement({
+      id: placementId,
+      clientX,
+      clientY,
+      containerRect: viewport.containerRef.current?.getBoundingClientRect() ?? null,
+    });
   };
 
   const handlePinPointerDown = (photoId: string, e: React.PointerEvent<SVGGElement>) => {
@@ -289,6 +359,9 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
 
     if (drag?.type === 'photo-pin' && onUpdatePhoto) {
       onUpdatePhoto(drag.photoId, { position: clampToLot(snapped) });
+    } else if (drag?.type === 'plant-placement' && onMovePlacement) {
+      const plantPt = snapPoint(rawWorld, snapToGrid, fineSnapStepFt);
+      onMovePlacement(drag.placementId, plantPt);
     } else if (drag?.type === 'calibration-point') {
       const calPt = snapPoint(rawWorld, snapToGrid, fineSnapStepFt);
       onMoveCalibrationPoint?.(drag.which, calPt);
@@ -338,6 +411,7 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
       setHoverWorld(null);
       onCursorMove(null);
       setBrushCursorWorld(null);
+      setHoveredPlacement(null);
     }
   };
 
@@ -467,6 +541,23 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
           onDeleteObstacleVertex={onDeleteObstacleVertex}
           onStartExistingFeatureDrag={startExistingFeatureDrag}
           onStartLotVertexDrag={startLotVertexDrag}
+        />
+
+        <PlacementsLayer
+          placements={activeScenario.plantPlacements}
+          gardenBeds={activeScenario.gardenBeds}
+          speciesMap={speciesMap}
+          diagnosticsById={diagnosticsById}
+          colorMode={plantColorMode}
+          canopyViewMode={canopyViewMode}
+          activeTab={activeTab}
+          selectedPlacementId={selectedPlacementId}
+          draggingPlacementId={drag?.type === 'plant-placement' ? drag.placementId : null}
+          armedSpecies={armedSpecies}
+          hoverWorld={hoverWorld}
+          sunMapGrid={sunMapGrid}
+          onStartPlacementDrag={handleStartPlacementDrag}
+          onHoverPlacement={handleHoverPlacement}
         />
 
         {activeTab === 'site-review' && (
@@ -636,6 +727,24 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
         onZoomOut={() => viewport.zoomByFactor(1 / 1.2)}
         onFitToView={viewport.fitToView}
       />
+
+      {activeTab === 'planting' &&
+        hoveredPlacement &&
+        !drag &&
+        (() => {
+          const pl = activeScenario.plantPlacements.find((p) => p.id === hoveredPlacement.id);
+          const sp = pl ? speciesMap.get(pl.speciesId) : undefined;
+          if (!pl || !sp) return null;
+          return (
+            <PlantHoverTooltip
+              species={sp}
+              diagnostics={diagnosticsById[pl.id]}
+              clientX={hoveredPlacement.clientX}
+              clientY={hoveredPlacement.clientY}
+              containerRect={hoveredPlacement.containerRect}
+            />
+          );
+        })()}
     </div>
   );
 };

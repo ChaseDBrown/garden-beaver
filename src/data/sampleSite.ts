@@ -383,7 +383,32 @@ export const INITIAL_SCENARIOS: DesignScenario[] = [
         cutouts: [],
       },
     ],
-    plantPlacements: [],
+    plantPlacements: [
+      // Front Foundation & Entry Bed
+      { id: 'pl-ff-1', bedId: 'bed-front-foundation', speciesId: 'dwarf-yaupon-holly', x: 50, y: 70 },
+      { id: 'pl-ff-2', bedId: 'bed-front-foundation', speciesId: 'oakleaf-hydrangea', x: 47, y: 77 },
+      { id: 'pl-ff-3', bedId: 'bed-front-foundation', speciesId: 'virginia-sweetspire', x: 52, y: 75 },
+      { id: 'pl-ff-4', bedId: 'bed-front-foundation', speciesId: 'coneflower', x: 51, y: 80 },
+      { id: 'pl-ff-5', bedId: 'bed-front-foundation', speciesId: 'lenten-rose', x: 43, y: 80 },
+      // Maple Shade & Woodland Ring (understory beneath Mature Red Maple)
+      { id: 'pl-mr-1', bedId: 'bed-maple-ring', speciesId: 'christmas-fern', x: 14, y: 80 },
+      { id: 'pl-mr-2', bedId: 'bed-maple-ring', speciesId: 'coral-bells', x: 23, y: 79 },
+      { id: 'pl-mr-3', bedId: 'bed-maple-ring', speciesId: 'foamflower', x: 26, y: 84 },
+      { id: 'pl-mr-4', bedId: 'bed-maple-ring', speciesId: 'pennsylvania-sedge', x: 24, y: 90 },
+      { id: 'pl-mr-5', bedId: 'bed-maple-ring', speciesId: 'lenten-rose', x: 17, y: 92 },
+      { id: 'pl-mr-6', bedId: 'bed-maple-ring', speciesId: 'autumn-fern', x: 12, y: 88 },
+      // Sunny Curbside Pollinator Strip (Dry)
+      { id: 'pl-sw-1', bedId: 'bed-sunny-walk', speciesId: 'coneflower', x: 39, y: 94 },
+      { id: 'pl-sw-2', bedId: 'bed-sunny-walk', speciesId: 'black-eyed-susan', x: 42, y: 95 },
+      { id: 'pl-sw-3', bedId: 'bed-sunny-walk', speciesId: 'butterfly-weed', x: 46, y: 94 },
+      { id: 'pl-sw-4', bedId: 'bed-sunny-walk', speciesId: 'little-bluestem', x: 49, y: 95 },
+      { id: 'pl-sw-5', bedId: 'bed-sunny-walk', speciesId: 'pink-muhly-grass', x: 52.5, y: 94 },
+      // Backyard Rain Swale Bed (Wet)
+      { id: 'pl-bs-1', bedId: 'bed-back-swale', speciesId: 'red-twig-dogwood', x: 14, y: 14 },
+      { id: 'pl-bs-2', bedId: 'bed-back-swale', speciesId: 'swamp-milkweed', x: 18, y: 17 },
+      { id: 'pl-bs-3', bedId: 'bed-back-swale', speciesId: 'joe-pye-weed', x: 15, y: 21 },
+      { id: 'pl-bs-4', bedId: 'bed-back-swale', speciesId: 'blue-flag-iris', x: 18, y: 23 },
+    ],
     sunOverrides: [],
   },
   {
@@ -431,7 +456,15 @@ export const INITIAL_SCENARIOS: DesignScenario[] = [
         cutouts: [],
       },
     ],
-    plantPlacements: [],
+    plantPlacements: [
+      { id: 'pl-ev-1', bedId: 'bed-ev-foundation', speciesId: 'dwarf-boxwood', x: 48, y: 70 },
+      { id: 'pl-ev-2', bedId: 'bed-ev-foundation', speciesId: 'encore-azalea', x: 52, y: 74 },
+      { id: 'pl-ev-3', bedId: 'bed-ev-foundation', speciesId: 'japanese-plum-yew', x: 46, y: 79 },
+      { id: 'pl-ev-4', bedId: 'bed-ev-west-sun', speciesId: 'blue-false-indigo', x: 11, y: 45 },
+      { id: 'pl-ev-5', bedId: 'bed-ev-west-sun', speciesId: 'salvia-may-night', x: 13, y: 50 },
+      { id: 'pl-ev-6', bedId: 'bed-ev-west-sun', speciesId: 'coneflower', x: 11, y: 55 },
+      { id: 'pl-ev-7', bedId: 'bed-ev-west-sun', speciesId: 'daylily-stella', x: 13, y: 60 },
+    ],
     sunOverrides: [],
   },
 ];
