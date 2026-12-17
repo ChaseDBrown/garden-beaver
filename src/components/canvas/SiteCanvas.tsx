@@ -20,6 +20,7 @@ import type {
 } from '../../types/domain';
 import { formatLength, FT_TO_M } from '../../utils/units';
 import { PlantHoverTooltip } from '../overlays/PlantHoverTooltip';
+import type { SurveyComparisonMode } from '../overlays/SiteReviewDrawer';
 import { BedHandlesLayer, BedsLayer } from './BedsLayer';
 import { CompassRose, ZoomHud } from './CanvasHud';
 import { FixturesLayer } from './FixturesLayer';
@@ -39,6 +40,7 @@ export interface SiteCanvasProps {
   canvasTool: CanvasTool;
   viewport: CanvasViewportController;
   surveyAssetUrl?: string;
+  surveyComparisonMode?: SurveyComparisonMode;
   showCalibrationRuler?: boolean;
   selectedPhotoId?: string | null;
   onSelectPhoto?: (photoId: string | null) => void;
@@ -126,6 +128,7 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
   canvasTool,
   viewport,
   surveyAssetUrl,
+  surveyComparisonMode = 'overlay',
   showCalibrationRuler = true,
   selectedPhotoId = null,
   onSelectPhoto,
@@ -496,9 +499,21 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
           lotHeightFt={site.lotHeightFt}
           viewBox={viewport.viewBox}
           units={units}
-          propertySurvey={site.propertySurvey}
+          propertySurvey={
+            activeTab === 'site-review' &&
+            surveyComparisonMode === 'original-survey' &&
+            site.propertySurvey
+              ? {
+                  ...site.propertySurvey,
+                  visible: true,
+                  opacity: Math.max(0.88, site.propertySurvey.opacity),
+                }
+              : site.propertySurvey
+          }
           surveyAssetUrl={surveyAssetUrl}
-          showSurveyUnderlay={activeTab === 'site-review'}
+          showSurveyUnderlay={
+            activeTab === 'site-review' && surveyComparisonMode !== 'extracted-base'
+          }
         />
 
         {showSunMap && sunMapGrid && activeTab !== 'site-review' && (
@@ -511,7 +526,8 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
           />
         )}
 
-        {showSlopeZones && activeTab === 'sun-beds' && (
+        {((activeTab === 'sun-beds' && showSlopeZones) ||
+          (activeTab === 'site-review' && surveyComparisonMode !== 'original-survey')) && (
           <SlopeZonesLayer slopeZones={site.slopeZones} />
         )}
 
@@ -527,21 +543,23 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
           }}
         />
 
-        <FixturesLayer
-          lotBoundary={site.lotBoundary}
-          obstacles={site.obstacles}
-          existingFeatures={site.existingFeatures}
-          featureStatuses={activeScenario.featureStatuses}
-          activeTab={activeTab}
-          canvasTool={canvasTool}
-          selectedSiteItem={selectedSiteItem}
-          onSelectSiteItem={handleSelectSiteItem}
-          onStartObstacleVertexDrag={startObstacleVertexDrag}
-          onInsertObstacleVertex={onInsertObstacleVertex}
-          onDeleteObstacleVertex={onDeleteObstacleVertex}
-          onStartExistingFeatureDrag={startExistingFeatureDrag}
-          onStartLotVertexDrag={startLotVertexDrag}
-        />
+        {(activeTab !== 'site-review' || surveyComparisonMode !== 'original-survey') && (
+          <FixturesLayer
+            lotBoundary={site.lotBoundary}
+            obstacles={site.obstacles}
+            existingFeatures={site.existingFeatures}
+            featureStatuses={activeScenario.featureStatuses}
+            activeTab={activeTab}
+            canvasTool={canvasTool}
+            selectedSiteItem={selectedSiteItem}
+            onSelectSiteItem={handleSelectSiteItem}
+            onStartObstacleVertexDrag={startObstacleVertexDrag}
+            onInsertObstacleVertex={onInsertObstacleVertex}
+            onDeleteObstacleVertex={onDeleteObstacleVertex}
+            onStartExistingFeatureDrag={startExistingFeatureDrag}
+            onStartLotVertexDrag={startLotVertexDrag}
+          />
+        )}
 
         <PlacementsLayer
           placements={activeScenario.plantPlacements}
@@ -560,7 +578,7 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
           onHoverPlacement={handleHoverPlacement}
         />
 
-        {activeTab === 'site-review' && (
+        {activeTab === 'site-review' && surveyComparisonMode !== 'original-survey' && (
           <SitePhotosLayer
             sitePhotos={site.sitePhotos}
             selectedPhotoId={selectedPhotoId}
