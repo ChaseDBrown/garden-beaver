@@ -157,4 +157,102 @@ describe('SiteReviewDrawer Property Survey & Site Photo uploads', () => {
     fireEvent.click(screen.getByRole('button', { name: /Front Facade & Mature Maple/i }));
     expect(onSelectPhoto).toHaveBeenCalledWith('photo-1');
   });
+
+  it('controls 2-point scale calibration, Compass North, and Property/Location/USDA Zone metadata', () => {
+    const onToggleCalibrationRuler = vi.fn();
+    const onChangeKnownDistance = vi.fn();
+    const onApplyScaleCalibration = vi.fn();
+    const onSetNorthAngle = vi.fn();
+    const onUpdateSiteMeta = vi.fn();
+
+    const { rerender } = render(
+      <SiteReviewDrawer
+        site={INITIAL_SITE_BASE}
+        units="imperial"
+        showCalibrationRuler={true}
+        selectedPhotoId={null}
+        onSelectPhoto={vi.fn()}
+        onSetSurvey={vi.fn()}
+        onUpdateSurvey={vi.fn()}
+        onAddPhotos={vi.fn()}
+        onRegisterAssetBlob={vi.fn()}
+        onToggleCalibrationRuler={onToggleCalibrationRuler}
+        onChangeKnownDistance={onChangeKnownDistance}
+        onApplyScaleCalibration={onApplyScaleCalibration}
+        onSetNorthAngle={onSetNorthAngle}
+        onUpdateSiteMeta={onUpdateSiteMeta}
+        onDone={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: /Apply Scale/i })).toBeDisabled();
+
+    fireEvent.click(screen.getByLabelText(/Show 2-point calibration ruler/i));
+    expect(onToggleCalibrationRuler).toHaveBeenCalledWith(false);
+
+    fireEvent.change(screen.getByLabelText(/Known Survey Distance/i), {
+      target: { value: '144' },
+    });
+    expect(onChangeKnownDistance).toHaveBeenCalledWith(144);
+
+    rerender(
+      <SiteReviewDrawer
+        site={{
+          ...INITIAL_SITE_BASE,
+          calibration: { ...INITIAL_SITE_BASE.calibration, knownDistanceFt: 144 },
+        }}
+        units="imperial"
+        showCalibrationRuler={true}
+        selectedPhotoId={null}
+        onSelectPhoto={vi.fn()}
+        onSetSurvey={vi.fn()}
+        onUpdateSurvey={vi.fn()}
+        onAddPhotos={vi.fn()}
+        onRegisterAssetBlob={vi.fn()}
+        onToggleCalibrationRuler={onToggleCalibrationRuler}
+        onChangeKnownDistance={onChangeKnownDistance}
+        onApplyScaleCalibration={onApplyScaleCalibration}
+        onSetNorthAngle={onSetNorthAngle}
+        onUpdateSiteMeta={onUpdateSiteMeta}
+        onDone={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Apply Scale/i }));
+    expect(onApplyScaleCalibration).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(screen.getByLabelText(/Compass North Rotation/i), {
+      target: { value: '42' },
+    });
+    expect(onSetNorthAngle).toHaveBeenCalledWith(42);
+
+    fireEvent.change(screen.getByLabelText(/Property Name/i), {
+      target: { value: '500 Elm Ave' },
+    });
+    expect(onUpdateSiteMeta).toHaveBeenCalledWith({ propertyName: '500 Elm Ave' });
+
+    fireEvent.change(screen.getByLabelText(/Property Address/i), {
+      target: { value: '500 Elm Ave, Charlotte, NC' },
+    });
+    expect(onUpdateSiteMeta).toHaveBeenCalledWith({
+      address: '500 Elm Ave, Charlotte, NC',
+    });
+
+    // Updating latitude auto-derives USDA zone & subzone alongside latitude
+    fireEvent.change(screen.getByLabelText(/Latitude/i), {
+      target: { value: '44.98' },
+    });
+    expect(onUpdateSiteMeta).toHaveBeenCalledWith(
+      expect.objectContaining({
+        latitude: 44.98,
+        usdaZone: 5,
+        usdaSubzone: 'b',
+      }),
+    );
+
+    fireEvent.change(screen.getByLabelText(/USDA Subzone/i), {
+      target: { value: 'b' },
+    });
+    expect(onUpdateSiteMeta).toHaveBeenCalledWith({ usdaSubzone: 'b' });
+  });
 });

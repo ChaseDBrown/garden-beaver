@@ -8,6 +8,7 @@ export interface SitePhotoInspectorProps {
   photoIndex: number;
   photoUrl: string | undefined;
   northAngleDeg: number;
+  hasChipBar?: boolean;
   onUpdatePhoto: (photoId: string, patch: Partial<SitePhoto>) => void;
   onDeletePhoto: (photoId: string) => void;
   onClose: () => void;
@@ -26,6 +27,7 @@ export const SitePhotoInspector: React.FC<SitePhotoInspectorProps> = ({
   photoIndex,
   photoUrl,
   northAngleDeg,
+  hasChipBar = false,
   onUpdatePhoto,
   onDeletePhoto,
   onClose,
@@ -42,7 +44,11 @@ export const SitePhotoInspector: React.FC<SitePhotoInspectorProps> = ({
 
   return (
     <aside
-      className="floating-card right-popup site-photo-inspector"
+      className={
+        hasChipBar
+          ? 'floating-card right-popup site-photo-inspector has-chip-bar'
+          : 'floating-card right-popup site-photo-inspector'
+      }
       data-hud="inspector-popup"
       aria-label={`Site Photo preview: ${photo.title}`}
     >
