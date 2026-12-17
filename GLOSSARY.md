@@ -32,9 +32,9 @@ _Avoid_: Final design, diagram, schematic
 A structured summary of all placed plants in a design—including species, quantities, spacing, and sunlight notes—used for purchasing and installation.
 _Avoid_: Shopping list, bill of materials, plant list
 
-**Import Review**:
-The verification step after survey and photo analysis where extracted geometry, real-world scale, compass North, and location are inspected and adjusted against the original **Property Survey**.
-_Avoid_: Calibration screen, onboarding, AI review
+**Site Review**:
+The initial setup and verification step after survey and photo analysis where extracted geometry, real-world scale, compass North, and location are inspected and adjusted against the original **Property Survey**; de-emphasized once completed.
+_Avoid_: Import review, calibration screen, onboarding, AI review
 
 **Obstacle**:
 A physical structure or existing landscape feature—such as a building, fence, or mature tree—that casts shadows on the **Sun Map** and defines clearance boundaries.
@@ -73,7 +73,7 @@ An editable landscaping layout built on top of a **Site Base**, holding its own 
 _Avoid_: Variant, draft, version, layout option
 
 **Existing Feature**:
-A pre-existing tree, shrub, or bed identified from the survey or photos that can be toggled between `Keep` and `Remove` per **Design Scenario**.
+A pre-existing tree, shrub, perennial, or bed identified from the **Property Survey** or **Site Photos** (carrying its **Vertical Stratum** and approximate dimensions) that can be toggled between `Keep` and `Remove` per **Design Scenario**.
 _Avoid_: Old plant, legacy obstacle, original feature
 
 **Canopy Sun Exposure**:
