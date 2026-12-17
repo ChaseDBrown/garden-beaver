@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 import { clearProjectDb } from './services/persistence';
 
@@ -298,5 +298,74 @@ describe('GardenBeaver App Shell and Calibrated Site Canvas', () => {
     expect(
       within(leftRail.querySelector('.rail-bottom')!).getByRole('button', { name: /Site/i }),
     ).toBeInTheDocument();
+  });
+
+  it('configures Vision Provider Settings, runs extraction into Site Review overlaid on Property Survey, and toggles before/after comparison', async () => {
+    const origCreateObjectUrl = URL.createObjectURL;
+    const origRevokeObjectUrl = URL.revokeObjectURL;
+    const OrigImage = globalThis.Image;
+    URL.createObjectURL = vi.fn(() => 'blob:survey-test-url');
+    URL.revokeObjectURL = vi.fn();
+    globalThis.Image = class MockImage {
+      naturalWidth = 1200;
+      naturalHeight = 1600;
+      onload: (() => void) | null = null;
+      set src(_val: string) {
+        queueMicrotask(() => this.onload?.());
+      }
+    } as unknown as typeof Image;
+
+    try {
+      const { container } = render(<App />);
+
+      // Enter Site Review and upload a Property Survey
+      fireEvent.click(screen.getByRole('button', { name: /Site/i }));
+      const surveyInput = screen.getByLabelText(/Upload Property Survey/i);
+      const pngFile = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], 'survey.png', {
+        type: 'image/png',
+      });
+      fireEvent.change(surveyInput, { target: { files: [pngFile] } });
+      await waitFor(() =>
+        expect(
+          container.querySelector('[data-layer="property-survey-underlay"]'),
+        ).toBeInTheDocument(),
+      );
+
+      // Open Vision Provider Settings modal and save Offline Deterministic Fixture
+      fireEvent.click(screen.getByRole('button', { name: /Configure Vision Provider/i }));
+      expect(screen.getByRole('heading', { name: /Vision Provider Settings/i })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('radio', { name: /Offline Deterministic Fixture/i }));
+      fireEvent.click(screen.getByRole('button', { name: /Save Settings/i }));
+
+      // Run extraction into Site Review
+      fireEvent.click(screen.getByRole('button', { name: /Extract from Survey & Photos/i }));
+      await waitFor(() =>
+        expect(screen.getByText(/Foundation Burford Holly · Editable/i)).toBeInTheDocument(),
+      );
+
+      // Overlay mode shows Property Survey underlay + extracted Obstacles + Existing Features + Slope Zones
+      expect(container.querySelector('[data-layer="property-survey-underlay"]')).toBeInTheDocument();
+      expect(container.querySelector('[data-layer="obstacles"]')).toBeInTheDocument();
+      expect(container.querySelector('[data-layer="existing-features"]')).toBeInTheDocument();
+      expect(container.querySelector('[data-layer="slope-zones"]')).toBeInTheDocument();
+
+      // Toggle to Original Survey (before)
+      fireEvent.click(screen.getByRole('button', { name: 'Original Survey' }));
+      expect(container.querySelector('[data-layer="property-survey-underlay"]')).toBeInTheDocument();
+      expect(container.querySelector('[data-layer="obstacles"]')).not.toBeInTheDocument();
+      expect(container.querySelector('[data-layer="slope-zones"]')).not.toBeInTheDocument();
+
+      // Toggle to Extracted Site Base (after)
+      fireEvent.click(screen.getByRole('button', { name: 'Extracted Site Base' }));
+      expect(
+        container.querySelector('[data-layer="property-survey-underlay"]'),
+      ).not.toBeInTheDocument();
+      expect(container.querySelector('[data-layer="obstacles"]')).toBeInTheDocument();
+      expect(container.querySelector('[data-layer="slope-zones"]')).toBeInTheDocument();
+    } finally {
+      URL.createObjectURL = origCreateObjectUrl;
+      URL.revokeObjectURL = origRevokeObjectUrl;
+      globalThis.Image = OrigImage;
+    }
   });
 });

@@ -7,8 +7,11 @@ import {
   EyeOff,
   FileUp,
   Image as ImageIcon,
+  Loader2,
   MapPin,
   Ruler,
+  Settings2,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -22,6 +25,13 @@ import {
   renderSurveyPdfPage,
   type RenderedSurveyPage,
 } from '../../services/surveyPdf';
+import {
+  formatVisionProviderSummary,
+  getDefaultVisionSettings,
+  runVisionExtraction,
+  type VisionExtractionOutput,
+  type VisionSettings,
+} from '../../services/visionExtraction';
 import type { PropertySurvey, SiteBase, SitePhoto, UnitSystem } from '../../types/domain';
 import {
   compassHeadingToScreenHeading,
@@ -31,6 +41,8 @@ import {
 } from '../../utils/exif';
 import { formatLength } from '../../utils/units';
 
+export type SurveyComparisonMode = 'overlay' | 'original-survey' | 'extracted-base';
+
 export interface SiteReviewDrawerProps {
   site: SiteBase;
   units?: UnitSystem;
@@ -38,6 +50,8 @@ export interface SiteReviewDrawerProps {
   showCalibrationRuler?: boolean;
   hasChipBar?: boolean;
   selectedPhotoId: string | null;
+  visionSettings?: VisionSettings;
+  surveyComparisonMode?: SurveyComparisonMode;
   onSelectPhoto: (photoId: string | null) => void;
   onSetSurvey: (survey: PropertySurvey | undefined) => void;
   onUpdateSurvey: (patch: Partial<PropertySurvey>) => void;
@@ -56,6 +70,10 @@ export interface SiteReviewDrawerProps {
       >
     >,
   ) => void;
+  onOpenVisionSettings?: () => void;
+  onApplyExtraction?: (extraction: Partial<VisionExtractionOutput>) => void;
+  onChangeComparisonMode?: (mode: SurveyComparisonMode) => void;
+  runExtraction?: typeof runVisionExtraction;
   onDone: () => void;
 }
 
@@ -77,6 +95,8 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
   showCalibrationRuler = true,
   hasChipBar = false,
   selectedPhotoId,
+  visionSettings,
+  surveyComparisonMode = 'overlay',
   onSelectPhoto,
   onSetSurvey,
   onUpdateSurvey,
@@ -88,6 +108,10 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
   onApplyScaleCalibration,
   onSetNorthAngle,
   onUpdateSiteMeta,
+  onOpenVisionSettings,
+  onApplyExtraction,
+  onChangeComparisonMode,
+  runExtraction = runVisionExtraction,
   onDone,
 }) => {
   const surveyInputId = useId();
@@ -107,6 +131,14 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
 
   const [busyMessage, setBusyMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [extractionSummary, setExtractionSummary] = useState<{
+    kind: 'ok' | 'partial';
+    headline: string;
+    details?: string;
+  } | null>(null);
+  const [isExtracting, setIsExtracting] = useState(false);
+
+  const activeVisionSettings = visionSettings ?? getDefaultVisionSettings();
 
   const survey = site.propertySurvey;
   const { measuredSpanFt, scaleFactor } = computeCalibrationMetrics(site.calibration);
@@ -268,6 +300,74 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
     }
   };
 
+  const handleRunVisionExtraction = async () => {
+    setErrorMessage(null);
+    setExtractionSummary(null);
+    setIsExtracting(true);
+    setBusyMessage(
+      `Extracting Site Base via ${formatVisionProviderSummary(activeVisionSettings)}…`,
+    );
+
+    try {
+      let surveyBlob: Blob | null = null;
+      if (survey?.assetId) {
+        surveyBlob = await loadAssetBlob(survey.assetId, { dbName }).catch(() => null);
+      }
+
+      const photoBlobs: Record<string, Blob> = {};
+      for (const photo of site.sitePhotos) {
+        if (!photo.assetId) continue;
+        const blob = await loadAssetBlob(photo.assetId, { dbName }).catch(() => null);
+        if (blob) {
+          photoBlobs[photo.assetId] = blob;
+        }
+      }
+
+      const outcome = await runExtraction({
+        settings: activeVisionSettings,
+        site,
+        surveyBlob,
+        photoBlobs,
+      });
+
+      if (outcome.status === 'error') {
+        setErrorMessage(outcome.message);
+        return;
+      }
+
+      onApplyExtraction?.(outcome.data);
+
+      const obsCount = outcome.data.obstacles?.length ?? 0;
+      const featCount = outcome.data.existingFeatures?.length ?? 0;
+      const slopeCount = outcome.data.slopeZones?.length ?? 0;
+      const clutterCount = outcome.data.strippedClutter?.length ?? 0;
+
+      if (outcome.status === 'partial') {
+        setExtractionSummary({
+          kind: 'partial',
+          headline: `Partial extraction applied (${obsCount} Obstacles, ${featCount} Existing Features, ${slopeCount} Slope Zones).`,
+          details: outcome.warnings.slice(0, 3).join(' · '),
+        });
+      } else {
+        setExtractionSummary({
+          kind: 'ok',
+          headline: `Extracted ${obsCount} Obstacles, ${featCount} Existing Features, ${slopeCount} Slope Zones.`,
+          details:
+            clutterCount > 0
+              ? `Stripped ${clutterCount} survey clutter items (${outcome.data.strippedClutter.slice(0, 3).join(', ')}).`
+              : undefined,
+        });
+      }
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Vision extraction failed unexpectedly.',
+      );
+    } finally {
+      setIsExtracting(false);
+      setBusyMessage(null);
+    }
+  };
+
   return (
     <section
       className={drawerClass}
@@ -414,6 +514,75 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
             </div>
           </div>
         )}
+      </div>
+
+      {/* Vision Extraction & Survey Comparison */}
+      <div className="drawer-section">
+        <div className="section-head">
+          <span className="section-label">Vision Extraction</span>
+          <button
+            type="button"
+            className="hud-btn"
+            aria-label="Configure Vision Provider"
+            onClick={onOpenVisionSettings}
+          >
+            <Settings2 size={12} aria-hidden="true" />
+            <span>{formatVisionProviderSummary(activeVisionSettings)}</span>
+          </button>
+        </div>
+
+        <button
+          type="button"
+          className="hud-btn primary"
+          disabled={isExtracting}
+          onClick={() => {
+            void handleRunVisionExtraction();
+          }}
+        >
+          {isExtracting ? (
+            <Loader2 size={13} className="spin" aria-hidden="true" />
+          ) : (
+            <Sparkles size={13} aria-hidden="true" />
+          )}
+          <span>{isExtracting ? 'Extracting Site Base…' : 'Extract from Survey & Photos'}</span>
+        </button>
+
+        {extractionSummary && (
+          <div
+            className={
+              extractionSummary.kind === 'partial' ? 'drawer-banner warn' : 'drawer-banner ok'
+            }
+            role="status"
+          >
+            <div className="extraction-summary-body">
+              <strong>{extractionSummary.headline}</strong>
+              {extractionSummary.details && <span>{extractionSummary.details}</span>}
+            </div>
+          </div>
+        )}
+
+        <div className="control-row">
+          <span className="control-label">Before / After Comparison</span>
+          <div className="segmented-row comparison-row" role="group" aria-label="Survey comparison view">
+            {(
+              [
+                { id: 'original-survey', label: 'Original Survey' },
+                { id: 'overlay', label: 'Overlay' },
+                { id: 'extracted-base', label: 'Extracted Site Base' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                className="seg-btn"
+                aria-pressed={surveyComparisonMode === opt.id}
+                onClick={() => onChangeComparisonMode?.(opt.id)}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
       </div>
 
       {/* Site Photos Upload & Pin List */}

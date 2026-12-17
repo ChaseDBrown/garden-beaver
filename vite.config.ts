@@ -1,9 +1,10 @@
 /// <reference types="vitest/config" />
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import { visionProxyPlugin } from './vite-plugin-vision-proxy';
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), visionProxyPlugin()],
   test: {
     environment: 'jsdom',
     globals: true,
