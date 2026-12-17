@@ -82,4 +82,99 @@ describe('GardenBeaver App Shell and Calibrated Site Canvas', () => {
     fireEvent.click(screen.getByRole('button', { name: /Plants/i }));
     expect(existingLayer).toHaveAttribute('data-interactive', 'false');
   });
+
+  it('authors a new curved Garden Bed, reshapes/toggles/inserts/deletes vertices, punches a cutout, and updates Bed Inspector live', () => {
+    const { container } = render(<App />);
+
+    // Starter beds render in Sun & Beds mode
+    expect(screen.getByText('Maple Shade & Woodland Ring')).toBeInTheDocument();
+
+    // Start drawing a new bed via BottomDock
+    fireEvent.click(screen.getByRole('button', { name: /New Garden Bed/i }));
+    expect(screen.getByText(/Click canvas to add vertices \(0 placed\)/i)).toBeInTheDocument();
+
+    const svg = container.querySelector('svg[data-canvas="site-svg"]')!;
+    // Place 4 points on the canvas (client coordinates map via fallback 120x120 viewBox in JSDOM)
+    fireEvent.pointerDown(svg, { clientX: 100, clientY: 100 });
+    fireEvent.pointerDown(svg, { clientX: 250, clientY: 100 });
+    fireEvent.pointerDown(svg, { clientX: 250, clientY: 220 });
+    fireEvent.pointerDown(svg, { clientX: 100, clientY: 220 });
+    expect(screen.getByText(/4 placed/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Finish/i }));
+
+    // Bed Inspector pop-up opens on the right edge with canonical data-hud="inspector-popup"
+    const inspector = container.querySelector('[data-hud="inspector-popup"]');
+    expect(inspector).toBeInTheDocument();
+    expect(screen.getByLabelText('Bed Name')).toHaveValue('Garden Bed 5');
+
+    // Edit bed metadata and mulch depth
+    fireEvent.change(screen.getByLabelText('Bed Name'), {
+      target: { value: 'East Azalea Curve' },
+    });
+    fireEvent.change(screen.getByLabelText('Default Spacing Mode'), {
+      target: { value: 'Strict' },
+    });
+    fireEvent.change(screen.getByLabelText('Mulch Depth'), {
+      target: { value: '4' },
+    });
+    expect(screen.getByText('4"')).toBeInTheDocument();
+
+    // Toggle vertex #1 from smooth to sharp by clicking its handle
+    const vertex1 = screen.getByRole('button', { name: /Bed vertex 1 \(curved\)/i });
+    fireEvent.pointerDown(vertex1, { clientX: 100, clientY: 100 });
+    fireEvent.pointerUp(vertex1, { clientX: 100, clientY: 100 });
+    expect(screen.getByRole('button', { name: /Bed vertex 1 \(sharp\)/i })).toBeInTheDocument();
+
+    // Insert a vertex via edge (+) midpoint handle
+    const midpoint1 = screen.getByRole('button', { name: /Insert vertex on edge 1/i });
+    fireEvent.click(midpoint1);
+    expect(screen.getByRole('button', { name: /Bed vertex 5/i })).toBeInTheDocument();
+
+    // Delete a vertex via Delete key on focused handle
+    const vertex5 = screen.getByRole('button', { name: /Bed vertex 5/i });
+    fireEvent.keyDown(vertex5, { key: 'Delete' });
+    expect(screen.queryByRole('button', { name: /Bed vertex 5/i })).not.toBeInTheDocument();
+
+    // Punch an interior cutout
+    fireEvent.click(screen.getByRole('button', { name: /Add Cutout/i }));
+    fireEvent.pointerDown(svg, { clientX: 140, clientY: 140 });
+    fireEvent.pointerDown(svg, { clientX: 190, clientY: 140 });
+    fireEvent.pointerDown(svg, { clientX: 190, clientY: 180 });
+    fireEvent.click(screen.getByRole('button', { name: /Finish/i }));
+    expect(screen.getByText(/Cutouts \(1\)/i)).toBeInTheDocument();
+
+    // Switching to Plants mode closes Bed Inspector
+    fireEvent.click(screen.getByRole('button', { name: /Plants/i }));
+    expect(container.querySelector('[data-hud="inspector-popup"]')).not.toBeInTheDocument();
+  });
+
+  it('auto-closes a new bed when clicking near the start vertex, supports dragging vertices, and deletes beds', () => {
+    const { container } = render(<App />);
+    const svg = container.querySelector('svg[data-canvas="site-svg"]')!;
+
+    fireEvent.click(screen.getByRole('button', { name: /New Garden Bed/i }));
+    fireEvent.pointerDown(svg, { clientX: 120, clientY: 120 });
+    fireEvent.pointerDown(svg, { clientX: 260, clientY: 120 });
+    fireEvent.pointerDown(svg, { clientX: 260, clientY: 220 });
+    // Click right near start vertex (120, 120) -> auto-closes without clicking Finish
+    fireEvent.pointerDown(svg, { clientX: 121, clientY: 121 });
+
+    expect(container.querySelector('[data-hud="inspector-popup"]')).toBeInTheDocument();
+    expect(screen.getByLabelText('Bed Name')).toHaveValue('Garden Bed 5');
+
+    // Drag vertex 1 without toggling its smooth state
+    const vertex1 = screen.getByRole('button', { name: /Bed vertex 1 \(curved\)/i });
+    const prevCx = vertex1.getAttribute('cx');
+    fireEvent.pointerDown(vertex1, { clientX: 120, clientY: 120 });
+    fireEvent.pointerMove(svg, { clientX: 160, clientY: 150 });
+    fireEvent.pointerUp(svg, { clientX: 160, clientY: 150 });
+    const vertex1After = screen.getByRole('button', { name: /Bed vertex 1 \(curved\)/i });
+    expect(vertex1After.getAttribute('cx')).not.toBe(prevCx);
+
+    // Delete the created bed
+    fireEvent.click(screen.getByRole('button', { name: 'Delete garden bed' }));
+    expect(container.querySelector('[data-hud="inspector-popup"]')).not.toBeInTheDocument();
+    expect(screen.queryByText('Garden Bed 5')).not.toBeInTheDocument();
+  });
 });
