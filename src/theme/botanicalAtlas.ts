@@ -107,3 +107,11 @@ export function pickReadableInk(backgroundHex: string): '#1c3429' | '#ffffff' {
     ? darkInk
     : lightInk;
 }
+
+export function getReadableInkForFill(fillHex: string): '#1c3429' | '#ffffff' {
+  const clean = fillHex.trim().replace(/^#/, '');
+  if (!/^(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(clean)) {
+    return '#1c3429';
+  }
+  return pickReadableInk(fillHex);
+}

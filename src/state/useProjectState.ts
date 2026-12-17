@@ -3,6 +3,11 @@ import { STARTER_PLANT_CATALOG } from '../data/plantCatalog';
 import { DEFAULT_CLEARANCE_SETTINGS, INITIAL_SCENARIOS, INITIAL_SITE_BASE } from '../data/sampleSite';
 import { findContainingBed } from '../engine/placementEngine';
 import {
+  applyScaleCalibrationToSite,
+  computeCalibrationMetrics,
+  scaleScenarioCoordinates,
+} from '../engine/calibration';
+import {
   DEFAULT_DB_NAME,
   loadProjectRecord,
   pruneUnusedAssets,
@@ -13,18 +18,22 @@ import type {
   CanvasTool,
   ClearanceSettings,
   DesignScenario,
+  ExistingFeature,
   FeatureStatus,
   GardenBed,
+  Obstacle,
   PlantPlacement,
   PlantSpecies,
   Point,
   PropertySurvey,
+  SelectedSiteItem,
   SiteBase,
   SitePhoto,
   SunOverrideStroke,
   UnitSystem,
   WorkflowTab,
 } from '../types/domain';
+import { compassHeadingToScreenHeading, normalizeDegrees } from '../utils/exif';
 
 export interface ProjectState {
   site: SiteBase;
@@ -40,6 +49,7 @@ export interface ProjectState {
   clearanceSettings: ClearanceSettings;
   selectedBedId: string | null;
   selectedPlacementId: string | null;
+  selectedSiteItem: SelectedSiteItem | null;
   draftPoints: Point[];
 }
 
@@ -54,6 +64,30 @@ export type ProjectAction =
   | { type: 'ADD_SITE_PHOTOS'; photos: SitePhoto[] }
   | { type: 'UPDATE_SITE_PHOTO'; photoId: string; patch: Partial<SitePhoto> }
   | { type: 'DELETE_SITE_PHOTO'; photoId: string }
+  | {
+      type: 'UPDATE_SITE_META';
+      patch: Partial<
+        Pick<
+          SiteBase,
+          'propertyName' | 'address' | 'latitude' | 'longitude' | 'usdaZone' | 'usdaSubzone'
+        >
+      >;
+    }
+  | { type: 'SET_NORTH_ANGLE'; northAngleDeg: number }
+  | { type: 'MOVE_CALIBRATION_POINT'; which: 'p1' | 'p2'; point: Point }
+  | { type: 'SET_KNOWN_DISTANCE'; knownDistanceFt: number }
+  | { type: 'APPLY_SCALE_CALIBRATION'; targetDistanceFt?: number }
+  | { type: 'MOVE_LOT_VERTEX'; index: number; point: Point }
+  | { type: 'SELECT_SITE_ITEM'; item: SelectedSiteItem | null }
+  | { type: 'ADD_OBSTACLE'; obstacle: Obstacle }
+  | { type: 'UPDATE_OBSTACLE'; obstacleId: string; patch: Partial<Obstacle> }
+  | { type: 'DELETE_OBSTACLE'; obstacleId: string }
+  | { type: 'MOVE_OBSTACLE_VERTEX'; obstacleId: string; index: number; point: Point }
+  | { type: 'INSERT_OBSTACLE_VERTEX'; obstacleId: string; afterIndex: number; point: Point }
+  | { type: 'DELETE_OBSTACLE_VERTEX'; obstacleId: string; index: number }
+  | { type: 'ADD_EXISTING_FEATURE'; feature: ExistingFeature }
+  | { type: 'UPDATE_EXISTING_FEATURE'; featureId: string; patch: Partial<ExistingFeature> }
+  | { type: 'DELETE_EXISTING_FEATURE'; featureId: string }
   | { type: 'TOGGLE_UNITS' }
   | { type: 'SET_UNITS'; units: UnitSystem }
   | { type: 'SET_ACTIVE_TAB'; tab: WorkflowTab }
@@ -193,6 +227,7 @@ export function createInitialProjectState(): ProjectState {
     clearanceSettings: DEFAULT_CLEARANCE_SETTINGS,
     selectedBedId: null,
     selectedPlacementId: null,
+    selectedSiteItem: null,
     draftPoints: [],
   };
 }
@@ -332,6 +367,217 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
           sitePhotos: state.site.sitePhotos.filter((photo) => photo.id !== action.photoId),
         },
       };
+    case 'UPDATE_SITE_META':
+      return {
+        ...state,
+        site: {
+          ...state.site,
+          ...action.patch,
+        },
+      };
+    case 'SET_NORTH_ANGLE': {
+      const prevNorth = state.site.northAngleDeg;
+      const nextNorth = action.northAngleDeg;
+      const delta = nextNorth - prevNorth;
+      return {
+        ...state,
+        site: {
+          ...state.site,
+          northAngleDeg: nextNorth,
+          sitePhotos: state.site.sitePhotos.map((photo) => {
+            if (photo.exifHeadingDeg !== undefined) {
+              return {
+                ...photo,
+                headingDeg: compassHeadingToScreenHeading(photo.exifHeadingDeg, nextNorth),
+              };
+            }
+            if (photo.exifDetected && delta !== 0) {
+              return {
+                ...photo,
+                headingDeg: normalizeDegrees(photo.headingDeg + delta),
+              };
+            }
+            return photo;
+          }),
+        },
+      };
+    }
+    case 'MOVE_CALIBRATION_POINT':
+      return {
+        ...state,
+        site: {
+          ...state.site,
+          calibration: {
+            ...state.site.calibration,
+            [action.which]: action.point,
+          },
+        },
+      };
+    case 'SET_KNOWN_DISTANCE':
+      return {
+        ...state,
+        site: {
+          ...state.site,
+          calibration: {
+            ...state.site.calibration,
+            knownDistanceFt: action.knownDistanceFt,
+          },
+        },
+      };
+    case 'APPLY_SCALE_CALIBRATION': {
+      const effectiveCal =
+        action.targetDistanceFt !== undefined
+          ? { ...state.site.calibration, knownDistanceFt: action.targetDistanceFt }
+          : state.site.calibration;
+      const { scaleFactor } = computeCalibrationMetrics(effectiveCal);
+      const calibratedSite = applyScaleCalibrationToSite(state.site, action.targetDistanceFt);
+      const calibratedScenarios =
+        Math.abs(scaleFactor - 1) <= 1e-6
+          ? state.scenarios
+          : state.scenarios.map((sc) => scaleScenarioCoordinates(sc, scaleFactor));
+      return {
+        ...state,
+        site: calibratedSite,
+        scenarios: calibratedScenarios,
+      };
+    }
+    case 'MOVE_LOT_VERTEX':
+      return {
+        ...state,
+        site: {
+          ...state.site,
+          lotBoundary: state.site.lotBoundary.map((pt, idx) =>
+            idx === action.index ? action.point : pt,
+          ),
+        },
+      };
+    case 'SELECT_SITE_ITEM':
+      return { ...state, selectedSiteItem: action.item };
+    case 'ADD_OBSTACLE':
+      return {
+        ...state,
+        site: {
+          ...state.site,
+          obstacles: [...state.site.obstacles, action.obstacle],
+        },
+        selectedSiteItem: { kind: 'obstacle', id: action.obstacle.id },
+        canvasTool: 'select',
+      };
+    case 'UPDATE_OBSTACLE':
+      return {
+        ...state,
+        site: {
+          ...state.site,
+          obstacles: state.site.obstacles.map((obs) =>
+            obs.id === action.obstacleId ? { ...obs, ...action.patch } : obs,
+          ),
+        },
+      };
+    case 'DELETE_OBSTACLE':
+      return {
+        ...state,
+        site: {
+          ...state.site,
+          obstacles: state.site.obstacles.filter((obs) => obs.id !== action.obstacleId),
+        },
+        selectedSiteItem:
+          state.selectedSiteItem?.kind === 'obstacle' &&
+          state.selectedSiteItem.id === action.obstacleId
+            ? null
+            : state.selectedSiteItem,
+      };
+    case 'MOVE_OBSTACLE_VERTEX':
+      return {
+        ...state,
+        site: {
+          ...state.site,
+          obstacles: state.site.obstacles.map((obs) =>
+            obs.id === action.obstacleId
+              ? {
+                  ...obs,
+                  points: obs.points.map((pt, idx) =>
+                    idx === action.index ? action.point : pt,
+                  ),
+                }
+              : obs,
+          ),
+        },
+      };
+    case 'INSERT_OBSTACLE_VERTEX':
+      return {
+        ...state,
+        site: {
+          ...state.site,
+          obstacles: state.site.obstacles.map((obs) => {
+            if (obs.id !== action.obstacleId) return obs;
+            const nextPts = [...obs.points];
+            nextPts.splice(action.afterIndex + 1, 0, action.point);
+            return { ...obs, points: nextPts };
+          }),
+        },
+      };
+    case 'DELETE_OBSTACLE_VERTEX':
+      return {
+        ...state,
+        site: {
+          ...state.site,
+          obstacles: state.site.obstacles.map((obs) => {
+            if (obs.id !== action.obstacleId || obs.points.length <= 3) return obs;
+            return {
+              ...obs,
+              points: obs.points.filter((_, idx) => idx !== action.index),
+            };
+          }),
+        },
+      };
+    case 'ADD_EXISTING_FEATURE':
+      return {
+        ...state,
+        site: {
+          ...state.site,
+          existingFeatures: [...state.site.existingFeatures, action.feature],
+        },
+        scenarios: state.scenarios.map((sc) => ({
+          ...sc,
+          featureStatuses: {
+            ...sc.featureStatuses,
+            [action.feature.id]: 'Keep',
+          },
+        })),
+        selectedSiteItem: { kind: 'existing', id: action.feature.id },
+        canvasTool: 'select',
+      };
+    case 'UPDATE_EXISTING_FEATURE':
+      return {
+        ...state,
+        site: {
+          ...state.site,
+          existingFeatures: state.site.existingFeatures.map((feat) =>
+            feat.id === action.featureId ? { ...feat, ...action.patch } : feat,
+          ),
+        },
+      };
+    case 'DELETE_EXISTING_FEATURE':
+      return {
+        ...state,
+        site: {
+          ...state.site,
+          existingFeatures: state.site.existingFeatures.filter(
+            (feat) => feat.id !== action.featureId,
+          ),
+        },
+        scenarios: state.scenarios.map((sc) => {
+          if (!(action.featureId in sc.featureStatuses)) return sc;
+          const nextStatuses = { ...sc.featureStatuses };
+          delete nextStatuses[action.featureId];
+          return { ...sc, featureStatuses: nextStatuses };
+        }),
+        selectedSiteItem:
+          state.selectedSiteItem?.kind === 'existing' &&
+          state.selectedSiteItem.id === action.featureId
+            ? null
+            : state.selectedSiteItem,
+      };
     case 'TOGGLE_UNITS':
       return { ...state, units: state.units === 'imperial' ? 'metric' : 'imperial' };
     case 'SET_UNITS':
@@ -342,6 +588,7 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
         activeTab: action.tab,
         selectedBedId: null,
         selectedPlacementId: null,
+        selectedSiteItem: null,
         draftPoints: [],
         canvasTool:
           state.canvasTool === 'pan' || state.canvasTool === 'sun-brush'
@@ -358,6 +605,10 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
         canvasTool: action.tool,
         draftPoints: [],
         selectedBedId: action.tool === 'draw-bed' ? null : state.selectedBedId,
+        selectedSiteItem:
+          action.tool === 'draw-obstacle' || action.tool === 'add-existing'
+            ? null
+            : state.selectedSiteItem,
       };
     case 'SET_SITE_REVIEW_COMPLETE':
       return { ...state, siteReviewComplete: action.complete };
@@ -380,6 +631,7 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
         clearanceSettings: record.settings.clearanceSettings ?? DEFAULT_CLEARANCE_SETTINGS,
         selectedBedId: null,
         selectedPlacementId: null,
+        selectedSiteItem: null,
         draftPoints: [],
       };
     }
@@ -465,6 +717,27 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
               cutouts: [...bed.cutouts, hole],
             })),
           ),
+          draftPoints: [],
+          canvasTool: 'select',
+        };
+      }
+      if (state.canvasTool === 'draw-obstacle') {
+        const newObs: Obstacle = {
+          id: generateId('obs'),
+          name: `New Structure ${state.site.obstacles.length + 1}`,
+          kind: 'house',
+          points: state.draftPoints.map((pt) => ({ x: pt.x, y: pt.y })),
+          heightFt: 12,
+          castsShadow: true,
+          isFoundation: true,
+        };
+        return {
+          ...state,
+          site: {
+            ...state.site,
+            obstacles: [...state.site.obstacles, newObs],
+          },
+          selectedSiteItem: { kind: 'obstacle', id: newObs.id },
           draftPoints: [],
           canvasTool: 'select',
         };
@@ -776,6 +1049,102 @@ export function useProjectState(options: UseProjectStateOptions = {}) {
     (photoId: string) => dispatch({ type: 'DELETE_SITE_PHOTO', photoId }),
     [dispatch],
   );
+  const updateSiteMeta = useCallback(
+    (
+      patch: Partial<
+        Pick<
+          SiteBase,
+          'propertyName' | 'address' | 'latitude' | 'longitude' | 'usdaZone' | 'usdaSubzone'
+        >
+      >,
+    ) => dispatch({ type: 'UPDATE_SITE_META', patch }),
+    [dispatch],
+  );
+  const setNorthAngle = useCallback(
+    (northAngleDeg: number) => dispatch({ type: 'SET_NORTH_ANGLE', northAngleDeg }),
+    [dispatch],
+  );
+  const moveCalibrationPoint = useCallback(
+    (which: 'p1' | 'p2', point: Point) =>
+      dispatch({ type: 'MOVE_CALIBRATION_POINT', which, point }),
+    [dispatch],
+  );
+  const setKnownDistance = useCallback(
+    (knownDistanceFt: number) => dispatch({ type: 'SET_KNOWN_DISTANCE', knownDistanceFt }),
+    [dispatch],
+  );
+  const applyScaleCalibration = useCallback(
+    (targetDistanceFt?: number) =>
+      dispatch({ type: 'APPLY_SCALE_CALIBRATION', targetDistanceFt }),
+    [dispatch],
+  );
+  const moveLotVertex = useCallback(
+    (index: number, point: Point) => dispatch({ type: 'MOVE_LOT_VERTEX', index, point }),
+    [dispatch],
+  );
+  const selectSiteItem = useCallback(
+    (item: SelectedSiteItem | null) => dispatch({ type: 'SELECT_SITE_ITEM', item }),
+    [dispatch],
+  );
+  const addObstacle = useCallback(
+    (obstacle: Obstacle) => dispatch({ type: 'ADD_OBSTACLE', obstacle }),
+    [dispatch],
+  );
+  const updateObstacle = useCallback(
+    (obstacleId: string, patch: Partial<Obstacle>) =>
+      dispatch({ type: 'UPDATE_OBSTACLE', obstacleId, patch }),
+    [dispatch],
+  );
+  const deleteObstacle = useCallback(
+    (obstacleId: string) => dispatch({ type: 'DELETE_OBSTACLE', obstacleId }),
+    [dispatch],
+  );
+  const moveObstacleVertex = useCallback(
+    (obstacleId: string, index: number, point: Point) =>
+      dispatch({ type: 'MOVE_OBSTACLE_VERTEX', obstacleId, index, point }),
+    [dispatch],
+  );
+  const insertObstacleVertex = useCallback(
+    (obstacleId: string, afterIndex: number, point: Point) =>
+      dispatch({ type: 'INSERT_OBSTACLE_VERTEX', obstacleId, afterIndex, point }),
+    [dispatch],
+  );
+  const deleteObstacleVertex = useCallback(
+    (obstacleId: string, index: number) =>
+      dispatch({ type: 'DELETE_OBSTACLE_VERTEX', obstacleId, index }),
+    [dispatch],
+  );
+  const addExistingFeature = useCallback(
+    (feature: ExistingFeature) => dispatch({ type: 'ADD_EXISTING_FEATURE', feature }),
+    [dispatch],
+  );
+  const addExistingFeatureAt = useCallback(
+    (point: Point) => {
+      const feature: ExistingFeature = {
+        id: generateId('existing'),
+        name: `Existing Shrub ${latestStateRef.current.site.existingFeatures.length + 1}`,
+        kind: 'shrub',
+        stratum: 'Shrub',
+        center: point,
+        canopyRadiusFt: 2.5,
+        trunkRadiusFt: 0.4,
+        heightFt: 5,
+        transmission: 'Dappled',
+        notes: 'Added manually during Site Review.',
+      };
+      dispatch({ type: 'ADD_EXISTING_FEATURE', feature });
+    },
+    [dispatch],
+  );
+  const updateExistingFeature = useCallback(
+    (featureId: string, patch: Partial<ExistingFeature>) =>
+      dispatch({ type: 'UPDATE_EXISTING_FEATURE', featureId, patch }),
+    [dispatch],
+  );
+  const deleteExistingFeature = useCallback(
+    (featureId: string) => dispatch({ type: 'DELETE_EXISTING_FEATURE', featureId }),
+    [dispatch],
+  );
 
   const toggleUnits = useCallback(() => dispatch({ type: 'TOGGLE_UNITS' }), [dispatch]);
   const setUnits = useCallback(
@@ -932,6 +1301,23 @@ export function useProjectState(options: UseProjectStateOptions = {}) {
     addSitePhotos,
     updateSitePhoto,
     deleteSitePhoto,
+    updateSiteMeta,
+    setNorthAngle,
+    moveCalibrationPoint,
+    setKnownDistance,
+    applyScaleCalibration,
+    moveLotVertex,
+    selectSiteItem,
+    addObstacle,
+    updateObstacle,
+    deleteObstacle,
+    moveObstacleVertex,
+    insertObstacleVertex,
+    deleteObstacleVertex,
+    addExistingFeature,
+    addExistingFeatureAt,
+    updateExistingFeature,
+    deleteExistingFeature,
     toggleUnits,
     setUnits,
     setActiveTab,

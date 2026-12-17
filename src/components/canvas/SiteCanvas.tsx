@@ -9,6 +9,7 @@ import type {
   PlantColorMode,
   PlantSpecies,
   Point,
+  SelectedSiteItem,
   SiteBase,
   SitePhoto,
   SunDisplayMode,
@@ -17,7 +18,7 @@ import type {
   UnitSystem,
   WorkflowTab,
 } from '../../types/domain';
-import { FT_TO_M } from '../../utils/units';
+import { formatLength, FT_TO_M } from '../../utils/units';
 import { PlantHoverTooltip } from '../overlays/PlantHoverTooltip';
 import { BedHandlesLayer, BedsLayer } from './BedsLayer';
 import { CompassRose, ZoomHud } from './CanvasHud';
@@ -38,9 +39,19 @@ export interface SiteCanvasProps {
   canvasTool: CanvasTool;
   viewport: CanvasViewportController;
   surveyAssetUrl?: string;
+  showCalibrationRuler?: boolean;
   selectedPhotoId?: string | null;
   onSelectPhoto?: (photoId: string | null) => void;
   onUpdatePhoto?: (photoId: string, patch: Partial<SitePhoto>) => void;
+  selectedSiteItem?: SelectedSiteItem | null;
+  onSelectSiteItem?: (item: SelectedSiteItem | null) => void;
+  onMoveCalibrationPoint?: (which: 'p1' | 'p2', pt: Point) => void;
+  onMoveLotVertex?: (index: number, pt: Point) => void;
+  onMoveObstacleVertex?: (obstacleId: string, index: number, pt: Point) => void;
+  onInsertObstacleVertex?: (obstacleId: string, afterIndex: number, pt: Point) => void;
+  onDeleteObstacleVertex?: (obstacleId: string, index: number) => void;
+  onMoveExistingFeature?: (featureId: string, pt: Point) => void;
+  onAddExistingFeatureAt?: (pt: Point) => void;
   selectedBedId: string | null;
   activeVertexIndex: number | null;
   draftPoints: readonly Point[];
@@ -86,6 +97,10 @@ type DragState =
   | { type: 'pan'; lastClientX: number; lastClientY: number }
   | { type: 'photo-pin'; photoId: string }
   | { type: 'plant-placement'; placementId: string }
+  | { type: 'calibration-point'; which: 'p1' | 'p2' }
+  | { type: 'lot-vertex'; index: number }
+  | { type: 'obs-vertex'; obstacleId: string; index: number }
+  | { type: 'existing-feature'; featureId: string }
   | {
       type: 'bed-vertex';
       bedId: string;
@@ -111,9 +126,19 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
   canvasTool,
   viewport,
   surveyAssetUrl,
+  showCalibrationRuler = true,
   selectedPhotoId = null,
   onSelectPhoto,
   onUpdatePhoto,
+  selectedSiteItem = null,
+  onSelectSiteItem,
+  onMoveCalibrationPoint,
+  onMoveLotVertex,
+  onMoveObstacleVertex,
+  onInsertObstacleVertex,
+  onDeleteObstacleVertex,
+  onMoveExistingFeature,
+  onAddExistingFeatureAt,
   selectedBedId,
   activeVertexIndex,
   draftPoints,
@@ -169,7 +194,12 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setDrag(null);
-        if (canvasTool === 'draw-bed' || canvasTool === 'draw-cutout') {
+        if (
+          canvasTool === 'draw-bed' ||
+          canvasTool === 'draw-cutout' ||
+          canvasTool === 'draw-obstacle' ||
+          canvasTool === 'add-existing'
+        ) {
           onCancelDraft();
         } else if (armedSpecies && onDisarmSpecies) {
           onDisarmSpecies();
@@ -212,7 +242,12 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
       return;
     }
 
-    if (activeTab === 'sun-beds' && (canvasTool === 'draw-bed' || canvasTool === 'draw-cutout')) {
+    const isDrawingPolygon =
+      (activeTab === 'sun-beds' &&
+        (canvasTool === 'draw-bed' || canvasTool === 'draw-cutout')) ||
+      (activeTab === 'site-review' && canvasTool === 'draw-obstacle');
+
+    if (isDrawingPolygon) {
       const rawWorld = viewport.clientToWorldPoint(e.clientX, e.clientY);
       const snapped = snapPoint(rawWorld, snapToGrid, effectiveSnapStepFt);
       if (draftPoints.length >= 3 && distance(snapped, draftPoints[0]!) < 2.2) {
@@ -220,6 +255,13 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
       } else {
         onAddDraftPoint(snapped);
       }
+      return;
+    }
+
+    if (activeTab === 'site-review' && canvasTool === 'add-existing') {
+      const rawWorld = viewport.clientToWorldPoint(e.clientX, e.clientY);
+      const snapped = snapPoint(rawWorld, snapToGrid, effectiveSnapStepFt);
+      onAddExistingFeatureAt?.(clampToLot(snapped));
       return;
     }
 
@@ -242,8 +284,9 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
       }
     }
 
-    if (activeTab === 'site-review' && e.target === e.currentTarget) {
+    if (activeTab === 'site-review' && canvasTool === 'select') {
       onSelectPhoto?.(null);
+      onSelectSiteItem?.(null);
     }
   };
 
@@ -275,7 +318,15 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
     e.stopPropagation();
     svgRef.current?.setPointerCapture?.(e.pointerId);
     setDrag({ type: 'photo-pin', photoId });
+    onSelectSiteItem?.(null);
     onSelectPhoto?.(photoId);
+  };
+
+  const handleSelectSiteItem = (item: SelectedSiteItem | null) => {
+    if (item) {
+      onSelectPhoto?.(null);
+    }
+    onSelectSiteItem?.(item);
   };
 
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
@@ -311,6 +362,17 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
     } else if (drag?.type === 'plant-placement' && onMovePlacement) {
       const plantPt = snapPoint(rawWorld, snapToGrid, fineSnapStepFt);
       onMovePlacement(drag.placementId, plantPt);
+    } else if (drag?.type === 'calibration-point') {
+      const calPt = snapPoint(rawWorld, snapToGrid, fineSnapStepFt);
+      onMoveCalibrationPoint?.(drag.which, calPt);
+    } else if (drag?.type === 'lot-vertex') {
+      onMoveLotVertex?.(drag.index, snapped);
+    } else if (drag?.type === 'obs-vertex') {
+      const vertexPt = snapPoint(rawWorld, snapToGrid, fineSnapStepFt);
+      onMoveObstacleVertex?.(drag.obstacleId, drag.index, vertexPt);
+    } else if (drag?.type === 'existing-feature') {
+      const featPt = snapPoint(rawWorld, snapToGrid, fineSnapStepFt);
+      onMoveExistingFeature?.(drag.featureId, clampToLot(featPt));
     } else if (drag?.type === 'bed-vertex') {
       const moved =
         drag.moved ||
@@ -375,6 +437,27 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
     setDrag({ type: 'cutout-vertex', bedId, cutoutIndex, vertexIndex });
   };
 
+  const startObstacleVertexDrag = (obstacleId: string, index: number, e: React.PointerEvent) => {
+    svgRef.current?.setPointerCapture?.(e.pointerId);
+    setDrag({ type: 'obs-vertex', obstacleId, index });
+  };
+
+  const startExistingFeatureDrag = (featureId: string, e: React.PointerEvent) => {
+    svgRef.current?.setPointerCapture?.(e.pointerId);
+    setDrag({ type: 'existing-feature', featureId });
+  };
+
+  const startLotVertexDrag = (index: number, e: React.PointerEvent) => {
+    svgRef.current?.setPointerCapture?.(e.pointerId);
+    setDrag({ type: 'lot-vertex', index });
+  };
+
+  const startCalibrationDrag = (which: 'p1' | 'p2', e: React.PointerEvent) => {
+    e.stopPropagation();
+    svgRef.current?.setPointerCapture?.(e.pointerId);
+    setDrag({ type: 'calibration-point', which });
+  };
+
   const selectedBed =
     activeScenario.gardenBeds.find((b) => b.id === selectedBedId) ?? null;
 
@@ -386,6 +469,9 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
   ]
     .filter(Boolean)
     .join(' ');
+
+  const rulerMidX = (site.calibration.p1.x + site.calibration.p2.x) / 2;
+  const rulerMidY = (site.calibration.p1.y + site.calibration.p2.y) / 2;
 
   return (
     <div className="canvas-shell" ref={viewport.containerRef}>
@@ -447,6 +533,14 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
           existingFeatures={site.existingFeatures}
           featureStatuses={activeScenario.featureStatuses}
           activeTab={activeTab}
+          canvasTool={canvasTool}
+          selectedSiteItem={selectedSiteItem}
+          onSelectSiteItem={handleSelectSiteItem}
+          onStartObstacleVertexDrag={startObstacleVertexDrag}
+          onInsertObstacleVertex={onInsertObstacleVertex}
+          onDeleteObstacleVertex={onDeleteObstacleVertex}
+          onStartExistingFeatureDrag={startExistingFeatureDrag}
+          onStartLotVertexDrag={startLotVertexDrag}
         />
 
         <PlacementsLayer
@@ -470,7 +564,10 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
           <SitePhotosLayer
             sitePhotos={site.sitePhotos}
             selectedPhotoId={selectedPhotoId}
-            onSelectPhoto={(photoId) => onSelectPhoto?.(photoId)}
+            onSelectPhoto={(photoId) => {
+              onSelectSiteItem?.(null);
+              onSelectPhoto?.(photoId);
+            }}
             onPinPointerDown={handlePinPointerDown}
           />
         )}
@@ -491,6 +588,104 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
           onStartCutoutDrag={startCutoutDrag}
           onDeleteBedCutout={onDeleteBedCutout}
         />
+
+        {/* Draft Obstacle Preview (Site Review: + Structure) */}
+        {activeTab === 'site-review' &&
+          canvasTool === 'draw-obstacle' &&
+          draftPoints.length > 0 && (
+            <g data-layer="draft-obstacle" pointerEvents="none">
+              <polyline
+                points={[...draftPoints, ...(hoverWorld ? [hoverWorld] : [])]
+                  .map((p) => `${p.x},${p.y}`)
+                  .join(' ')}
+                fill="none"
+                stroke="var(--accent)"
+                strokeWidth={0.4}
+                strokeDasharray="1.4 0.9"
+              />
+              {draftPoints.length >= 3 && (
+                <polygon
+                  points={draftPoints.map((p) => `${p.x},${p.y}`).join(' ')}
+                  fill="var(--accent)"
+                  fillOpacity={0.18}
+                  stroke="none"
+                />
+              )}
+              {draftPoints.map((pt, idx) => (
+                <circle
+                  key={`draft-obs-${idx}`}
+                  cx={pt.x}
+                  cy={pt.y}
+                  r={idx === 0 ? 1.1 : 0.85}
+                  fill={idx === 0 ? 'var(--accent)' : '#F7F5EE'}
+                  stroke={idx === 0 ? '#FFFFFF' : 'var(--accent)'}
+                  strokeWidth={0.28}
+                />
+              ))}
+            </g>
+          )}
+
+        {/* 2-Point Scale Calibration Ruler (Site Review) */}
+        {activeTab === 'site-review' && showCalibrationRuler && (
+          <g data-layer="calibration-ruler">
+            <line
+              x1={site.calibration.p1.x}
+              y1={site.calibration.p1.y}
+              x2={site.calibration.p2.x}
+              y2={site.calibration.p2.y}
+              stroke="#B85D3B"
+              strokeWidth={0.45}
+              strokeDasharray="1.6 0.9"
+              pointerEvents="none"
+            />
+            <rect
+              x={rulerMidX - 6.5}
+              y={rulerMidY - 3.2}
+              width={13}
+              height={2.6}
+              rx={0.6}
+              fill="#F7F5EE"
+              stroke="#B85D3B"
+              strokeWidth={0.24}
+              pointerEvents="none"
+            />
+            <text
+              x={rulerMidX}
+              y={rulerMidY - 1.45}
+              textAnchor="middle"
+              dominantBaseline="central"
+              fill="#1C3429"
+              fontFamily="var(--font-mono)"
+              fontSize={1.45}
+              fontWeight={700}
+              pointerEvents="none"
+            >
+              {formatLength(site.calibration.knownDistanceFt, units, 0)}
+            </text>
+
+            {(['p1', 'p2'] as const).map((which) => {
+              const pt = site.calibration[which];
+              return (
+                <circle
+                  key={`cal-${which}`}
+                  cx={pt.x}
+                  cy={pt.y}
+                  r={1.35}
+                  fill="#B85D3B"
+                  stroke="#FFFFFF"
+                  strokeWidth={0.35}
+                  style={{ cursor: 'grab' }}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={
+                    which === 'p1' ? 'Scale ruler start point' : 'Scale ruler end point'
+                  }
+                  onPointerDown={(e) => startCalibrationDrag(which, e)}
+                />
+              );
+            })}
+          </g>
+        )}
 
         {activeTab === 'sun-beds' && canvasTool === 'sun-brush' && brushCursorWorld && (
           <g data-layer="sun-brush-cursor" pointerEvents="none">

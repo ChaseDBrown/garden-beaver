@@ -1,16 +1,20 @@
 import React, { useId } from 'react';
 import {
+  Building2,
   Check,
   Flower2,
   Hand,
   Magnet,
+  MousePointer2,
   Paintbrush,
   PenTool,
   RotateCcw,
+  Ruler,
   ShieldAlert,
   Sprout,
   Sun,
   TreePine,
+  Trees,
   X,
 } from 'lucide-react';
 import type { CanvasTool, UnitSystem, WorkflowTab } from '../../types/domain';
@@ -32,8 +36,10 @@ export interface BottomDockProps {
   brushRadiusFt?: number;
   overrideCount?: number;
   draftPointsCount?: number;
+  showCalibrationRuler?: boolean;
   onTogglePan: () => void;
   onToggleSnap: () => void;
+  onToggleCalibrationRuler?: () => void;
   onSetCanvasTool?: (tool: CanvasTool) => void;
   onFinishDraft?: () => void;
   onCancelDraft?: () => void;
@@ -67,8 +73,10 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   brushRadiusFt = 6,
   overrideCount = 0,
   draftPointsCount = 0,
+  showCalibrationRuler = true,
   onTogglePan,
   onToggleSnap,
+  onToggleCalibrationRuler,
   onSetCanvasTool,
   onFinishDraft,
   onCancelDraft,
@@ -84,12 +92,14 @@ export const BottomDock: React.FC<BottomDockProps> = ({
 }) => {
   const hoursId = useId();
   const radiusId = useId();
-  const isDrawing =
+  const isDrawingBed =
     activeTab === 'sun-beds' && (canvasTool === 'draw-bed' || canvasTool === 'draw-cutout');
+  const isDrawingObstacle = activeTab === 'site-review' && canvasTool === 'draw-obstacle';
+  const isAddingExisting = activeTab === 'site-review' && canvasTool === 'add-existing';
 
   return (
     <div className="dock-cluster" data-hud="bottom-dock">
-      {isDrawing && (
+      {isDrawingBed && (
         <div className="floating-chip-bar accent">
           <span>
             {canvasTool === 'draw-cutout'
@@ -108,6 +118,35 @@ export const BottomDock: React.FC<BottomDockProps> = ({
           <button type="button" className="btn-ghost" onClick={onCancelDraft}>
             <X size={13} aria-hidden="true" />
             <span>Cancel</span>
+          </button>
+        </div>
+      )}
+
+      {isDrawingObstacle && (
+        <div className="floating-chip-bar accent">
+          <span>Click canvas to trace structure ({draftPointsCount} placed)</span>
+          <button
+            type="button"
+            className="btn-primary"
+            disabled={draftPointsCount < 3}
+            onClick={onFinishDraft}
+          >
+            <Check size={13} aria-hidden="true" />
+            <span>Finish</span>
+          </button>
+          <button type="button" className="btn-ghost" onClick={onCancelDraft}>
+            <X size={13} aria-hidden="true" />
+            <span>Cancel</span>
+          </button>
+        </div>
+      )}
+
+      {isAddingExisting && (
+        <div className="floating-chip-bar accent">
+          <span>Click canvas to place an existing tree or shrub</span>
+          <button type="button" className="btn-ghost" onClick={onCancelDraft}>
+            <X size={13} aria-hidden="true" />
+            <span>Done</span>
           </button>
         </div>
       )}
@@ -167,6 +206,57 @@ export const BottomDock: React.FC<BottomDockProps> = ({
       )}
 
       <div className="floating-dock" role="toolbar" aria-label="Canvas navigation and Sun Map tools">
+        {activeTab === 'site-review' && onSetCanvasTool && (
+          <>
+            <button
+              type="button"
+              className="dock-btn"
+              aria-label="Edit Fixtures"
+              aria-pressed={canvasTool === 'select'}
+              onClick={() => onSetCanvasTool('select')}
+            >
+              <MousePointer2 size={14} aria-hidden="true" />
+              <span>Edit Fixtures</span>
+            </button>
+            <button
+              type="button"
+              className="dock-btn primary"
+              aria-label="Add Structure"
+              aria-pressed={canvasTool === 'draw-obstacle'}
+              onClick={() =>
+                onSetCanvasTool(canvasTool === 'draw-obstacle' ? 'select' : 'draw-obstacle')
+              }
+            >
+              <Building2 size={14} aria-hidden="true" />
+              <span>+ Structure</span>
+            </button>
+            <button
+              type="button"
+              className="dock-btn primary"
+              aria-label="Add Existing Plant"
+              aria-pressed={canvasTool === 'add-existing'}
+              onClick={() =>
+                onSetCanvasTool(canvasTool === 'add-existing' ? 'select' : 'add-existing')
+              }
+            >
+              <Trees size={14} aria-hidden="true" />
+              <span>+ Existing Plant</span>
+            </button>
+            {onToggleCalibrationRuler && (
+              <button
+                type="button"
+                className="dock-btn"
+                aria-label="Toggle Scale Ruler"
+                aria-pressed={showCalibrationRuler}
+                onClick={onToggleCalibrationRuler}
+              >
+                <Ruler size={14} aria-hidden="true" />
+                <span>Scale Ruler</span>
+              </button>
+            )}
+            <span className="dock-sep" aria-hidden="true" />
+          </>
+        )}
         {activeTab === 'sun-beds' && (
           <>
             {onSetCanvasTool && (

@@ -3,7 +3,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { INITIAL_SCENARIOS, INITIAL_SITE_BASE } from '../data/sampleSite';
 import { clearProjectDb, loadProjectRecord, saveProjectRecord } from '../services/persistence';
-import type { SitePhoto } from '../types/domain';
+import type { Obstacle, SitePhoto } from '../types/domain';
 import { createInitialProjectState, projectReducer, useProjectState } from './useProjectState';
 
 describe('sampleSite and useProjectState', () => {
@@ -509,5 +509,177 @@ describe('sampleSite and useProjectState', () => {
       hardscapeBufferFt: 0.5,
       lotLineBufferFt: 1.0,
     });
+  });
+
+  it('mutates SiteBase calibration, compass North (updating EXIF photo pins), location/USDA zone, lot corners, Obstacles, and Existing Features with vertex invariants', () => {
+    let state = createInitialProjectState();
+    state = projectReducer(state, { type: 'SET_ACTIVE_TAB', tab: 'site-review' });
+
+    // 1. Site metadata & USDA zone
+    state = projectReducer(state, {
+      type: 'UPDATE_SITE_META',
+      patch: {
+        propertyName: '108 Oak Ridge',
+        address: '108 Oak Ridge Rd, Durham, NC',
+        latitude: 36.0,
+        longitude: -78.9,
+        usdaZone: 7,
+        usdaSubzone: 'b',
+      },
+    });
+    expect(state.site.propertyName).toBe('108 Oak Ridge');
+    expect(state.site.usdaZone).toBe(7);
+    expect(state.site.usdaSubzone).toBe('b');
+
+    // 2. Compass North rotation rotates EXIF-detected photo pins while keeping manual pins fixed on screen
+    const exifPhoto: SitePhoto = {
+      id: 'photo-exif',
+      title: 'North Facing',
+      position: { x: 20, y: 20 },
+      headingDeg: 18,
+      exifHeadingDeg: 0,
+      fovDeg: 55,
+      exifDetected: true,
+      capturedNote: '',
+      extractedInsights: [],
+    };
+    const manualPhoto: SitePhoto = {
+      id: 'photo-manual',
+      title: 'Manual Facing',
+      position: { x: 30, y: 30 },
+      headingDeg: 90,
+      fovDeg: 55,
+      exifDetected: false,
+      capturedNote: '',
+      extractedInsights: [],
+    };
+    state = projectReducer(state, { type: 'ADD_SITE_PHOTOS', photos: [exifPhoto, manualPhoto] });
+    state = projectReducer(state, { type: 'SET_NORTH_ANGLE', northAngleDeg: 45 });
+    expect(state.site.northAngleDeg).toBe(45);
+    expect(state.site.sitePhotos.find((p) => p.id === 'photo-exif')?.headingDeg).toBe(45);
+    expect(state.site.sitePhotos.find((p) => p.id === 'photo-manual')?.headingDeg).toBe(90);
+
+    // 3. Scale calibration ruler + Apply Scale rescales SiteBase coordinates
+    state = projectReducer(state, {
+      type: 'MOVE_CALIBRATION_POINT',
+      which: 'p1',
+      point: { x: 0, y: 0 },
+    });
+    state = projectReducer(state, {
+      type: 'MOVE_CALIBRATION_POINT',
+      which: 'p2',
+      point: { x: 40, y: 0 },
+    });
+    state = projectReducer(state, { type: 'SET_KNOWN_DISTANCE', knownDistanceFt: 80 });
+    expect(state.site.calibration.knownDistanceFt).toBe(80);
+    const prevLotWidth = state.site.lotWidthFt;
+    state = projectReducer(state, { type: 'APPLY_SCALE_CALIBRATION' });
+    expect(state.site.lotWidthFt).toBeCloseTo(prevLotWidth * 2, 5);
+    expect(state.site.calibration.p2.x).toBeCloseTo(80, 5);
+
+    // 4. Lot boundary corner dragging
+    state = projectReducer(state, {
+      type: 'MOVE_LOT_VERTEX',
+      index: 1,
+      point: { x: 155, y: 8 },
+    });
+    expect(state.site.lotBoundary[1]).toEqual({ x: 155, y: 8 });
+
+    // 5. Obstacle polygon vertex editing (move, insert, delete with >= 3 floor) & draft creation
+    state = projectReducer(state, { type: 'SET_CANVAS_TOOL', tool: 'draw-obstacle' });
+    state = projectReducer(state, { type: 'ADD_DRAFT_POINT', point: { x: 10, y: 10 } });
+    state = projectReducer(state, { type: 'ADD_DRAFT_POINT', point: { x: 20, y: 10 } });
+    state = projectReducer(state, { type: 'ADD_DRAFT_POINT', point: { x: 20, y: 20 } });
+    state = projectReducer(state, { type: 'FINISH_DRAFT' });
+
+    expect(state.canvasTool).toBe('select');
+    const createdObs = state.site.obstacles[state.site.obstacles.length - 1] as Obstacle;
+    expect(createdObs.points).toHaveLength(3);
+    expect(state.selectedSiteItem).toEqual({ kind: 'obstacle', id: createdObs.id });
+
+    // Refuses deleting below 3 vertices
+    state = projectReducer(state, {
+      type: 'DELETE_OBSTACLE_VERTEX',
+      obstacleId: createdObs.id,
+      index: 0,
+    });
+    expect(state.site.obstacles.find((o) => o.id === createdObs.id)?.points).toHaveLength(3);
+
+    // Insert vertex -> move -> delete back to 3
+    state = projectReducer(state, {
+      type: 'INSERT_OBSTACLE_VERTEX',
+      obstacleId: createdObs.id,
+      afterIndex: 0,
+      point: { x: 15, y: 10 },
+    });
+    expect(state.site.obstacles.find((o) => o.id === createdObs.id)?.points).toHaveLength(4);
+
+    state = projectReducer(state, {
+      type: 'MOVE_OBSTACLE_VERTEX',
+      obstacleId: createdObs.id,
+      index: 1,
+      point: { x: 16, y: 12 },
+    });
+    expect(state.site.obstacles.find((o) => o.id === createdObs.id)?.points[1]).toEqual({
+      x: 16,
+      y: 12,
+    });
+
+    state = projectReducer(state, {
+      type: 'DELETE_OBSTACLE_VERTEX',
+      obstacleId: createdObs.id,
+      index: 1,
+    });
+    expect(state.site.obstacles.find((o) => o.id === createdObs.id)?.points).toHaveLength(3);
+
+    state = projectReducer(state, {
+      type: 'UPDATE_OBSTACLE',
+      obstacleId: createdObs.id,
+      patch: { color: '#545E5A', heightFt: 14, castsShadow: true },
+    });
+    expect(state.site.obstacles.find((o) => o.id === createdObs.id)?.color).toBe('#545E5A');
+
+    // Delete obstacle clears selection
+    state = projectReducer(state, { type: 'DELETE_OBSTACLE', obstacleId: createdObs.id });
+    expect(state.site.obstacles.some((o) => o.id === createdObs.id)).toBe(false);
+    expect(state.selectedSiteItem).toBeNull();
+
+    // 6. ExistingFeature add, update, delete across scenarios
+    state = projectReducer(state, {
+      type: 'ADD_EXISTING_FEATURE',
+      feature: {
+        id: 'ex-new-oak',
+        name: 'Volunteer Oak',
+        kind: 'tree',
+        stratum: 'Tree',
+        center: { x: 40, y: 40 },
+        canopyRadiusFt: 8,
+        trunkRadiusFt: 0.8,
+        heightFt: 22,
+        transmission: 'Dappled',
+        notes: 'Added in Site Review',
+      },
+    });
+    expect(state.site.existingFeatures.some((f) => f.id === 'ex-new-oak')).toBe(true);
+    expect(state.scenarios.every((sc) => sc.featureStatuses['ex-new-oak'] === 'Keep')).toBe(true);
+    expect(state.selectedSiteItem).toEqual({ kind: 'existing', id: 'ex-new-oak' });
+
+    state = projectReducer(state, {
+      type: 'UPDATE_EXISTING_FEATURE',
+      featureId: 'ex-new-oak',
+      patch: { center: { x: 44, y: 42 }, transmission: 'Full Shade', color: '#376148' },
+    });
+    const updatedFeat = state.site.existingFeatures.find((f) => f.id === 'ex-new-oak')!;
+    expect(updatedFeat.center).toEqual({ x: 44, y: 42 });
+    expect(updatedFeat.transmission).toBe('Full Shade');
+    expect(updatedFeat.color).toBe('#376148');
+
+    // Leaving Site Review clears selectedSiteItem
+    state = projectReducer(state, { type: 'SET_ACTIVE_TAB', tab: 'sun-beds' });
+    expect(state.selectedSiteItem).toBeNull();
+
+    state = projectReducer(state, { type: 'DELETE_EXISTING_FEATURE', featureId: 'ex-new-oak' });
+    expect(state.site.existingFeatures.some((f) => f.id === 'ex-new-oak')).toBe(false);
+    expect(state.scenarios.every((sc) => sc.featureStatuses['ex-new-oak'] === undefined)).toBe(true);
   });
 });
