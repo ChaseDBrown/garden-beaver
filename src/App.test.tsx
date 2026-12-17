@@ -20,9 +20,10 @@ describe('GardenBeaver App Shell and Calibrated Site Canvas', () => {
     expect(screen.getByText('742 Maplewood Residence')).toBeInTheDocument();
     expect(screen.getByText('Z8a')).toBeInTheDocument();
     expect(screen.getByText('18°')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Sun/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Plants/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Site/i })).toBeInTheDocument();
+    const leftRail = container.querySelector('[data-hud="left-rail"]') as HTMLElement;
+    expect(within(leftRail).getByRole('button', { name: /Sun/i })).toBeInTheDocument();
+    expect(within(leftRail).getByRole('button', { name: /Plants/i })).toBeInTheDocument();
+    expect(within(leftRail).getByRole('button', { name: /Site/i })).toBeInTheDocument();
 
     // Site Base obstacles and non-interactive monochrome Fixed existing features
     expect(screen.getByText('Main Residence (2-Story)')).toBeInTheDocument();

@@ -4,15 +4,24 @@ import { ContextChip } from './components/layout/ContextChip';
 import { LeftRail } from './components/layout/LeftRail';
 import { StatusFooter } from './components/layout/StatusFooter';
 import { BedInspectorPopup } from './components/overlays/BedInspectorPopup';
-import { BottomDock } from './components/overlays/BottomDock';
+import { BottomDock, type SunBedsDockPopover } from './components/overlays/BottomDock';
+import { ExistingTreesPopup } from './components/overlays/ExistingTreesPopup';
 import { SiteFixtureInspector } from './components/overlays/SiteFixtureInspector';
 import { SitePhotoInspector } from './components/overlays/SitePhotoInspector';
 import { SiteReviewDrawer } from './components/overlays/SiteReviewDrawer';
+import { SunControlsPopup } from './components/overlays/SunControlsPopup';
 import { computeSiteBounds } from './engine/geometry';
+import { computeSunMap } from './engine/solarEngine';
 import { useAssetUrls } from './hooks/useAssetUrls';
 import { useCanvasViewport } from './hooks/useCanvasViewport';
 import { useProjectState } from './state/useProjectState';
-import type { Point, SelectedSiteItem } from './types/domain';
+import type {
+  Point,
+  SelectedSiteItem,
+  SunDisplayMode,
+  SunTimeframe,
+  WorkflowTab,
+} from './types/domain';
 
 export function App(): React.ReactElement {
   const {
@@ -60,6 +69,11 @@ export function App(): React.ReactElement {
     setCanvasTool,
     togglePanTool,
     setSiteReviewComplete,
+    setFeatureStatus,
+    addSunOverrideStroke,
+    clearSunOverrides,
+    setObstacleHeight,
+    setFeatureHeight,
     selectBed,
     addDraftPoint,
     cancelDraft,
@@ -86,9 +100,66 @@ export function App(): React.ReactElement {
   const [activeVertexIndex, setActiveVertexIndex] = useState<number | null>(null);
   const [showCalibrationRuler, setShowCalibrationRuler] = useState(true);
 
+  const [showSunMap, setShowSunMap] = useState(true);
+  const [sunDisplayMode, setSunDisplayMode] = useState<SunDisplayMode>('continuous');
+  const [sunTimeframe, setSunTimeframe] = useState<SunTimeframe>('growing-season');
+  const [sunMapOpacity, setSunMapOpacity] = useState(0.62);
+  const [showSlopeZones, setShowSlopeZones] = useState(true);
+  const [activeDockPopover, setActiveDockPopover] = useState<SunBedsDockPopover>('none');
+  const [brushHours, setBrushHours] = useState(6);
+  const [brushRadiusFt, setBrushRadiusFt] = useState(6);
+
+  const sunMapGrid = useMemo(
+    () => computeSunMap(site, activeScenario, sunTimeframe, 1),
+    [activeScenario, site, sunTimeframe],
+  );
+
   const handleSelectBed = (bedId: string | null) => {
     selectBed(bedId);
     setActiveVertexIndex(null);
+    if (bedId !== null) {
+      setActiveDockPopover('none');
+    }
+  };
+
+  const handleSelectTab = (tab: WorkflowTab) => {
+    setActiveVertexIndex(null);
+    setActiveDockPopover('none');
+    setActiveTab(tab);
+  };
+
+  const handleToggleSunPopover = () => {
+    setCanvasTool('select');
+    handleSelectBed(null);
+    setActiveDockPopover((prev) => (prev === 'sun' ? 'none' : 'sun'));
+  };
+
+  const handleToggleTreesPopover = () => {
+    setCanvasTool('select');
+    handleSelectBed(null);
+    setActiveDockPopover((prev) => (prev === 'trees' ? 'none' : 'trees'));
+  };
+
+  const handleToggleSunBrush = () => {
+    setActiveDockPopover('none');
+    setCanvasTool(canvasTool === 'sun-brush' ? 'select' : 'sun-brush');
+  };
+
+  const handleSetCanvasTool = (tool: typeof canvasTool) => {
+    if (tool === 'draw-bed' || tool === 'draw-cutout' || tool === 'sun-brush') {
+      setActiveDockPopover('none');
+    }
+    setCanvasTool(tool);
+  };
+
+  const handlePaintSunBrush = (pt: Point) => {
+    addSunOverrideStroke({
+      id: `stroke-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      x: pt.x,
+      y: pt.y,
+      radiusFt: brushRadiusFt,
+      hours: brushHours,
+    });
   };
 
   const handleSelectPhoto = (photoId: string | null) => {
@@ -143,10 +214,7 @@ export function App(): React.ReactElement {
         activeTab={activeTab}
         siteReviewComplete={siteReviewComplete}
         units={units}
-        onSelectTab={(tab) => {
-          setActiveVertexIndex(null);
-          setActiveTab(tab);
-        }}
+        onSelectTab={handleSelectTab}
         onToggleUnits={toggleUnits}
       />
 
@@ -202,6 +270,15 @@ export function App(): React.ReactElement {
             activeVertexIndex={activeVertexIndex}
             draftPoints={draftPoints}
             onCursorMove={setCursorWorld}
+            sunMapGrid={sunMapGrid}
+            showSunMap={showSunMap}
+            sunDisplayMode={sunDisplayMode}
+            sunTimeframe={sunTimeframe}
+            sunMapOpacity={sunMapOpacity}
+            showSlopeZones={showSlopeZones}
+            brushRadiusFt={brushRadiusFt}
+            brushHours={brushHours}
+            onPaintSunBrush={handlePaintSunBrush}
             onSelectBed={handleSelectBed}
             onSelectVertex={setActiveVertexIndex}
             onAddDraftPoint={addDraftPoint}
@@ -272,6 +349,36 @@ export function App(): React.ReactElement {
             />
           )}
 
+          {activeTab === 'sun-beds' && activeDockPopover === 'sun' && (
+            <SunControlsPopup
+              showSunMap={showSunMap}
+              displayMode={sunDisplayMode}
+              timeframe={sunTimeframe}
+              opacity={sunMapOpacity}
+              showSlopeZones={showSlopeZones}
+              onToggleSunMap={() => setShowSunMap((v) => !v)}
+              onChangeDisplayMode={setSunDisplayMode}
+              onChangeTimeframe={setSunTimeframe}
+              onChangeOpacity={setSunMapOpacity}
+              onToggleSlopeZones={() => setShowSlopeZones((v) => !v)}
+              onClose={() => setActiveDockPopover('none')}
+            />
+          )}
+
+          {activeTab === 'sun-beds' && activeDockPopover === 'trees' && (
+            <ExistingTreesPopup
+              scenarioName={activeScenario.name}
+              existingFeatures={site.existingFeatures}
+              featureStatuses={activeScenario.featureStatuses}
+              obstacles={site.obstacles}
+              units={units}
+              onSetFeatureStatus={setFeatureStatus}
+              onSetFeatureHeight={setFeatureHeight}
+              onSetObstacleHeight={setObstacleHeight}
+              onClose={() => setActiveDockPopover('none')}
+            />
+          )}
+
           {activeTab === 'sun-beds' && selectedBed && (
             <BedInspectorPopup
               bed={selectedBed}
@@ -279,7 +386,7 @@ export function App(): React.ReactElement {
               isCutoutActive={canvasTool === 'draw-cutout'}
               activeVertexIndex={activeVertexIndex}
               onToggleCutout={() =>
-                setCanvasTool(canvasTool === 'draw-cutout' ? 'select' : 'draw-cutout')
+                handleSetCanvasTool(canvasTool === 'draw-cutout' ? 'select' : 'draw-cutout')
               }
               onDeleteCutout={deleteBedCutout}
               onToggleVertexSmooth={toggleBedVertexSmooth}
@@ -300,14 +407,25 @@ export function App(): React.ReactElement {
             activeTab={activeTab}
             canvasTool={canvasTool}
             snapToGrid={snapToGrid}
+            units={units}
+            activeDockPopover={activeDockPopover}
+            brushHours={brushHours}
+            brushRadiusFt={brushRadiusFt}
+            overrideCount={activeScenario.sunOverrides.length}
             draftPointsCount={draftPoints.length}
             showCalibrationRuler={showCalibrationRuler}
             onTogglePan={togglePanTool}
             onToggleSnap={toggleSnapToGrid}
             onToggleCalibrationRuler={() => setShowCalibrationRuler((prev) => !prev)}
-            onSetCanvasTool={setCanvasTool}
+            onSetCanvasTool={handleSetCanvasTool}
             onFinishDraft={finishDraft}
             onCancelDraft={cancelDraft}
+            onToggleSunPopover={handleToggleSunPopover}
+            onToggleTreesPopover={handleToggleTreesPopover}
+            onToggleSunBrush={handleToggleSunBrush}
+            onChangeBrushHours={setBrushHours}
+            onChangeBrushRadius={setBrushRadiusFt}
+            onResetSunOverrides={clearSunOverrides}
           />
         </main>
 
@@ -316,6 +434,7 @@ export function App(): React.ReactElement {
           units={units}
           snapToGrid={snapToGrid}
           cursorWorld={cursorWorld}
+          sunMapGrid={sunMapGrid}
         />
       </div>
     </div>

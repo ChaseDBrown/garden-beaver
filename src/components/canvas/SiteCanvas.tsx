@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { distance, snapPoint } from '../../engine/geometry';
+import { sunHoursToRgba } from '../../engine/solarEngine';
 import type { CanvasViewportController } from '../../hooks/useCanvasViewport';
 import type {
   CanvasTool,
@@ -8,6 +9,9 @@ import type {
   SelectedSiteItem,
   SiteBase,
   SitePhoto,
+  SunDisplayMode,
+  SunMapGrid,
+  SunTimeframe,
   UnitSystem,
   WorkflowTab,
 } from '../../types/domain';
@@ -17,6 +21,8 @@ import { CompassRose, ZoomHud } from './CanvasHud';
 import { FixturesLayer } from './FixturesLayer';
 import { GridAndSurveyLayer } from './GridAndSurveyLayer';
 import { SitePhotosLayer } from './SitePhotosLayer';
+import { SlopeZonesLayer } from './SlopeZonesLayer';
+import { SunMapLayer } from './SunMapLayer';
 
 export interface SiteCanvasProps {
   site: SiteBase;
@@ -45,6 +51,15 @@ export interface SiteCanvasProps {
   activeVertexIndex: number | null;
   draftPoints: readonly Point[];
   onCursorMove: (pt: Point | null) => void;
+  sunMapGrid?: SunMapGrid;
+  showSunMap?: boolean;
+  sunDisplayMode?: SunDisplayMode;
+  sunTimeframe?: SunTimeframe;
+  sunMapOpacity?: number;
+  showSlopeZones?: boolean;
+  brushRadiusFt?: number;
+  brushHours?: number;
+  onPaintSunBrush?: (pt: Point) => void;
   onSelectBed: (bedId: string | null) => void;
   onSelectVertex: (index: number | null) => void;
   onAddDraftPoint: (pt: Point) => void;
@@ -112,6 +127,15 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
   activeVertexIndex,
   draftPoints,
   onCursorMove,
+  sunMapGrid,
+  showSunMap = true,
+  sunDisplayMode = 'continuous',
+  sunTimeframe = 'growing-season',
+  sunMapOpacity = 0.62,
+  showSlopeZones = true,
+  brushRadiusFt = 6,
+  brushHours = 6,
+  onPaintSunBrush,
   onSelectBed,
   onSelectVertex,
   onAddDraftPoint,
@@ -127,6 +151,9 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [drag, setDrag] = useState<DragState | null>(null);
   const [hoverWorld, setHoverWorld] = useState<Point | null>(null);
+  const [isPaintingBrush, setIsPaintingBrush] = useState(false);
+  const [brushCursorWorld, setBrushCursorWorld] = useState<Point | null>(null);
+  const lastBrushPtRef = useRef<Point | null>(null);
 
   const effectiveSnapStepFt = units === 'imperial' ? gridStepFt : 0.5 / FT_TO_M;
   const fineSnapStepFt = units === 'imperial' ? Math.min(gridStepFt, 0.5) : 0.25 / FT_TO_M;
@@ -166,6 +193,18 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
       e.preventDefault();
       e.currentTarget.setPointerCapture?.(e.pointerId);
       setDrag({ type: 'pan', lastClientX: e.clientX, lastClientY: e.clientY });
+      return;
+    }
+
+    if (activeTab === 'sun-beds' && canvasTool === 'sun-brush' && e.button === 0 && onPaintSunBrush) {
+      e.preventDefault();
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      const rawWorld = viewport.clientToWorldPoint(e.clientX, e.clientY);
+      const snapped = snapPoint(rawWorld, snapToGrid, effectiveSnapStepFt);
+      setIsPaintingBrush(true);
+      lastBrushPtRef.current = snapped;
+      setBrushCursorWorld(snapped);
+      onPaintSunBrush(snapped);
       return;
     }
 
@@ -235,6 +274,19 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
     setHoverWorld(snapped);
     onCursorMove(snapped);
 
+    if (activeTab === 'sun-beds' && canvasTool === 'sun-brush') {
+      setBrushCursorWorld(snapped);
+      if (isPaintingBrush && onPaintSunBrush) {
+        const minStep = Math.max(1, brushRadiusFt * 0.35);
+        if (!lastBrushPtRef.current || distance(lastBrushPtRef.current, snapped) >= minStep) {
+          lastBrushPtRef.current = snapped;
+          onPaintSunBrush(snapped);
+        }
+      }
+    } else if (brushCursorWorld !== null) {
+      setBrushCursorWorld(null);
+    }
+
     if (drag?.type === 'photo-pin' && onUpdatePhoto) {
       onUpdatePhoto(drag.photoId, { position: clampToLot(snapped) });
     } else if (drag?.type === 'calibration-point') {
@@ -274,12 +326,18 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
       }
       setDrag(null);
     }
+    if (isPaintingBrush) {
+      e.currentTarget.releasePointerCapture?.(e.pointerId);
+      setIsPaintingBrush(false);
+      lastBrushPtRef.current = null;
+    }
   };
 
   const handlePointerLeave = () => {
-    if (!drag) {
+    if (!drag && !isPaintingBrush) {
       setHoverWorld(null);
       onCursorMove(null);
+      setBrushCursorWorld(null);
     }
   };
 
@@ -368,6 +426,20 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
           surveyAssetUrl={surveyAssetUrl}
           showSurveyUnderlay={activeTab === 'site-review'}
         />
+
+        {showSunMap && sunMapGrid && activeTab !== 'site-review' && (
+          <SunMapLayer
+            grid={sunMapGrid}
+            lotBoundary={site.lotBoundary}
+            displayMode={sunDisplayMode}
+            timeframe={sunTimeframe}
+            opacity={sunMapOpacity}
+          />
+        )}
+
+        {showSlopeZones && activeTab === 'sun-beds' && (
+          <SlopeZonesLayer slopeZones={site.slopeZones} />
+        )}
 
         <BedsLayer
           gardenBeds={activeScenario.gardenBeds}
@@ -521,6 +593,37 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
                 />
               );
             })}
+          </g>
+        )}
+
+        {activeTab === 'sun-beds' && canvasTool === 'sun-brush' && brushCursorWorld && (
+          <g data-layer="sun-brush-cursor" pointerEvents="none">
+            {(() => {
+              const [r, g, b] = sunHoursToRgba(brushHours, sunDisplayMode);
+              return (
+                <>
+                  <circle
+                    cx={brushCursorWorld.x}
+                    cy={brushCursorWorld.y}
+                    r={brushRadiusFt}
+                    fill={`rgba(${r}, ${g}, ${b}, 0.25)`}
+                    stroke="#1c3429"
+                    strokeWidth={0.28}
+                    strokeDasharray="1.2 0.8"
+                  />
+                  <circle
+                    cx={brushCursorWorld.x}
+                    cy={brushCursorWorld.y}
+                    r={brushRadiusFt * 0.65}
+                    fill="none"
+                    stroke="#1c3429"
+                    strokeOpacity={0.45}
+                    strokeWidth={0.18}
+                    strokeDasharray="0.7 0.7"
+                  />
+                </>
+              );
+            })()}
           </g>
         )}
       </svg>

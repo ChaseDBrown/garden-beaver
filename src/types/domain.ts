@@ -23,6 +23,8 @@ export type Steepness = 'Flat' | 'Gentle' | 'Moderate' | 'Steep';
 
 export type SunBand = 'Full Shade' | 'Part Shade' | 'Part Sun' | 'Full Sun';
 
+export type SunDisplayMode = 'continuous' | 'bands';
+
 export type FeatureStatus = 'Keep' | 'Remove';
 
 export type LightTransmission = 'Full Shade' | 'Dappled';
@@ -40,6 +42,7 @@ export type SunTimeframe =
 export type CanvasTool =
   | 'select'
   | 'pan'
+  | 'sun-brush'
   | 'draw-bed'
   | 'draw-cutout'
   | 'draw-obstacle'
