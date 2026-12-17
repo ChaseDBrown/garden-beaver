@@ -1,18 +1,43 @@
 import { useEffect, useRef } from 'react';
 
 export interface UseLightDismissDialogOptions {
-  open: boolean;
-  onClose: () => void;
+  isOpen: boolean;
+  onClose: (returnValue: string) => void;
   lightDismiss?: boolean;
 }
 
+function isOutsideRect(clientX: number, clientY: number, rect: DOMRect): boolean {
+  return (
+    clientX < rect.left ||
+    clientX > rect.right ||
+    clientY < rect.top ||
+    clientY > rect.bottom
+  );
+}
+
+function closeDialogElement(dialog: HTMLDialogElement, returnValue?: string): void {
+  if (!dialog.open && !dialog.hasAttribute('open')) return;
+  if (typeof dialog.close === 'function') {
+    dialog.close(returnValue);
+  } else {
+    if (returnValue !== undefined) {
+      dialog.returnValue = returnValue;
+    }
+    dialog.removeAttribute('open');
+    dialog.dispatchEvent(new Event('close'));
+  }
+}
+
+/**
+ * Manages a native modal <dialog> using showModal(), returnValue reset on close,
+ * and pointerdown/pointerup backdrop light-dismiss fallback when `closedBy` is unsupported.
+ */
 export function useLightDismissDialog({
-  open,
+  isOpen,
   onClose,
   lightDismiss = true,
 }: UseLightDismissDialogOptions) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const pointerDownOutsideRef = useRef(false);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
@@ -20,28 +45,26 @@ export function useLightDismissDialog({
     const dialog = dialogRef.current;
     if (!dialog) return;
 
-    if (open && !dialog.open) {
+    const currentlyOpen = dialog.open || dialog.hasAttribute('open');
+    if (isOpen && !currentlyOpen) {
       if (typeof dialog.showModal === 'function') {
         dialog.showModal();
       } else {
         dialog.setAttribute('open', '');
       }
-    } else if (!open && dialog.open) {
-      if (typeof dialog.close === 'function') {
-        dialog.close();
-      } else {
-        dialog.removeAttribute('open');
-      }
+    } else if (!isOpen && currentlyOpen) {
+      closeDialogElement(dialog);
     }
-  }, [open]);
+  }, [isOpen]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
 
     const handleClose = () => {
+      const value = dialog.returnValue ?? '';
       dialog.returnValue = '';
-      onCloseRef.current();
+      onCloseRef.current(value);
     };
 
     dialog.addEventListener('close', handleClose);
@@ -57,39 +80,26 @@ export function useLightDismissDialog({
       return;
     }
 
-    const isOutsideDialog = (e: PointerEvent): boolean => {
-      const r = dialog.getBoundingClientRect();
-      return (
-        e.clientX < r.left ||
-        e.clientX > r.right ||
-        e.clientY < r.top ||
-        e.clientY > r.bottom
-      );
+    let pressedOutside = false;
+
+    const onPointerDown = (e: PointerEvent) => {
+      pressedOutside = isOutsideRect(e.clientX, e.clientY, dialog.getBoundingClientRect());
     };
 
-    const handlePointerDown = (e: PointerEvent) => {
-      pointerDownOutsideRef.current = e.target === dialog && isOutsideDialog(e);
-    };
-
-    const handlePointerUp = (e: PointerEvent) => {
-      if (pointerDownOutsideRef.current && e.target === dialog && isOutsideDialog(e)) {
-        if (typeof dialog.close === 'function') {
-          dialog.close();
-        } else {
-          dialog.removeAttribute('open');
-          onCloseRef.current();
-        }
+    const onPointerUp = (e: PointerEvent) => {
+      if (pressedOutside && isOutsideRect(e.clientX, e.clientY, dialog.getBoundingClientRect())) {
+        closeDialogElement(dialog, '');
       }
-      pointerDownOutsideRef.current = false;
+      pressedOutside = false;
     };
 
-    dialog.addEventListener('pointerdown', handlePointerDown);
-    dialog.addEventListener('pointerup', handlePointerUp);
+    dialog.addEventListener('pointerdown', onPointerDown);
+    dialog.addEventListener('pointerup', onPointerUp);
     return () => {
-      dialog.removeEventListener('pointerdown', handlePointerDown);
-      dialog.removeEventListener('pointerup', handlePointerUp);
+      dialog.removeEventListener('pointerdown', onPointerDown);
+      dialog.removeEventListener('pointerup', onPointerUp);
     };
   }, [lightDismiss]);
 
-  return dialogRef;
+  return { dialogRef, closeDialog: (val?: string) => dialogRef.current && closeDialogElement(dialogRef.current, val) };
 }

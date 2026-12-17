@@ -50,7 +50,7 @@ export const VisionSettingsModal: React.FC<VisionSettingsModalProps> = ({
     }
   }, [open, settings]);
 
-  const dialogRef = useLightDismissDialog({ open, onClose, lightDismiss: true });
+  const { dialogRef } = useLightDismissDialog({ isOpen: open, onClose, lightDismiss: true });
 
   const handleModeChange = (mode: VisionProviderMode) => {
     setDraft((prev) => ({ ...prev, mode }));

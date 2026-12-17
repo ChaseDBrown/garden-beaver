@@ -1,17 +1,26 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { Check, X } from 'lucide-react';
+import { type CanopyViewMode } from './components/canvas/PlacementsLayer';
 import { SiteCanvas } from './components/canvas/SiteCanvas';
 import { ContextChip } from './components/layout/ContextChip';
 import { LeftRail } from './components/layout/LeftRail';
 import { StatusFooter } from './components/layout/StatusFooter';
+import { CustomPlantModal } from './components/modals/CustomPlantModal';
 import { BedInspectorPopup } from './components/overlays/BedInspectorPopup';
 import { BottomDock, type SunBedsDockPopover } from './components/overlays/BottomDock';
+import { BuffersPopup } from './components/overlays/BuffersPopup';
 import { ExistingTreesPopup } from './components/overlays/ExistingTreesPopup';
+import { PlantCatalogPopup } from './components/overlays/PlantCatalogPopup';
+import { PlantColorLegend } from './components/overlays/PlantColorLegend';
+import { PlantInspectorPopup } from './components/overlays/PlantInspectorPopup';
 import { SiteFixtureInspector } from './components/overlays/SiteFixtureInspector';
 import { SitePhotoInspector } from './components/overlays/SitePhotoInspector';
 import { SiteReviewDrawer, type SurveyComparisonMode } from './components/overlays/SiteReviewDrawer';
 import { SunControlsPopup } from './components/overlays/SunControlsPopup';
 import { VisionSettingsModal } from './components/modals/VisionSettingsModal';
+import { buildSpeciesMap } from './data/plantCatalog';
 import { computeSiteBounds } from './engine/geometry';
+import { evaluateScenarioPlacements, findContainingBed } from './engine/placementEngine';
 import { computeSunMap } from './engine/solarEngine';
 import { useAssetUrls } from './hooks/useAssetUrls';
 import { useCanvasViewport } from './hooks/useCanvasViewport';
@@ -23,6 +32,7 @@ import {
 } from './services/visionExtraction';
 import { useProjectState } from './state/useProjectState';
 import type {
+  PlantColorMode,
   Point,
   SelectedSiteItem,
   SunDisplayMode,
@@ -37,6 +47,11 @@ export function App(): React.ReactElement {
     activeScenario,
     selectedBed,
     selectedBedId,
+    allSpecies,
+    customSpecies,
+    selectedPlacement,
+    selectedPlacementId,
+    clearanceSettings,
     selectedSiteItem,
     units,
     activeTab,
@@ -94,6 +109,14 @@ export function App(): React.ReactElement {
     moveBedCutoutVertex,
     deleteBedCutout,
     applyVisionExtraction,
+    addCustomSpecies,
+    selectPlacement,
+    addPlantPlacement,
+    movePlantPlacement,
+    updatePlantPlacement,
+    duplicatePlantPlacement,
+    deletePlantPlacement,
+    setClearanceSettings,
   } = useProjectState();
 
   const bounds = useMemo(
@@ -122,10 +145,42 @@ export function App(): React.ReactElement {
   const [surveyComparisonMode, setSurveyComparisonMode] =
     useState<SurveyComparisonMode>('overlay');
 
+  const [showCatalog, setShowCatalog] = useState(false);
+  const [armedSpeciesId, setArmedSpeciesId] = useState<string | null>(null);
+  const [plantColorMode, setPlantColorMode] = useState<PlantColorMode>('stratum');
+  const [canopyViewMode, setCanopyViewMode] = useState<CanopyViewMode>('mature');
+  const [showBuffersPopover, setShowBuffersPopover] = useState(false);
+  const [isCustomPlantModalOpen, setIsCustomPlantModalOpen] = useState(false);
+
   const sunMapGrid = useMemo(
     () => computeSunMap(site, activeScenario, sunTimeframe, 1),
     [activeScenario, site, sunTimeframe],
   );
+
+  const speciesMap = useMemo(() => buildSpeciesMap(customSpecies), [customSpecies]);
+
+  const diagnosticsById = useMemo(
+    () =>
+      evaluateScenarioPlacements(
+        site,
+        activeScenario,
+        allSpecies,
+        sunMapGrid,
+        clearanceSettings,
+      ),
+    [activeScenario, allSpecies, clearanceSettings, site, sunMapGrid],
+  );
+
+  const totalPlacementWarnings = useMemo(
+    () =>
+      Object.values(diagnosticsById).reduce(
+        (count, diag) => count + diag.violations.filter((v) => v.severity === 'warning').length,
+        0,
+      ),
+    [diagnosticsById],
+  );
+
+  const armedSpecies = armedSpeciesId ? speciesMap.get(armedSpeciesId) ?? null : null;
 
   const handleSelectBed = (bedId: string | null) => {
     selectBed(bedId);
@@ -138,6 +193,9 @@ export function App(): React.ReactElement {
   const handleSelectTab = (tab: WorkflowTab) => {
     setActiveVertexIndex(null);
     setActiveDockPopover('none');
+    setShowCatalog(false);
+    setArmedSpeciesId(null);
+    setShowBuffersPopover(false);
     setActiveTab(tab);
   };
 
@@ -149,6 +207,30 @@ export function App(): React.ReactElement {
   const handleApplyVisionExtraction = (extraction: Partial<VisionExtractionOutput>) => {
     applyVisionExtraction(extraction);
     setSurveyComparisonMode('overlay');
+  };
+
+  const handleToggleCatalog = () => {
+    setCanvasTool('select');
+    setShowBuffersPopover(false);
+    setShowCatalog((prev) => !prev);
+  };
+
+  const handleToggleBuffersPopover = () => {
+    setCanvasTool('select');
+    setShowCatalog(false);
+    selectPlacement(null);
+    setShowBuffersPopover((prev) => !prev);
+  };
+
+  const handlePlaceArmedPlant = (pt: Point) => {
+    if (!armedSpecies) return;
+    const containingBed = findContainingBed(pt, activeScenario.gardenBeds);
+    addPlantPlacement({
+      bedId: containingBed?.id ?? activeScenario.gardenBeds[0]?.id ?? '',
+      speciesId: armedSpecies.id,
+      x: pt.x,
+      y: pt.y,
+    });
   };
 
   const handleToggleSunPopover = () => {
@@ -314,7 +396,62 @@ export function App(): React.ReactElement {
             onDeleteBedVertex={deleteBedVertex}
             onMoveBedCutoutVertex={moveBedCutoutVertex}
             onDeleteBedCutout={deleteBedCutout}
+            speciesMap={speciesMap}
+            diagnosticsById={diagnosticsById}
+            plantColorMode={plantColorMode}
+            canopyViewMode={canopyViewMode}
+            selectedPlacementId={selectedPlacementId}
+            armedSpecies={armedSpecies}
+            onSelectPlacement={(id) => {
+              selectPlacement(id);
+              if (id !== null) {
+                setShowBuffersPopover(false);
+              }
+            }}
+            onPlaceArmedPlant={handlePlaceArmedPlant}
+            onMovePlacement={movePlantPlacement}
+            onDisarmSpecies={() => setArmedSpeciesId(null)}
           />
+
+          {activeTab === 'planting' && !showCatalog && (
+            <div
+              className={
+                totalPlacementWarnings > 0
+                  ? 'floating-status-pill warn'
+                  : 'floating-status-pill ok'
+              }
+              data-hud="status-pill"
+              role="status"
+            >
+              {totalPlacementWarnings === 0 ? (
+                <>
+                  <Check size={13} aria-hidden="true" />
+                  <span>All {activeScenario.plantPlacements.length} placements clear</span>
+                </>
+              ) : (
+                <span>
+                  {totalPlacementWarnings} Clearance{' '}
+                  {totalPlacementWarnings === 1 ? 'Warning' : 'Warnings'}
+                </span>
+              )}
+            </div>
+          )}
+
+          {activeTab === 'planting' && armedSpecies && (
+            <div className="floating-armed-pill" data-hud="armed-pill" role="status">
+              <span className="armed-pill-text">
+                Click bed to place <strong>{armedSpecies.commonName}</strong>
+              </span>
+              <button
+                type="button"
+                className="chip-action-btn primary"
+                onClick={() => setArmedSpeciesId(null)}
+              >
+                <X size={12} aria-hidden="true" />
+                <span>Done</span>
+              </button>
+            </div>
+          )}
 
           {activeTab === 'site-review' && (
             <SiteReviewDrawer
@@ -432,12 +569,68 @@ export function App(): React.ReactElement {
             />
           )}
 
+          {activeTab === 'planting' && showCatalog && (
+            <PlantCatalogPopup
+              speciesCatalog={allSpecies}
+              armedSpeciesId={armedSpeciesId}
+              units={units}
+              onArmSpecies={(id) => {
+                setArmedSpeciesId(id);
+                if (id !== null) {
+                  setCanvasTool('select');
+                }
+              }}
+              onOpenCustomModal={() => setIsCustomPlantModalOpen(true)}
+              onClose={() => setShowCatalog(false)}
+            />
+          )}
+
+          {activeTab === 'planting' && selectedPlacement && (() => {
+            const sp = speciesMap.get(selectedPlacement.speciesId);
+            if (!sp) return null;
+            const bed = activeScenario.gardenBeds.find((b) => b.id === selectedPlacement.bedId);
+            return (
+              <PlantInspectorPopup
+                placement={selectedPlacement}
+                species={sp}
+                bed={bed}
+                diagnostics={diagnosticsById[selectedPlacement.id]}
+                units={units}
+                onUpdatePlacement={updatePlantPlacement}
+                onDuplicate={(id) => {
+                  duplicatePlantPlacement(id);
+                }}
+                onDelete={deletePlantPlacement}
+                onClose={() => selectPlacement(null)}
+              />
+            );
+          })()}
+
+          {activeTab === 'planting' && showBuffersPopover && (
+            <BuffersPopup
+              settings={clearanceSettings}
+              units={units}
+              onChange={setClearanceSettings}
+              onClose={() => setShowBuffersPopover(false)}
+            />
+          )}
+
+          {activeTab === 'planting' && (
+            <PlantColorLegend
+              colorMode={plantColorMode}
+              onChangeColorMode={setPlantColorMode}
+            />
+          )}
+
           <BottomDock
             activeTab={activeTab}
             canvasTool={canvasTool}
             snapToGrid={snapToGrid}
             units={units}
             activeDockPopover={activeDockPopover}
+            showCatalog={showCatalog}
+            canopyViewMode={canopyViewMode}
+            showBuffersPopover={showBuffersPopover}
             brushHours={brushHours}
             brushRadiusFt={brushRadiusFt}
             overrideCount={activeScenario.sunOverrides.length}
@@ -452,6 +645,11 @@ export function App(): React.ReactElement {
             onToggleSunPopover={handleToggleSunPopover}
             onToggleTreesPopover={handleToggleTreesPopover}
             onToggleSunBrush={handleToggleSunBrush}
+            onToggleCatalog={handleToggleCatalog}
+            onToggleCanopyViewMode={() =>
+              setCanopyViewMode((m) => (m === 'mature' ? 'year-1' : 'mature'))
+            }
+            onToggleBuffersPopover={handleToggleBuffersPopover}
             onChangeBrushHours={setBrushHours}
             onChangeBrushRadius={setBrushRadiusFt}
             onResetSunOverrides={clearSunOverrides}
@@ -467,12 +665,23 @@ export function App(): React.ReactElement {
         />
       </div>
 
-      <VisionSettingsModal
-        open={isVisionSettingsOpen}
-        settings={visionSettings}
-        onSave={handleSaveVisionSettings}
-        onClose={() => setIsVisionSettingsOpen(false)}
+      <CustomPlantModal
+        isOpen={isCustomPlantModalOpen}
+        onClose={() => setIsCustomPlantModalOpen(false)}
+        onSave={(species) => {
+          addCustomSpecies(species);
+          setArmedSpeciesId(species.id);
+        }}
       />
+
+      {(activeTab === 'site-review' || isVisionSettingsOpen) && (
+        <VisionSettingsModal
+          open={isVisionSettingsOpen}
+          settings={visionSettings}
+          onSave={handleSaveVisionSettings}
+          onClose={() => setIsVisionSettingsOpen(false)}
+        />
+      )}
     </div>
   );
 }
