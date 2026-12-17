@@ -36,7 +36,13 @@ import type {
   UnitSystem,
   WorkflowTab,
 } from '../types/domain';
-import { compassHeadingToScreenHeading, normalizeDegrees } from '../utils/exif';
+import {
+  compassHeadingToScreenHeading,
+  gpsToPropertyPosition,
+  normalizeDegrees,
+  spreadOverlappingPinPosition,
+  type SiteProjectionReference,
+} from '../utils/exif';
 
 export interface ProjectState {
   site: SiteBase;
@@ -59,6 +65,7 @@ export interface ProjectState {
 export type ProjectAction =
   | { type: 'SELECT_SCENARIO'; scenarioId: string }
   | { type: 'CREATE_BLANK_SITE' }
+  | { type: 'CLEAR_SITE_BASE' }
   | { type: 'CREATE_SCENARIO'; name: string; description?: string; id?: string }
   | { type: 'DUPLICATE_SCENARIO'; sourceScenarioId?: string; newName?: string; id?: string }
   | { type: 'RENAME_SCENARIO'; scenarioId: string; name: string }
@@ -68,6 +75,7 @@ export type ProjectAction =
   | { type: 'ADD_SITE_PHOTOS'; photos: SitePhoto[] }
   | { type: 'UPDATE_SITE_PHOTO'; photoId: string; patch: Partial<SitePhoto> }
   | { type: 'DELETE_SITE_PHOTO'; photoId: string }
+  | { type: 'DELETE_SITE_PHOTOS'; photoIds: string[] }
   | {
       type: 'UPDATE_SITE_META';
       patch: Partial<
@@ -229,6 +237,52 @@ function updateBedInScenario(
   };
 }
 
+function reprojectUnmovedGpsPhotos(
+  photos: readonly SitePhoto[],
+  siteRef: SiteProjectionReference,
+  prevNorth: number,
+  nextNorth: number,
+): SitePhoto[] {
+  const northDelta = nextNorth - prevNorth;
+  const occupied: Point[] = [];
+  for (const photo of photos) {
+    const hasGps = photo.exifLatitude !== undefined && photo.exifLongitude !== undefined;
+    if (!hasGps || photo.manualPosition) {
+      occupied.push(photo.position);
+    }
+  }
+
+  return photos.map((photo) => {
+    let nextHeading = photo.headingDeg;
+    if (photo.exifHeadingDeg !== undefined) {
+      nextHeading = compassHeadingToScreenHeading(photo.exifHeadingDeg, nextNorth);
+    } else if (photo.exifDetected && northDelta !== 0) {
+      nextHeading = normalizeDegrees(photo.headingDeg + northDelta);
+    }
+
+    const hasGps = photo.exifLatitude !== undefined && photo.exifLongitude !== undefined;
+    if (!hasGps || photo.manualPosition) {
+      return nextHeading === photo.headingDeg ? photo : { ...photo, headingDeg: nextHeading };
+    }
+
+    const projected = gpsToPropertyPosition(photo.exifLatitude!, photo.exifLongitude!, siteRef);
+    const spreadPos = spreadOverlappingPinPosition(
+      projected.position,
+      occupied,
+      siteRef.lotWidthFt,
+      siteRef.lotHeightFt,
+    );
+    occupied.push(spreadPos);
+
+    return {
+      ...photo,
+      position: spreadPos,
+      headingDeg: nextHeading,
+      exifClamped: !projected.inBounds,
+    };
+  });
+}
+
 export function createBlankSiteBase(): SiteBase {
   const { usdaZone, usdaSubzone } = deriveUsdaZoneFromLatitude(39.83);
   return {
@@ -296,7 +350,8 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
             : 'select',
       };
     }
-    case 'CREATE_BLANK_SITE': {
+    case 'CREATE_BLANK_SITE':
+    case 'CLEAR_SITE_BASE': {
       const blankScenario: DesignScenario = {
         id: generateId('scenario'),
         name: 'Primary Scenario',
@@ -311,7 +366,7 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
         site: createBlankSiteBase(),
         scenarios: [blankScenario],
         activeScenarioId: blankScenario.id,
-        customSpecies: [],
+        customSpecies: action.type === 'CLEAR_SITE_BASE' ? state.customSpecies : [],
         activeTab: 'site-review',
         siteReviewComplete: false,
         canvasTool: 'select',
@@ -440,14 +495,47 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
           sitePhotos: state.site.sitePhotos.filter((photo) => photo.id !== action.photoId),
         },
       };
-    case 'UPDATE_SITE_META':
+    case 'DELETE_SITE_PHOTOS': {
+      if (action.photoIds.length === 0) return state;
+      const toDelete = new Set(action.photoIds);
       return {
         ...state,
         site: {
           ...state.site,
-          ...action.patch,
+          sitePhotos: state.site.sitePhotos.filter((photo) => !toDelete.has(photo.id)),
         },
       };
+    }
+    case 'UPDATE_SITE_META': {
+      const nextSiteBase: SiteBase = {
+        ...state.site,
+        ...action.patch,
+      };
+      const locationChanged =
+        action.patch.latitude !== undefined || action.patch.longitude !== undefined;
+      if (!locationChanged) {
+        return { ...state, site: nextSiteBase };
+      }
+      const nextPhotos = reprojectUnmovedGpsPhotos(
+        nextSiteBase.sitePhotos,
+        {
+          latitude: nextSiteBase.latitude,
+          longitude: nextSiteBase.longitude,
+          lotWidthFt: nextSiteBase.lotWidthFt,
+          lotHeightFt: nextSiteBase.lotHeightFt,
+          northAngleDeg: nextSiteBase.northAngleDeg,
+        },
+        state.site.northAngleDeg,
+        nextSiteBase.northAngleDeg,
+      );
+      return {
+        ...state,
+        site: {
+          ...nextSiteBase,
+          sitePhotos: nextPhotos,
+        },
+      };
+    }
     case 'SET_NORTH_ANGLE': {
       const prevNorth = state.site.northAngleDeg;
       const nextNorth = action.northAngleDeg;
@@ -1058,22 +1146,47 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
         insightsByPhoto.set(feat.sourcePhotoId, existing);
       }
 
-      const nextSitePhotos = state.site.sitePhotos.map((photo) => {
-        let nextHeading = photo.headingDeg;
-        if (photo.exifHeadingDeg !== undefined) {
-          nextHeading = compassHeadingToScreenHeading(photo.exifHeadingDeg, nextNorth);
-        } else if (photo.exifDetected && northDelta !== 0) {
-          nextHeading = normalizeDegrees(photo.headingDeg + northDelta);
-        }
+      const nextLat = ext.latitude ?? state.site.latitude;
+      const nextLon = ext.longitude ?? state.site.longitude;
+      const nextLotWidthFt = ext.lotWidthFt ?? state.site.lotWidthFt;
+      const nextLotHeightFt = ext.lotHeightFt ?? state.site.lotHeightFt;
+      const shouldReprojectGps =
+        ext.latitude !== undefined ||
+        ext.longitude !== undefined ||
+        ext.lotWidthFt !== undefined ||
+        ext.lotHeightFt !== undefined;
 
+      const basePhotos = shouldReprojectGps
+        ? reprojectUnmovedGpsPhotos(
+            state.site.sitePhotos,
+            {
+              latitude: nextLat,
+              longitude: nextLon,
+              lotWidthFt: nextLotWidthFt,
+              lotHeightFt: nextLotHeightFt,
+              northAngleDeg: nextNorth,
+            },
+            state.site.northAngleDeg,
+            nextNorth,
+          )
+        : state.site.sitePhotos.map((photo) => {
+            let nextHeading = photo.headingDeg;
+            if (photo.exifHeadingDeg !== undefined) {
+              nextHeading = compassHeadingToScreenHeading(photo.exifHeadingDeg, nextNorth);
+            } else if (photo.exifDetected && northDelta !== 0) {
+              nextHeading = normalizeDegrees(photo.headingDeg + northDelta);
+            }
+            return nextHeading === photo.headingDeg ? photo : { ...photo, headingDeg: nextHeading };
+          });
+
+      const nextSitePhotos = basePhotos.map((photo) => {
         const newInsights = insightsByPhoto.get(photo.id);
         if (!newInsights || newInsights.length === 0) {
-          return nextHeading === photo.headingDeg ? photo : { ...photo, headingDeg: nextHeading };
+          return photo;
         }
         const mergedInsights = Array.from(new Set([...photo.extractedInsights, ...newInsights]));
         return {
           ...photo,
-          headingDeg: nextHeading,
           extractedInsights: mergedInsights,
         };
       });
@@ -1082,12 +1195,12 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
         ...state.site,
         propertyName: ext.propertyName ?? state.site.propertyName,
         address: ext.address ?? state.site.address,
-        latitude: ext.latitude ?? state.site.latitude,
-        longitude: ext.longitude ?? state.site.longitude,
+        latitude: nextLat,
+        longitude: nextLon,
         usdaZone: ext.usdaZone ?? derivedZone?.usdaZone ?? state.site.usdaZone,
         usdaSubzone: ext.usdaSubzone ?? derivedZone?.usdaSubzone ?? state.site.usdaSubzone,
-        lotWidthFt: ext.lotWidthFt ?? state.site.lotWidthFt,
-        lotHeightFt: ext.lotHeightFt ?? state.site.lotHeightFt,
+        lotWidthFt: nextLotWidthFt,
+        lotHeightFt: nextLotHeightFt,
         northAngleDeg: nextNorth,
         calibration: ext.calibration
           ? {
@@ -1311,6 +1424,7 @@ export function useProjectState(options: UseProjectStateOptions = {}) {
     [dispatch],
   );
   const createBlankSite = useCallback(() => dispatch({ type: 'CREATE_BLANK_SITE' }), [dispatch]);
+  const clearSiteBase = useCallback(() => dispatch({ type: 'CLEAR_SITE_BASE' }), [dispatch]);
   const createScenario = useCallback(
     (name: string, description?: string) =>
       dispatch({ type: 'CREATE_SCENARIO', name, description }),
@@ -1350,6 +1464,10 @@ export function useProjectState(options: UseProjectStateOptions = {}) {
   );
   const deleteSitePhoto = useCallback(
     (photoId: string) => dispatch({ type: 'DELETE_SITE_PHOTO', photoId }),
+    [dispatch],
+  );
+  const deleteSitePhotos = useCallback(
+    (photoIds: string[]) => dispatch({ type: 'DELETE_SITE_PHOTOS', photoIds }),
     [dispatch],
   );
   const updateSiteMeta = useCallback(
@@ -1634,6 +1752,7 @@ export function useProjectState(options: UseProjectStateOptions = {}) {
     selectedPlacement,
     selectScenario,
     createBlankSite,
+    clearSiteBase,
     createScenario,
     duplicateScenario,
     renameScenario,
@@ -1643,6 +1762,7 @@ export function useProjectState(options: UseProjectStateOptions = {}) {
     addSitePhotos,
     updateSitePhoto,
     deleteSitePhoto,
+    deleteSitePhotos,
     updateSiteMeta,
     setNorthAngle,
     moveCalibrationPoint,

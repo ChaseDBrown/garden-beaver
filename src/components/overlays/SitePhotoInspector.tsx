@@ -9,6 +9,8 @@ export interface SitePhotoInspectorProps {
   photoUrl: string | undefined;
   northAngleDeg: number;
   hasChipBar?: boolean;
+  isPlacingPin?: boolean;
+  onTogglePlacePin?: () => void;
   onUpdatePhoto: (photoId: string, patch: Partial<SitePhoto>) => void;
   onDeletePhoto: (photoId: string) => void;
   onClose: () => void;
@@ -28,6 +30,8 @@ export const SitePhotoInspector: React.FC<SitePhotoInspectorProps> = ({
   photoUrl,
   northAngleDeg,
   hasChipBar = false,
+  isPlacingPin = false,
+  onTogglePlacePin,
   onUpdatePhoto,
   onDeletePhoto,
   onClose,
@@ -162,6 +166,17 @@ export const SitePhotoInspector: React.FC<SitePhotoInspectorProps> = ({
       )}
 
       <footer className="inspector-footer">
+        {onTogglePlacePin && (
+          <button
+            type="button"
+            className={isPlacingPin ? 'hud-btn primary' : 'hud-btn'}
+            aria-pressed={isPlacingPin}
+            onClick={onTogglePlacePin}
+          >
+            <MapPin size={13} aria-hidden="true" />
+            <span>{isPlacingPin ? 'Cancel Move' : 'Move Pin'}</span>
+          </button>
+        )}
         <button
           type="button"
           className="hud-btn danger"

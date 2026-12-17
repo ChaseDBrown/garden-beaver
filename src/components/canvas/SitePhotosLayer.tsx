@@ -5,19 +5,19 @@ import type { SitePhoto } from '../../types/domain';
 export interface SitePhotosLayerProps {
   sitePhotos: readonly SitePhoto[];
   selectedPhotoId: string | null;
+  worldUnitsPerPixel?: number;
   onSelectPhoto: (photoId: string) => void;
   onPinPointerDown: (photoId: string, e: React.PointerEvent<SVGGElement>) => void;
 }
 
 const DEG_TO_RAD = Math.PI / 180;
-const FOV_CONE_RADIUS_FT = 14;
 
 function buildFovConePath(
   cx: number,
   cy: number,
   headingDeg: number,
   fovDeg: number,
-  radiusFt = FOV_CONE_RADIUS_FT,
+  radiusFt: number,
 ): string {
   const halfFov = Math.max(12, Math.min(60, fovDeg / 2));
   const startRad = (headingDeg - halfFov) * DEG_TO_RAD;
@@ -35,14 +35,31 @@ function buildFovConePath(
 export const SitePhotosLayer: React.FC<SitePhotosLayerProps> = ({
   sitePhotos,
   selectedPhotoId,
+  worldUnitsPerPixel = 0.15,
   onSelectPhoto,
   onPinPointerDown,
 }) => {
   const { canvas } = BOTANICAL_ATLAS_THEME;
+  const scale = Math.max(0.04, Math.min(2.5, worldUnitsPerPixel));
+  const hitRadius = 16 * scale;
+  const pinRadiusBase = 11 * scale;
+  const pinRadiusSelected = 13 * scale;
+  const fontSize = 9.5 * scale;
+  const strokeWidth = 2.4 * scale;
+  const stemLen = 22 * scale;
+  const coneRadius = Math.max(8, Math.min(40, 80 * scale));
+
+  const orderedEntries = sitePhotos
+    .map((photo, index) => ({ photo, index }))
+    .sort((a, b) => {
+      if (a.photo.id === selectedPhotoId && b.photo.id !== selectedPhotoId) return 1;
+      if (b.photo.id === selectedPhotoId && a.photo.id !== selectedPhotoId) return -1;
+      return a.index - b.index;
+    });
 
   return (
     <g data-layer="site-photos">
-      {sitePhotos.map((photo, index) => {
+      {orderedEntries.map(({ photo, index }) => {
         const isSelected = photo.id === selectedPhotoId;
         const pinColor = isSelected
           ? '#b85d3b'
@@ -56,8 +73,8 @@ export const SitePhotosLayer: React.FC<SitePhotosLayerProps> = ({
             : 'rgba(74, 89, 80, 0.14)';
 
         const headingRad = photo.headingDeg * DEG_TO_RAD;
-        const dirX = photo.position.x + Math.sin(headingRad) * 3.4;
-        const dirY = photo.position.y - Math.cos(headingRad) * 3.4;
+        const dirX = photo.position.x + Math.sin(headingRad) * stemLen;
+        const dirY = photo.position.y - Math.cos(headingRad) * stemLen;
 
         return (
           <g
@@ -90,12 +107,13 @@ export const SitePhotosLayer: React.FC<SitePhotosLayerProps> = ({
                 photo.position.y,
                 photo.headingDeg,
                 photo.fovDeg,
+                coneRadius,
               )}
               fill={coneFill}
               stroke={pinColor}
               strokeOpacity={isSelected ? 0.65 : 0.35}
-              strokeWidth={0.18}
-              strokeDasharray={photo.exifDetected ? undefined : '0.9 0.7'}
+              strokeWidth={1.1 * scale}
+              strokeDasharray={photo.exifDetected ? undefined : `${5 * scale} ${4 * scale}`}
               pointerEvents="none"
             />
 
@@ -106,19 +124,28 @@ export const SitePhotosLayer: React.FC<SitePhotosLayerProps> = ({
               x2={dirX}
               y2={dirY}
               stroke={pinColor}
-              strokeWidth={0.32}
+              strokeWidth={2 * scale}
               strokeLinecap="round"
               pointerEvents="none"
+            />
+
+            {/* Generous screen-consistent invisible hit target */}
+            <circle
+              cx={photo.position.x}
+              cy={photo.position.y}
+              r={hitRadius}
+              fill="transparent"
+              data-pin-hit-target="true"
             />
 
             {/* Numbered Site Photo pin marker */}
             <circle
               cx={photo.position.x}
               cy={photo.position.y}
-              r={isSelected ? 2.2 : 1.85}
+              r={isSelected ? pinRadiusSelected : pinRadiusBase}
               fill={pinColor}
               stroke={canvas.plantHalo}
-              strokeWidth={0.42}
+              strokeWidth={strokeWidth}
             />
             <text
               x={photo.position.x}
@@ -127,7 +154,7 @@ export const SitePhotosLayer: React.FC<SitePhotosLayerProps> = ({
               dominantBaseline="central"
               fill="#ffffff"
               fontFamily="var(--font-mono)"
-              fontSize={1.55}
+              fontSize={fontSize}
               fontWeight={700}
               pointerEvents="none"
             >

@@ -1,12 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
 import { INITIAL_SITE_BASE } from '../data/sampleSite';
 import {
+  DEFAULT_BYOK_MODELS,
   getDefaultVisionSettings,
   loadVisionSettings,
   parseVisionExtractionResponse,
+  resolveExtractionCoordinates,
   runVisionExtraction,
   saveVisionSettings,
   testVisionProvider,
+  VISION_SETTINGS_STORAGE_KEY,
 } from './visionExtraction';
 
 describe('visionExtraction schema validation and recovery', () => {
@@ -284,6 +287,129 @@ describe('visionExtraction schema validation and recovery', () => {
     expect(proxyOutcome.status).toBe('ok');
     if (proxyOutcome.status === 'ok') {
       expect(proxyOutcome.data.lotWidthFt).toBe(82);
+    }
+  });
+
+  it('defaults Gemini to gemini-3.5-flash-lite, migrates saved gemini-2.5-flash, and preserves custom models', () => {
+    expect(DEFAULT_BYOK_MODELS.gemini).toBe('gemini-3.5-flash-lite');
+
+    const store = new Map<string, string>();
+    const storage: Storage = {
+      get length() {
+        return store.size;
+      },
+      clear: () => store.clear(),
+      getItem: (key: string) => store.get(key) ?? null,
+      key: (idx: number) => Array.from(store.keys())[idx] ?? null,
+      removeItem: (key: string) => {
+        store.delete(key);
+      },
+      setItem: (key: string, val: string) => {
+        store.set(key, val);
+      },
+    };
+
+    const legacy = {
+      ...getDefaultVisionSettings(),
+      mode: 'byok',
+      byokProvider: 'gemini',
+      byokModels: {
+        gemini: 'gemini-2.5-flash',
+        openai: 'gpt-4.1-mini',
+        anthropic: 'claude-sonnet-4-20250514',
+      },
+    };
+    storage.setItem(VISION_SETTINGS_STORAGE_KEY, JSON.stringify(legacy));
+    expect(loadVisionSettings(storage).byokModels.gemini).toBe('gemini-3.5-flash-lite');
+
+    const custom = {
+      ...legacy,
+      byokModels: { ...legacy.byokModels, gemini: 'gemini-4-hydrogen' },
+    };
+    storage.setItem(VISION_SETTINGS_STORAGE_KEY, JSON.stringify(custom));
+    expect(loadVisionSettings(storage).byokModels.gemini).toBe('gemini-4-hydrogen');
+  });
+
+  it('resolves normalized-1000 extraction coordinates to calibrated feet matching survey aspect ratio', () => {
+    const { data, warnings } = resolveExtractionCoordinates(
+      {
+        coordinateSpace: 'normalized-1000',
+        lotWidthFt: 80,
+        lotHeightFt: 100,
+        calibration: {
+          p1: { x: 100, y: 900 },
+          p2: { x: 900, y: 900 },
+          knownDistanceFt: 80,
+        },
+        lotBoundary: [
+          { x: 100, y: 100 },
+          { x: 900, y: 100 },
+          { x: 900, y: 900 },
+          { x: 100, y: 900 },
+        ],
+        obstacles: [
+          {
+            name: 'House',
+            kind: 'house',
+            points: [
+              { x: 250, y: 250 },
+              { x: 750, y: 250 },
+              { x: 750, y: 500 },
+              { x: 250, y: 500 },
+            ],
+            heightFt: 24,
+          },
+        ],
+      },
+      { widthPx: 2000, heightPx: 2500 },
+    );
+
+    // 800/1000 * 2000px = 1600px span = 80ft => 0.05 ft/px => 2000px = 100ft, 2500px = 125ft
+    expect(data.coordinateSpace).toBe('feet');
+    expect(data.lotWidthFt).toBe(100);
+    expect(data.lotHeightFt).toBe(125);
+    expect(data.lotBoundary?.[0]).toEqual({ x: 10, y: 12.5 });
+    expect(data.lotBoundary?.[2]).toEqual({ x: 90, y: 112.5 });
+    expect(data.obstacles?.[0]?.points[0]).toEqual({ x: 25, y: 31.3 });
+    expect(warnings).toEqual([]);
+
+    // Sanity warning when dimensions look wildly oversized
+    const huge = resolveExtractionCoordinates({
+      coordinateSpace: 'feet',
+      lotWidthFt: 3200,
+      lotHeightFt: 2400,
+      lotBoundary: [
+        { x: 0, y: 0 },
+        { x: 3200, y: 0 },
+        { x: 3200, y: 2400 },
+      ],
+    });
+    expect(huge.warnings.some((w) => /unusually large/i.test(w))).toBe(true);
+  });
+
+  it('returns PAYLOAD_TOO_LARGE when images still exceed the hard upload limit', async () => {
+    const hugeBlob = new Blob([new Uint8Array(1024)], { type: 'image/png' });
+    const fetchSpy = vi.fn();
+
+    const outcome = await runVisionExtraction({
+      settings: {
+        ...getDefaultVisionSettings(),
+        mode: 'byok',
+        byokProvider: 'gemini',
+        byokApiKeys: { gemini: 'test-key', openai: '', anthropic: '' },
+      },
+      site: INITIAL_SITE_BASE,
+      surveyBlob: hugeBlob,
+      fetchImpl: fetchSpy as unknown as typeof fetch,
+      maxJsonBytes: 100,
+      hardMaxJsonBytes: 500,
+    });
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(outcome.status).toBe('error');
+    if (outcome.status === 'error') {
+      expect(outcome.errorCode).toBe('PAYLOAD_TOO_LARGE');
+      expect(outcome.message).toMatch(/25 MB/i);
     }
   });
 });

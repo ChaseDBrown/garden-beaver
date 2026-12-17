@@ -25,6 +25,10 @@ describe('SitePhotosLayer and Property Survey underlay', () => {
 
     const pins = container.querySelectorAll('[data-photo-id]');
     expect(pins).toHaveLength(INITIAL_SITE_BASE.sitePhotos.length);
+    // Selected pin ("photo-2") renders last so it stays on top of overlapping pins, keeping its original label
+    expect(pins[pins.length - 1]).toHaveAttribute('data-photo-id', 'photo-2');
+    const hitTarget = container.querySelector('[data-photo-id="photo-1"] [data-pin-hit-target="true"]');
+    expect(hitTarget).toBeInTheDocument();
 
     const firstPin = screen.getByRole('button', {
       name: /Site Photo 1: Front Facade & Mature Maple/i,

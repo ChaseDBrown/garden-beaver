@@ -38,7 +38,9 @@ import {
   estimateFovFromFocalLength35mm,
   gpsToPropertyPosition,
   parseSitePhotoExif,
+  spreadOverlappingPinPosition,
 } from '../../utils/exif';
+import { normalizeImageOrientation } from '../../utils/imageProcessing';
 import { formatLength } from '../../utils/units';
 
 export type SurveyComparisonMode = 'overlay' | 'original-survey' | 'extracted-base';
@@ -56,6 +58,8 @@ export interface SiteReviewDrawerProps {
   onSetSurvey: (survey: PropertySurvey | undefined) => void;
   onUpdateSurvey: (patch: Partial<PropertySurvey>) => void;
   onAddPhotos: (photos: SitePhoto[]) => void;
+  onDeletePhotos?: (photoIds: string[]) => void;
+  onClearSiteBase?: () => void;
   onRegisterAssetBlob: (assetId: string, blob: Blob) => Promise<string | undefined>;
   onRenderPdfPage?: (pdfAssetId: string, pageNumber: number) => Promise<RenderedSurveyPage>;
   onToggleCalibrationRuler?: (visible: boolean) => void;
@@ -101,6 +105,8 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
   onSetSurvey,
   onUpdateSurvey,
   onAddPhotos,
+  onDeletePhotos,
+  onClearSiteBase,
   onRegisterAssetBlob,
   onRenderPdfPage,
   onToggleCalibrationRuler,
@@ -137,6 +143,10 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
     details?: string;
   } | null>(null);
   const [isExtracting, setIsExtracting] = useState(false);
+  const [isSelectingPhotos, setIsSelectingPhotos] = useState(false);
+  const [checkedPhotoIds, setCheckedPhotoIds] = useState<Set<string>>(() => new Set());
+  const [confirmBatchDelete, setConfirmBatchDelete] = useState(false);
+  const [confirmClearSiteBase, setConfirmClearSiteBase] = useState(false);
 
   const activeVisionSettings = visionSettings ?? getDefaultVisionSettings();
 
@@ -232,26 +242,30 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
 
     try {
       const existingCount = site.sitePhotos.length;
+      const occupied = site.sitePhotos.map((p) => p.position);
       const imported: SitePhoto[] = [];
 
       for (let i = 0; i < files.length; i++) {
         const file = files[i]!;
-        const assetId = makeAssetId('photo');
-        await onRegisterAssetBlob(assetId, file);
-
         const exif = await parseSitePhotoExif(file);
+        const { blob: normalizedBlob } = await normalizeImageOrientation(file, exif.orientation);
+        const assetId = makeAssetId('photo');
+        await onRegisterAssetBlob(assetId, normalizedBlob);
+
         const hasGps = exif.latitude !== undefined && exif.longitude !== undefined;
         const hasCompass = exif.headingDeg !== undefined;
 
-        let position = {
+        let candidatePos = {
           x: Math.round((site.lotWidthFt * 0.5 + ((existingCount + i) % 3 - 1) * 6) * 10) / 10,
           y: Math.round((site.lotHeightFt * 0.55 + Math.floor((existingCount + i) / 3) * 6) * 10) / 10,
         };
+        let exifClamped = false;
         const noteParts: string[] = [];
 
         if (hasGps) {
           const projected = gpsToPropertyPosition(exif.latitude!, exif.longitude!, site);
-          position = projected.position;
+          candidatePos = projected.position;
+          exifClamped = !projected.inBounds;
           noteParts.push(
             projected.inBounds
               ? 'EXIF GPS auto-pinned'
@@ -260,6 +274,14 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
         } else {
           noteParts.push('Manual pin placement (no EXIF GPS)');
         }
+
+        const position = spreadOverlappingPinPosition(
+          candidatePos,
+          occupied,
+          site.lotWidthFt,
+          site.lotHeightFt,
+        );
+        occupied.push(position);
 
         const headingDeg = hasCompass
           ? Math.round(compassHeadingToScreenHeading(exif.headingDeg!, site.northAngleDeg))
@@ -279,11 +301,13 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
           extractedInsights: [],
           assetId,
           fileName: file.name,
-          mimeType: file.type || 'image/jpeg',
+          mimeType: normalizedBlob.type || file.type || 'image/jpeg',
           exifLatitude: exif.latitude,
           exifLongitude: exif.longitude,
           exifHeadingDeg: exif.headingDeg,
           takenAt: exif.takenAt,
+          manualPosition: false,
+          exifClamped,
         });
       }
 
@@ -343,19 +367,32 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
       const clutterCount = outcome.data.strippedClutter?.length ?? 0;
 
       if (outcome.status === 'partial') {
+        const detailParts = [
+          ...outcome.warnings.slice(0, 3),
+          ...(outcome.resizeNotice ? [outcome.resizeNotice] : []),
+        ];
         setExtractionSummary({
           kind: 'partial',
           headline: `Partial extraction applied (${obsCount} Obstacles, ${featCount} Existing Features, ${slopeCount} Slope Zones).`,
-          details: outcome.warnings.slice(0, 3).join(' · '),
+          details: detailParts.length > 0 ? detailParts.join(' · ') : undefined,
         });
       } else {
+        const detailParts: string[] = [];
+        if (clutterCount > 0) {
+          detailParts.push(
+            `Stripped ${clutterCount} survey clutter items (${outcome.data.strippedClutter.slice(0, 3).join(', ')}).`,
+          );
+        }
+        if (outcome.warnings.length > 0) {
+          detailParts.push(...outcome.warnings.slice(0, 2));
+        }
+        if (outcome.resizeNotice) {
+          detailParts.push(outcome.resizeNotice);
+        }
         setExtractionSummary({
           kind: 'ok',
           headline: `Extracted ${obsCount} Obstacles, ${featCount} Existing Features, ${slopeCount} Slope Zones.`,
-          details:
-            clutterCount > 0
-              ? `Stripped ${clutterCount} survey clutter items (${outcome.data.strippedClutter.slice(0, 3).join(', ')}).`
-              : undefined,
+          details: detailParts.length > 0 ? detailParts.join(' · ') : undefined,
         });
       }
     } catch (err) {
@@ -589,6 +626,19 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
       <div className="drawer-section">
         <div className="section-head">
           <span className="section-label">Site Photos ({site.sitePhotos.length})</span>
+          {site.sitePhotos.length > 0 && onDeletePhotos && (
+            <button
+              type="button"
+              className="text-btn"
+              onClick={() => {
+                setIsSelectingPhotos((prev) => !prev);
+                setCheckedPhotoIds(new Set());
+                setConfirmBatchDelete(false);
+              }}
+            >
+              {isSelectingPhotos ? 'Cancel' : 'Select'}
+            </button>
+          )}
         </div>
 
         <label className="upload-drop-btn" htmlFor={photoInputId}>
@@ -612,34 +662,148 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
           Drag pins on the canvas to adjust placement; click any pin to preview photo &amp; notes.
         </p>
 
+        {isSelectingPhotos && site.sitePhotos.length > 0 && onDeletePhotos && (() => {
+          const validIds = new Set(site.sitePhotos.map((p) => p.id));
+          const activeCheckedCount = Array.from(checkedPhotoIds).filter((id) =>
+            validIds.has(id),
+          ).length;
+          const allSelected =
+            site.sitePhotos.length > 0 && activeCheckedCount === site.sitePhotos.length;
+
+          return (
+            <div className="photo-batch-bar">
+              <div className="photo-batch-actions">
+                <button
+                  type="button"
+                  className="hud-btn"
+                  onClick={() => {
+                    if (allSelected) {
+                      setCheckedPhotoIds(new Set());
+                    } else {
+                      setCheckedPhotoIds(new Set(site.sitePhotos.map((p) => p.id)));
+                    }
+                    setConfirmBatchDelete(false);
+                  }}
+                >
+                  {allSelected ? 'Deselect all' : 'Select all'}
+                </button>
+                <button
+                  type="button"
+                  className="hud-btn danger"
+                  disabled={activeCheckedCount === 0}
+                  onClick={() => setConfirmBatchDelete(true)}
+                >
+                  <Trash2 size={12} aria-hidden="true" />
+                  <span>Delete selected ({activeCheckedCount})</span>
+                </button>
+              </div>
+              {confirmBatchDelete && activeCheckedCount > 0 && (
+                <div
+                  className="scenario-confirm-box"
+                  role="alertdialog"
+                  aria-label="Confirm delete selected Site Photos"
+                >
+                  <p className="scenario-popover-note">
+                    Remove {activeCheckedCount} selected Site Photo
+                    {activeCheckedCount === 1 ? '' : 's'}?
+                  </p>
+                  <div className="scenario-archive-actions">
+                    <button
+                      type="button"
+                      className="hud-btn"
+                      onClick={() => setConfirmBatchDelete(false)}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      className="hud-btn danger"
+                      onClick={() => {
+                        const toRemove = Array.from(checkedPhotoIds).filter((id) =>
+                          validIds.has(id),
+                        );
+                        onDeletePhotos(toRemove);
+                        setCheckedPhotoIds(new Set());
+                        setConfirmBatchDelete(false);
+                        setIsSelectingPhotos(false);
+                      }}
+                    >
+                      Delete {activeCheckedCount} Photo{activeCheckedCount === 1 ? '' : 's'}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })()}
+
         <ul className="photo-list" aria-label="Uploaded Site Photos">
           {site.sitePhotos.map((photo, idx) => {
             const isSelected = photo.id === selectedPhotoId;
+            const isChecked = checkedPhotoIds.has(photo.id);
+            const toggleChecked = () => {
+              setCheckedPhotoIds((prev) => {
+                const next = new Set(prev);
+                if (next.has(photo.id)) {
+                  next.delete(photo.id);
+                } else {
+                  next.add(photo.id);
+                }
+                return next;
+              });
+              setConfirmBatchDelete(false);
+            };
+
             return (
               <li key={photo.id}>
-                <button
-                  type="button"
-                  className={isSelected ? 'photo-list-item active' : 'photo-list-item'}
-                  onClick={() => onSelectPhoto(photo.id)}
-                >
-                  <span className="photo-num mono-val">{idx + 1}</span>
-                  <span className="photo-item-body">
-                    <span className="photo-item-title">{photo.title}</span>
-                    <span className="photo-item-meta">
-                      {photo.exifDetected ? (
-                        <>
-                          <Compass size={11} aria-hidden="true" />
-                          <span>EXIF · {Math.round(photo.headingDeg)}°</span>
-                        </>
-                      ) : (
-                        <>
-                          <MapPin size={11} aria-hidden="true" />
-                          <span>Manual pin · {Math.round(photo.headingDeg)}°</span>
-                        </>
-                      )}
+                {isSelectingPhotos ? (
+                  <label className={isChecked ? 'photo-list-item active' : 'photo-list-item'}>
+                    <input
+                      type="checkbox"
+                      checked={isChecked}
+                      aria-label={`Select ${photo.title}`}
+                      onChange={toggleChecked}
+                    />
+                    <span className="photo-num mono-val">{idx + 1}</span>
+                    <span className="photo-item-body">
+                      <span className="photo-item-title">{photo.title}</span>
+                      <span className="photo-item-meta">
+                        {photo.exifClamped
+                          ? 'GPS off-site · clamped'
+                          : photo.exifDetected
+                            ? `EXIF · ${Math.round(photo.headingDeg)}°`
+                            : `Manual pin · ${Math.round(photo.headingDeg)}°`}
+                      </span>
                     </span>
-                  </span>
-                </button>
+                  </label>
+                ) : (
+                  <button
+                    type="button"
+                    className={isSelected ? 'photo-list-item active' : 'photo-list-item'}
+                    onClick={() => onSelectPhoto(photo.id)}
+                  >
+                    <span className="photo-num mono-val">{idx + 1}</span>
+                    <span className="photo-item-body">
+                      <span className="photo-item-title">{photo.title}</span>
+                      <span className="photo-item-meta">
+                        {photo.exifDetected ? (
+                          <>
+                            <Compass size={11} aria-hidden="true" />
+                            <span>
+                              EXIF · {Math.round(photo.headingDeg)}°
+                              {photo.exifClamped ? ' · GPS off-site (clamped)' : ''}
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <MapPin size={11} aria-hidden="true" />
+                            <span>Manual pin · {Math.round(photo.headingDeg)}°</span>
+                          </>
+                        )}
+                      </span>
+                    </span>
+                  </button>
+                )}
               </li>
             );
           })}
@@ -840,6 +1004,55 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
           </div>
         </div>
       </div>
+
+      {onClearSiteBase && (
+        <div className="drawer-section">
+          <div className="section-head">
+            <span className="section-label">Reset Site Base</span>
+          </div>
+          {!confirmClearSiteBase ? (
+            <button
+              type="button"
+              className="hud-btn danger"
+              onClick={() => setConfirmClearSiteBase(true)}
+            >
+              <Trash2 size={13} aria-hidden="true" />
+              <span>Clear Site Base</span>
+            </button>
+          ) : (
+            <div
+              className="scenario-confirm-box"
+              role="alertdialog"
+              aria-label="Confirm clear Site Base"
+            >
+              <p className="scenario-popover-note">
+                Clears the current Property Survey, Site Photos, extracted geometry, and Design
+                Scenarios (custom Plant Species are kept). Export a .gardenbeaver archive first to
+                save your work.
+              </p>
+              <div className="scenario-archive-actions">
+                <button
+                  type="button"
+                  className="hud-btn"
+                  onClick={() => setConfirmClearSiteBase(false)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="hud-btn danger"
+                  onClick={() => {
+                    onClearSiteBase();
+                    setConfirmClearSiteBase(false);
+                  }}
+                >
+                  Confirm Clear Site Base
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
     </section>
   );
 };

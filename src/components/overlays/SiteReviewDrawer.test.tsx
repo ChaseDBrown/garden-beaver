@@ -378,4 +378,82 @@ describe('SiteReviewDrawer Property Survey & Site Photo uploads', () => {
     );
     expect(onApplyExtraction).toHaveBeenCalledTimes(2);
   });
+
+  it('spreads multi-upload Site Photos, shows clamped GPS hint, batch-deletes photos, and clears Site Base with confirmation', async () => {
+    const onAddPhotos = vi.fn();
+    const onDeletePhotos = vi.fn();
+    const onClearSiteBase = vi.fn();
+    const onRegisterAssetBlob = vi.fn(async () => 'blob:photo');
+
+    const { rerender } = render(
+      <SiteReviewDrawer
+        site={{
+          ...INITIAL_SITE_BASE,
+          sitePhotos: [
+            { ...INITIAL_SITE_BASE.sitePhotos[0]!, exifClamped: true },
+            INITIAL_SITE_BASE.sitePhotos[1]!,
+          ],
+        }}
+        selectedPhotoId={null}
+        onSelectPhoto={vi.fn()}
+        onSetSurvey={vi.fn()}
+        onUpdateSurvey={vi.fn()}
+        onAddPhotos={onAddPhotos}
+        onDeletePhotos={onDeletePhotos}
+        onClearSiteBase={onClearSiteBase}
+        onRegisterAssetBlob={onRegisterAssetBlob}
+        onDone={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText(/GPS off-site \(clamped\)/i)).toBeInTheDocument();
+
+    // Multi-file upload produces distinct non-overlapping positions
+    const photoInput = screen.getByLabelText(/Upload Site Photos/i);
+    const f1 = new File([new Uint8Array([0xff, 0xd8])], 'north.jpg', { type: 'image/jpeg' });
+    const f2 = new File([new Uint8Array([0xff, 0xd8])], 'south.jpg', { type: 'image/jpeg' });
+    fireEvent.change(photoInput, { target: { files: [f1, f2] } });
+
+    await waitFor(() => expect(onAddPhotos).toHaveBeenCalledTimes(1));
+    const added = onAddPhotos.mock.calls[0]![0];
+    expect(added).toHaveLength(2);
+    expect(
+      Math.hypot(added[0]!.position.x - added[1]!.position.x, added[0]!.position.y - added[1]!.position.y),
+    ).toBeGreaterThanOrEqual(4);
+
+    // Batch selection and deletion with inline confirmation
+    fireEvent.click(screen.getByRole('button', { name: /^Select$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Select all/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Delete selected \(2\)/i }));
+    expect(
+      screen.getByRole('alertdialog', { name: /Confirm delete selected Site Photos/i }),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Delete 2 Photos/i }));
+    expect(onDeletePhotos).toHaveBeenCalledWith(['photo-1', 'photo-2']);
+
+    // Clear Site Base requires inline confirmation
+    rerender(
+      <SiteReviewDrawer
+        site={INITIAL_SITE_BASE}
+        selectedPhotoId={null}
+        onSelectPhoto={vi.fn()}
+        onSetSurvey={vi.fn()}
+        onUpdateSurvey={vi.fn()}
+        onAddPhotos={onAddPhotos}
+        onDeletePhotos={onDeletePhotos}
+        onClearSiteBase={onClearSiteBase}
+        onRegisterAssetBlob={onRegisterAssetBlob}
+        onDone={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Clear Site Base/i }));
+    expect(
+      screen.getByRole('alertdialog', { name: /Confirm clear Site Base/i }),
+    ).toBeInTheDocument();
+    expect(onClearSiteBase).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: /Confirm Clear Site Base/i }));
+    expect(onClearSiteBase).toHaveBeenCalledTimes(1);
+  });
 });

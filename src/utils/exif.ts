@@ -14,6 +14,7 @@ export interface ParsedPhotoExif {
   headingRef?: 'T' | 'M';
   focalLength35mm?: number;
   takenAt?: string;
+  orientation?: number;
 }
 
 export interface SiteProjectionReference {
@@ -46,8 +47,17 @@ export async function parseSitePhotoExif(
       iptc: false,
     })) as Record<string, unknown> | undefined;
 
+    const rawOrientation = await exifr.orientation(input).catch(() => undefined);
+    const orientation =
+      typeof rawOrientation === 'number' &&
+      Number.isInteger(rawOrientation) &&
+      rawOrientation >= 1 &&
+      rawOrientation <= 8
+        ? rawOrientation
+        : undefined;
+
     if (!tags) {
-      return { exifDetected: false };
+      return { exifDetected: false, ...(orientation !== undefined ? { orientation } : {}) };
     }
 
     const latitude =
@@ -94,6 +104,7 @@ export async function parseSitePhotoExif(
       headingRef,
       focalLength35mm,
       takenAt,
+      orientation,
     };
   } catch {
     return { exifDetected: false };
@@ -166,4 +177,66 @@ export function gpsToPropertyPosition(
     },
     inBounds,
   };
+}
+
+/**
+ * Offsets a candidate Site Photo pin position using an expanding ring search whenever
+ * it would overlap any occupied pin within `minSpacingFt`, clamped inside the lot margin.
+ */
+export function spreadOverlappingPinPosition(
+  candidate: Point,
+  occupied: readonly Point[],
+  lotWidthFt: number,
+  lotHeightFt: number,
+  minSpacingFt = Math.max(4, Math.min(lotWidthFt, lotHeightFt) * 0.05),
+): Point {
+  const margin = Math.min(4, lotWidthFt / 2, lotHeightFt / 2);
+  const minX = margin;
+  const maxX = Math.max(minX, lotWidthFt - margin);
+  const minY = margin;
+  const maxY = Math.max(minY, lotHeightFt - margin);
+
+  const clampPt = (pt: Point): Point => ({
+    x: Math.round(Math.max(minX, Math.min(maxX, pt.x)) * 10) / 10,
+    y: Math.round(Math.max(minY, Math.min(maxY, pt.y)) * 10) / 10,
+  });
+
+  const minDistToOccupied = (pt: Point): number => {
+    let minD = Infinity;
+    for (const other of occupied) {
+      const d = Math.hypot(pt.x - other.x, pt.y - other.y);
+      if (d < minD) minD = d;
+    }
+    return minD;
+  };
+
+  const base = clampPt(candidate);
+  if (occupied.length === 0 || minDistToOccupied(base) >= minSpacingFt) {
+    return base;
+  }
+
+  let best = base;
+  let bestDist = minDistToOccupied(base);
+  const stepsPerRing = 12;
+
+  for (let ring = 1; ring <= 8; ring++) {
+    const radius = ring * minSpacingFt;
+    for (let step = 0; step < stepsPerRing; step++) {
+      const angle = (step / stepsPerRing) * Math.PI * 2 + ring * 0.35;
+      const testPt = clampPt({
+        x: base.x + Math.cos(angle) * radius,
+        y: base.y + Math.sin(angle) * radius,
+      });
+      const dist = minDistToOccupied(testPt);
+      if (dist >= minSpacingFt) {
+        return testPt;
+      }
+      if (dist > bestDist) {
+        bestDist = dist;
+        best = testPt;
+      }
+    }
+  }
+
+  return best;
 }

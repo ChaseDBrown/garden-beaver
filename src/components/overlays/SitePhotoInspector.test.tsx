@@ -86,4 +86,26 @@ describe('SitePhotoInspector preview popup', () => {
     expect(screen.getByText(/90°/)).toBeInTheDocument();
     expect(screen.getByText(/Sample Site Photo/i)).toBeInTheDocument();
   });
+
+  it('toggles Move Pin placement mode from the inspector footer', () => {
+    const onTogglePlacePin = vi.fn();
+    render(
+      <SitePhotoInspector
+        photo={samplePhoto}
+        photoIndex={0}
+        photoUrl="blob:fake-photo-url"
+        northAngleDeg={0}
+        isPlacingPin={false}
+        onTogglePlacePin={onTogglePlacePin}
+        onUpdatePhoto={vi.fn()}
+        onDeletePhoto={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const moveBtn = screen.getByRole('button', { name: /Move Pin/i });
+    expect(moveBtn).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(moveBtn);
+    expect(onTogglePlacePin).toHaveBeenCalledTimes(1);
+  });
 });

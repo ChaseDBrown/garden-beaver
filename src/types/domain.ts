@@ -141,6 +141,8 @@ export interface SitePhoto {
   exifLongitude?: number;
   exifHeadingDeg?: number;
   takenAt?: string;
+  manualPosition?: boolean;
+  exifClamped?: boolean;
 }
 
 export interface ScaleCalibration {

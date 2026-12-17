@@ -87,4 +87,39 @@ describe('VisionSettingsModal', () => {
     );
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it('offers Gemini presets (including gemini-3.5-flash-lite and gemini-4-hydrogen) and custom model ID entry', () => {
+    const onSave = vi.fn();
+    const onClose = vi.fn();
+
+    render(
+      <VisionSettingsModal
+        open={true}
+        settings={{ ...getDefaultVisionSettings(), mode: 'byok', byokProvider: 'gemini' }}
+        onSave={onSave}
+        onClose={onClose}
+      />,
+    );
+
+    const modelSelect = screen.getByLabelText(/^Model Name$/i) as HTMLSelectElement;
+    expect(modelSelect.value).toBe('gemini-3.5-flash-lite');
+
+    // Switch to Gemini 4 Hydrogen preset
+    fireEvent.change(modelSelect, { target: { value: 'gemini-4-hydrogen' } });
+    expect(modelSelect.value).toBe('gemini-4-hydrogen');
+
+    // Switch to Custom model ID
+    fireEvent.change(modelSelect, { target: { value: '__custom__' } });
+    const customInput = screen.getByLabelText(/Custom Model ID/i);
+    fireEvent.change(customInput, { target: { value: 'gemini-3.8-flash' } });
+
+    fireEvent.click(screen.getByRole('button', { name: /Save Settings/i }));
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        mode: 'byok',
+        byokProvider: 'gemini',
+        byokModels: expect.objectContaining({ gemini: 'gemini-3.8-flash' }),
+      }),
+    );
+  });
 });

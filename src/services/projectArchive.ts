@@ -241,6 +241,8 @@ const SitePhotoSchema = z.object({
   exifLongitude: z.number().finite().optional(),
   exifHeadingDeg: z.number().finite().optional(),
   takenAt: z.string().optional(),
+  manualPosition: z.boolean().optional(),
+  exifClamped: z.boolean().optional(),
 });
 
 const ScaleCalibrationSchema = z.object({
@@ -549,5 +551,9 @@ export function triggerBlobDownload(blob: Blob, fileName: string): void {
   document.body.appendChild(anchor);
   anchor.click();
   document.body.removeChild(anchor);
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  window.setTimeout(() => {
+    if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+      URL.revokeObjectURL(url);
+    }
+  }, 1000);
 }
