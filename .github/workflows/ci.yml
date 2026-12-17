@@ -28,3 +28,9 @@ jobs:
 
       - name: Production build
         run: npm run build
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Playwright layout and E2E guardrails
+        run: npm run test:ui
