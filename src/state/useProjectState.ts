@@ -4,6 +4,8 @@ import type {
   CanvasTool,
   DesignScenario,
   FeatureStatus,
+  GardenBed,
+  Point,
   SiteBase,
   SunOverrideStroke,
   UnitSystem,
@@ -20,6 +22,8 @@ export interface ProjectState {
   snapToGrid: boolean;
   gridStepFt: number;
   canvasTool: CanvasTool;
+  selectedBedId: string | null;
+  draftPoints: Point[];
 }
 
 export type ProjectAction =
@@ -35,7 +39,27 @@ export type ProjectAction =
   | { type: 'ADD_SUN_OVERRIDE_STROKE'; stroke: SunOverrideStroke }
   | { type: 'CLEAR_SUN_OVERRIDES' }
   | { type: 'SET_OBSTACLE_HEIGHT'; obstacleId: string; heightFt: number }
-  | { type: 'SET_FEATURE_HEIGHT'; featureId: string; heightFt: number };
+  | { type: 'SET_FEATURE_HEIGHT'; featureId: string; heightFt: number }
+  | { type: 'SELECT_BED'; bedId: string | null }
+  | { type: 'ADD_DRAFT_POINT'; point: Point }
+  | { type: 'UNDO_DRAFT_POINT' }
+  | { type: 'CANCEL_DRAFT' }
+  | { type: 'FINISH_DRAFT' }
+  | { type: 'UPDATE_BED'; bedId: string; patch: Partial<GardenBed> }
+  | { type: 'DELETE_BED'; bedId: string }
+  | { type: 'MOVE_BED_VERTEX'; bedId: string; index: number; point: Point }
+  | { type: 'TOGGLE_BED_VERTEX_SMOOTH'; bedId: string; index: number }
+  | { type: 'INSERT_BED_VERTEX'; bedId: string; afterIndex: number; point: Point }
+  | { type: 'DELETE_BED_VERTEX'; bedId: string; index: number }
+  | { type: 'MOVE_BED_CUTOUT_VERTEX'; bedId: string; cutoutIndex: number; vertexIndex: number; point: Point }
+  | { type: 'DELETE_BED_CUTOUT'; bedId: string; cutoutIndex: number };
+
+let bedIdSeq = 1;
+
+function nextBedId(): string {
+  bedIdSeq += 1;
+  return `bed-${Date.now()}-${bedIdSeq}`;
+}
 
 function updateActiveScenario(
   state: ProjectState,
@@ -46,6 +70,17 @@ function updateActiveScenario(
     scenarios: state.scenarios.map((sc) =>
       sc.id === state.activeScenarioId ? updater(sc) : sc,
     ),
+  };
+}
+
+function updateBedInScenario(
+  scenario: DesignScenario,
+  bedId: string,
+  updater: (bed: GardenBed) => GardenBed,
+): DesignScenario {
+  return {
+    ...scenario,
+    gardenBeds: scenario.gardenBeds.map((bed) => (bed.id === bedId ? updater(bed) : bed)),
   };
 }
 
@@ -60,6 +95,8 @@ export function createInitialProjectState(): ProjectState {
     snapToGrid: true,
     gridStepFt: 1,
     canvasTool: 'select',
+    selectedBedId: null,
+    draftPoints: [],
   };
 }
 
@@ -68,7 +105,16 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
     case 'SELECT_SCENARIO': {
       const exists = state.scenarios.some((sc) => sc.id === action.scenarioId);
       if (!exists) return state;
-      return { ...state, activeScenarioId: action.scenarioId };
+      return {
+        ...state,
+        activeScenarioId: action.scenarioId,
+        selectedBedId: null,
+        draftPoints: [],
+        canvasTool:
+          state.canvasTool === 'pan' || state.canvasTool === 'sun-brush'
+            ? state.canvasTool
+            : 'select',
+      };
     }
     case 'TOGGLE_UNITS':
       return { ...state, units: state.units === 'imperial' ? 'metric' : 'imperial' };
@@ -78,14 +124,24 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
       return {
         ...state,
         activeTab: action.tab,
-        canvasTool: action.tab !== 'sun-beds' && state.canvasTool === 'sun-brush' ? 'select' : state.canvasTool,
+        selectedBedId: null,
+        draftPoints: [],
+        canvasTool:
+          state.canvasTool === 'pan' || state.canvasTool === 'sun-brush'
+            ? state.canvasTool
+            : 'select',
       };
     case 'TOGGLE_SNAP_TO_GRID':
       return { ...state, snapToGrid: !state.snapToGrid };
     case 'SET_GRID_STEP':
       return { ...state, gridStepFt: action.stepFt };
     case 'SET_CANVAS_TOOL':
-      return { ...state, canvasTool: action.tool };
+      return {
+        ...state,
+        canvasTool: action.tool,
+        draftPoints: [],
+        selectedBedId: action.tool === 'draw-bed' ? null : state.selectedBedId,
+      };
     case 'SET_SITE_REVIEW_COMPLETE':
       return { ...state, siteReviewComplete: action.complete };
     case 'SET_FEATURE_STATUS':
@@ -126,6 +182,134 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
           ),
         },
       };
+    case 'SELECT_BED':
+      return { ...state, selectedBedId: action.bedId };
+    case 'ADD_DRAFT_POINT':
+      return { ...state, draftPoints: [...state.draftPoints, action.point] };
+    case 'UNDO_DRAFT_POINT':
+      return { ...state, draftPoints: state.draftPoints.slice(0, -1) };
+    case 'CANCEL_DRAFT':
+      return { ...state, draftPoints: [], canvasTool: 'select' };
+    case 'FINISH_DRAFT': {
+      if (state.draftPoints.length < 3) {
+        return { ...state, draftPoints: [], canvasTool: 'select' };
+      }
+      if (state.canvasTool === 'draw-bed') {
+        const active = state.scenarios.find((s) => s.id === state.activeScenarioId);
+        const bedNum = (active?.gardenBeds.length ?? 0) + 1;
+        const newBed: GardenBed = {
+          id: nextBedId(),
+          name: `Garden Bed ${bedNum}`,
+          vertices: state.draftPoints.map((pt) => ({ x: pt.x, y: pt.y, smooth: true })),
+          cutouts: [],
+          mulchType: 'Shredded Hardwood Bark',
+          mulchDepthInches: 3,
+          defaultSpacingMode: 'Natural Touch',
+        };
+        return {
+          ...updateActiveScenario(state, (sc) => ({
+            ...sc,
+            gardenBeds: [...sc.gardenBeds, newBed],
+          })),
+          selectedBedId: newBed.id,
+          draftPoints: [],
+          canvasTool: 'select',
+        };
+      }
+      if (state.canvasTool === 'draw-cutout' && state.selectedBedId) {
+        const targetId = state.selectedBedId;
+        const hole = state.draftPoints.map((pt) => ({ x: pt.x, y: pt.y }));
+        return {
+          ...updateActiveScenario(state, (sc) =>
+            updateBedInScenario(sc, targetId, (bed) => ({
+              ...bed,
+              cutouts: [...bed.cutouts, hole],
+            })),
+          ),
+          draftPoints: [],
+          canvasTool: 'select',
+        };
+      }
+      return { ...state, draftPoints: [], canvasTool: 'select' };
+    }
+    case 'UPDATE_BED':
+      return updateActiveScenario(state, (sc) =>
+        updateBedInScenario(sc, action.bedId, (bed) => ({ ...bed, ...action.patch })),
+      );
+    case 'DELETE_BED':
+      return {
+        ...updateActiveScenario(state, (sc) => ({
+          ...sc,
+          gardenBeds: sc.gardenBeds.filter((b) => b.id !== action.bedId),
+          plantPlacements: sc.plantPlacements.filter((p) => p.bedId !== action.bedId),
+        })),
+        selectedBedId: state.selectedBedId === action.bedId ? null : state.selectedBedId,
+        draftPoints: state.selectedBedId === action.bedId ? [] : state.draftPoints,
+        canvasTool:
+          state.selectedBedId === action.bedId && state.canvasTool === 'draw-cutout'
+            ? 'select'
+            : state.canvasTool,
+      };
+    case 'MOVE_BED_VERTEX':
+      return updateActiveScenario(state, (sc) =>
+        updateBedInScenario(sc, action.bedId, (bed) => ({
+          ...bed,
+          vertices: bed.vertices.map((v, idx) =>
+            idx === action.index ? { ...v, x: action.point.x, y: action.point.y } : v,
+          ),
+        })),
+      );
+    case 'TOGGLE_BED_VERTEX_SMOOTH':
+      return updateActiveScenario(state, (sc) =>
+        updateBedInScenario(sc, action.bedId, (bed) => ({
+          ...bed,
+          vertices: bed.vertices.map((v, idx) =>
+            idx === action.index ? { ...v, smooth: !v.smooth } : v,
+          ),
+        })),
+      );
+    case 'INSERT_BED_VERTEX':
+      return updateActiveScenario(state, (sc) =>
+        updateBedInScenario(sc, action.bedId, (bed) => {
+          const nextVerts = [...bed.vertices];
+          nextVerts.splice(action.afterIndex + 1, 0, {
+            x: action.point.x,
+            y: action.point.y,
+            smooth: true,
+          });
+          return { ...bed, vertices: nextVerts };
+        }),
+      );
+    case 'DELETE_BED_VERTEX':
+      return updateActiveScenario(state, (sc) =>
+        updateBedInScenario(sc, action.bedId, (bed) => {
+          if (bed.vertices.length <= 3) return bed;
+          return {
+            ...bed,
+            vertices: bed.vertices.filter((_, idx) => idx !== action.index),
+          };
+        }),
+      );
+    case 'MOVE_BED_CUTOUT_VERTEX':
+      return updateActiveScenario(state, (sc) =>
+        updateBedInScenario(sc, action.bedId, (bed) => ({
+          ...bed,
+          cutouts: bed.cutouts.map((cutout, cIdx) =>
+            cIdx === action.cutoutIndex
+              ? cutout.map((pt, vIdx) =>
+                  vIdx === action.vertexIndex ? { x: action.point.x, y: action.point.y } : pt,
+                )
+              : cutout,
+          ),
+        })),
+      );
+    case 'DELETE_BED_CUTOUT':
+      return updateActiveScenario(state, (sc) =>
+        updateBedInScenario(sc, action.bedId, (bed) => ({
+          ...bed,
+          cutouts: bed.cutouts.filter((_, idx) => idx !== action.cutoutIndex),
+        })),
+      );
     default:
       return state;
   }
@@ -137,6 +321,11 @@ export function useProjectState() {
   const activeScenario = useMemo(
     () => state.scenarios.find((s) => s.id === state.activeScenarioId) ?? state.scenarios[0]!,
     [state.activeScenarioId, state.scenarios],
+  );
+
+  const selectedBed = useMemo(
+    () => activeScenario.gardenBeds.find((b) => b.id === state.selectedBedId) ?? null,
+    [activeScenario.gardenBeds, state.selectedBedId],
   );
 
   const selectScenario = useCallback(
@@ -180,9 +369,60 @@ export function useProjectState() {
     [],
   );
 
+  const selectBed = useCallback(
+    (bedId: string | null) => dispatch({ type: 'SELECT_BED', bedId }),
+    [],
+  );
+  const addDraftPoint = useCallback(
+    (point: Point) => dispatch({ type: 'ADD_DRAFT_POINT', point }),
+    [],
+  );
+  const undoDraftPoint = useCallback(() => dispatch({ type: 'UNDO_DRAFT_POINT' }), []);
+  const cancelDraft = useCallback(() => dispatch({ type: 'CANCEL_DRAFT' }), []);
+  const finishDraft = useCallback(() => dispatch({ type: 'FINISH_DRAFT' }), []);
+
+  const updateBed = useCallback(
+    (bedId: string, patch: Partial<GardenBed>) => dispatch({ type: 'UPDATE_BED', bedId, patch }),
+    [],
+  );
+  const deleteBed = useCallback(
+    (bedId: string) => dispatch({ type: 'DELETE_BED', bedId }),
+    [],
+  );
+  const moveBedVertex = useCallback(
+    (bedId: string, index: number, point: Point) =>
+      dispatch({ type: 'MOVE_BED_VERTEX', bedId, index, point }),
+    [],
+  );
+  const toggleBedVertexSmooth = useCallback(
+    (bedId: string, index: number) =>
+      dispatch({ type: 'TOGGLE_BED_VERTEX_SMOOTH', bedId, index }),
+    [],
+  );
+  const insertBedVertex = useCallback(
+    (bedId: string, afterIndex: number, point: Point) =>
+      dispatch({ type: 'INSERT_BED_VERTEX', bedId, afterIndex, point }),
+    [],
+  );
+  const deleteBedVertex = useCallback(
+    (bedId: string, index: number) => dispatch({ type: 'DELETE_BED_VERTEX', bedId, index }),
+    [],
+  );
+  const moveBedCutoutVertex = useCallback(
+    (bedId: string, cutoutIndex: number, vertexIndex: number, point: Point) =>
+      dispatch({ type: 'MOVE_BED_CUTOUT_VERTEX', bedId, cutoutIndex, vertexIndex, point }),
+    [],
+  );
+  const deleteBedCutout = useCallback(
+    (bedId: string, cutoutIndex: number) =>
+      dispatch({ type: 'DELETE_BED_CUTOUT', bedId, cutoutIndex }),
+    [],
+  );
+
   return {
     ...state,
     activeScenario,
+    selectedBed,
     selectScenario,
     toggleUnits,
     setActiveTab,
@@ -194,5 +434,18 @@ export function useProjectState() {
     clearSunOverrides,
     setObstacleHeight,
     setFeatureHeight,
+    selectBed,
+    addDraftPoint,
+    undoDraftPoint,
+    cancelDraft,
+    finishDraft,
+    updateBed,
+    deleteBed,
+    moveBedVertex,
+    toggleBedVertexSmooth,
+    insertBedVertex,
+    deleteBedVertex,
+    moveBedCutoutVertex,
+    deleteBedCutout,
   };
 }

@@ -1,5 +1,5 @@
 import React, { useId } from 'react';
-import { Hand, Magnet, Paintbrush, RotateCcw, Sun, TreePine } from 'lucide-react';
+import { Check, Hand, Magnet, Paintbrush, PenTool, RotateCcw, Sun, TreePine, X } from 'lucide-react';
 import type { CanvasTool, UnitSystem, WorkflowTab } from '../../types/domain';
 import { formatLength } from '../../utils/units';
 
@@ -14,8 +14,12 @@ export interface BottomDockProps {
   brushHours?: number;
   brushRadiusFt?: number;
   overrideCount?: number;
+  draftPointsCount?: number;
   onTogglePan: () => void;
   onToggleSnap: () => void;
+  onSetCanvasTool?: (tool: CanvasTool) => void;
+  onFinishDraft?: () => void;
+  onCancelDraft?: () => void;
   onToggleSunPopover?: () => void;
   onToggleTreesPopover?: () => void;
   onToggleSunBrush?: () => void;
@@ -39,8 +43,12 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   brushHours = 6,
   brushRadiusFt = 6,
   overrideCount = 0,
+  draftPointsCount = 0,
   onTogglePan,
   onToggleSnap,
+  onSetCanvasTool,
+  onFinishDraft,
+  onCancelDraft,
   onToggleSunPopover,
   onToggleTreesPopover,
   onToggleSunBrush,
@@ -50,9 +58,34 @@ export const BottomDock: React.FC<BottomDockProps> = ({
 }) => {
   const hoursId = useId();
   const radiusId = useId();
+  const isDrawing =
+    activeTab === 'sun-beds' && (canvasTool === 'draw-bed' || canvasTool === 'draw-cutout');
 
   return (
     <div className="dock-cluster" data-hud="bottom-dock">
+      {isDrawing && (
+        <div className="floating-chip-bar accent">
+          <span>
+            {canvasTool === 'draw-cutout'
+              ? `Click inside bed to punch cutout (${draftPointsCount} placed)`
+              : `Click canvas to add vertices (${draftPointsCount} placed)`}
+          </span>
+          <button
+            type="button"
+            className="btn-primary"
+            disabled={draftPointsCount < 3}
+            onClick={onFinishDraft}
+          >
+            <Check size={13} aria-hidden="true" />
+            <span>Finish</span>
+          </button>
+          <button type="button" className="btn-ghost" onClick={onCancelDraft}>
+            <X size={13} aria-hidden="true" />
+            <span>Cancel</span>
+          </button>
+        </div>
+      )}
+
       {activeTab === 'sun-beds' && canvasTool === 'sun-brush' && (
         <div className="floating-chip-bar" role="region" aria-label="Manual Sun Override Brush settings">
           <label className="chip-control" htmlFor={hoursId}>
@@ -110,6 +143,18 @@ export const BottomDock: React.FC<BottomDockProps> = ({
       <div className="floating-dock" role="toolbar" aria-label="Canvas navigation and Sun Map tools">
         {activeTab === 'sun-beds' && (
           <>
+            {onSetCanvasTool && (
+              <button
+                type="button"
+                className="dock-btn primary"
+                aria-label="New Garden Bed"
+                aria-pressed={canvasTool === 'draw-bed'}
+                onClick={() => onSetCanvasTool(canvasTool === 'draw-bed' ? 'select' : 'draw-bed')}
+              >
+                <PenTool size={14} aria-hidden="true" />
+                <span>New Bed</span>
+              </button>
+            )}
             {onToggleSunPopover && (
               <button
                 type="button"

@@ -7,6 +7,7 @@ import {
   formatFeetInches,
   formatLength,
   formatMulchBulk,
+  formatMulchDepth,
   formatShortLength,
   inchesToFeet,
   metersToFeet,
@@ -47,5 +48,13 @@ describe('units conversion and formatting', () => {
     expect(formatArea(100, 'metric')).toBe('9.3 m²');
     expect(formatMulchBulk(27, 'imperial')).toBe('1.0 cu yd');
     expect(formatMulchBulk(35.3147, 'metric')).toBe('1.00 m³');
+  });
+
+  it('formats mulch depth in inches for imperial and centimeters for metric', () => {
+    expect(formatMulchDepth(3, 'imperial')).toBe('3"');
+    expect(formatMulchDepth(2.5, 'imperial')).toBe('2.5"');
+    expect(formatMulchDepth(3, 'metric')).toBe('7.6 cm');
+    expect(formatMulchDepth(0.5, 'metric')).toBe('1.3 cm');
+    expect(formatMulchDepth(8, 'metric')).toBe('20.3 cm');
   });
 });
