@@ -2,6 +2,8 @@ import React, { useId } from 'react';
 import {
   Building2,
   Check,
+  ClipboardList,
+  FileSpreadsheet,
   Flower2,
   Hand,
   Magnet,
@@ -32,6 +34,7 @@ export interface BottomDockProps {
   showCatalog?: boolean;
   canopyViewMode?: CanopyViewMode;
   showBuffersPopover?: boolean;
+  showScheduleDrawer?: boolean;
   brushHours?: number;
   brushRadiusFt?: number;
   overrideCount?: number;
@@ -49,6 +52,8 @@ export interface BottomDockProps {
   onToggleCatalog?: () => void;
   onToggleCanopyViewMode?: () => void;
   onToggleBuffersPopover?: () => void;
+  onToggleScheduleDrawer?: () => void;
+  onOpenPlantingPlan?: () => void;
   onChangeBrushHours?: (hours: number) => void;
   onChangeBrushRadius?: (radiusFt: number) => void;
   onResetSunOverrides?: () => void;
@@ -69,6 +74,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   showCatalog = false,
   canopyViewMode = 'mature',
   showBuffersPopover = false,
+  showScheduleDrawer = false,
   brushHours = 6,
   brushRadiusFt = 6,
   overrideCount = 0,
@@ -86,6 +92,8 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   onToggleCatalog,
   onToggleCanopyViewMode,
   onToggleBuffersPopover,
+  onToggleScheduleDrawer,
+  onOpenPlantingPlan,
   onChangeBrushHours,
   onChangeBrushRadius,
   onResetSunOverrides,
@@ -349,6 +357,34 @@ export const BottomDock: React.FC<BottomDockProps> = ({
                 <span>Buffers</span>
               </button>
             )}
+            {(onToggleScheduleDrawer || onOpenPlantingPlan) && (
+              <span className="dock-sep" aria-hidden="true" />
+            )}
+            {onToggleScheduleDrawer && (
+              <button
+                type="button"
+                className="dock-btn"
+                aria-label="Plant Schedule"
+                aria-pressed={showScheduleDrawer}
+                title="Open Plant Schedule table and mulch summary"
+                onClick={onToggleScheduleDrawer}
+              >
+                <ClipboardList size={14} aria-hidden="true" />
+                <span>Schedule</span>
+              </button>
+            )}
+            {onOpenPlantingPlan && (
+              <button
+                type="button"
+                className="dock-btn"
+                aria-label="Planting Plan"
+                title="Open printable 2D Planting Plan preview"
+                onClick={onOpenPlantingPlan}
+              >
+                <FileSpreadsheet size={14} aria-hidden="true" />
+                <span>Planting Plan</span>
+              </button>
+            )}
             <span className="dock-sep" aria-hidden="true" />
           </>
         )}
@@ -375,7 +411,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
           <span>Snap: {snapToGrid ? 'On' : 'Off'}</span>
         </button>
 
-        <span className="dock-sep" aria-hidden="true" />
+        <span className="dock-sep dock-mode-sep" aria-hidden="true" />
 
         <span className="dock-mode-badge">{MODE_LABELS[activeTab]}</span>
       </div>

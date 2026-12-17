@@ -5,6 +5,7 @@ import type { SiteBase } from '../types/domain';
 export interface AssetUrlRegistry {
   urls: Readonly<Record<string, string>>;
   registerAssetBlob: (assetId: string, blob: Blob) => Promise<string | undefined>;
+  refreshAssets: () => void;
 }
 
 function createObjectUrlSafe(blob: Blob): string | undefined {
@@ -25,8 +26,19 @@ export function useAssetUrls(
   dbName: string = DEFAULT_DB_NAME,
 ): AssetUrlRegistry {
   const [urls, setUrls] = useState<Record<string, string>>({});
+  const [reloadTick, setReloadTick] = useState(0);
   const urlCacheRef = useRef<Map<string, string>>(new Map());
   const pendingRef = useRef<Set<string>>(new Set());
+
+  const refreshAssets = useCallback(() => {
+    for (const url of urlCacheRef.current.values()) {
+      revokeObjectUrlSafe(url);
+    }
+    urlCacheRef.current.clear();
+    pendingRef.current.clear();
+    setUrls({});
+    setReloadTick((t) => t + 1);
+  }, []);
 
   const registerAssetBlob = useCallback(
     async (assetId: string, blob: Blob): Promise<string | undefined> => {
@@ -100,7 +112,7 @@ export function useAssetUrls(
     return () => {
       cancelled = true;
     };
-  }, [site.propertySurvey?.assetId, site.sitePhotos, dbName]);
+  }, [site.propertySurvey?.assetId, site.sitePhotos, dbName, reloadTick]);
 
   // Revoke all object URLs on unmount
   useEffect(() => {
@@ -113,5 +125,5 @@ export function useAssetUrls(
     };
   }, []);
 
-  return { urls, registerAssetBlob };
+  return { urls, registerAssetBlob, refreshAssets };
 }

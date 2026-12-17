@@ -6,6 +6,7 @@ import { ContextChip } from './components/layout/ContextChip';
 import { LeftRail } from './components/layout/LeftRail';
 import { StatusFooter } from './components/layout/StatusFooter';
 import { CustomPlantModal } from './components/modals/CustomPlantModal';
+import { PlantingPlanModal } from './components/modals/PlantingPlanModal';
 import { BedInspectorPopup } from './components/overlays/BedInspectorPopup';
 import { BottomDock, type SunBedsDockPopover } from './components/overlays/BottomDock';
 import { BuffersPopup } from './components/overlays/BuffersPopup';
@@ -13,6 +14,7 @@ import { ExistingTreesPopup } from './components/overlays/ExistingTreesPopup';
 import { PlantCatalogPopup } from './components/overlays/PlantCatalogPopup';
 import { PlantColorLegend } from './components/overlays/PlantColorLegend';
 import { PlantInspectorPopup } from './components/overlays/PlantInspectorPopup';
+import { PlantSchedulePanel } from './components/overlays/PlantSchedulePanel';
 import { SiteFixtureInspector } from './components/overlays/SiteFixtureInspector';
 import { SitePhotoInspector } from './components/overlays/SitePhotoInspector';
 import { SiteReviewDrawer, type SurveyComparisonMode } from './components/overlays/SiteReviewDrawer';
@@ -21,9 +23,16 @@ import { VisionSettingsModal } from './components/modals/VisionSettingsModal';
 import { buildSpeciesMap } from './data/plantCatalog';
 import { computeSiteBounds } from './engine/geometry';
 import { evaluateScenarioPlacements, findContainingBed } from './engine/placementEngine';
+import { buildPlantSchedule, formatPlantScheduleCsv } from './engine/plantSchedule';
 import { computeSunMap } from './engine/solarEngine';
 import { useAssetUrls } from './hooks/useAssetUrls';
 import { useCanvasViewport } from './hooks/useCanvasViewport';
+import {
+  buildArchiveFileName,
+  exportProjectArchiveBlob,
+  importProjectArchiveFile,
+  triggerBlobDownload,
+} from './services/projectArchive';
 import {
   loadVisionSettings,
   saveVisionSettings,
@@ -117,6 +126,7 @@ export function App(): React.ReactElement {
     duplicatePlantPlacement,
     deletePlantPlacement,
     setClearanceSettings,
+    hydrateProject,
   } = useProjectState();
 
   const bounds = useMemo(
@@ -150,7 +160,11 @@ export function App(): React.ReactElement {
   const [plantColorMode, setPlantColorMode] = useState<PlantColorMode>('stratum');
   const [canopyViewMode, setCanopyViewMode] = useState<CanopyViewMode>('mature');
   const [showBuffersPopover, setShowBuffersPopover] = useState(false);
+  const [showScheduleDrawer, setShowScheduleDrawer] = useState(false);
+  const [isPlantingPlanOpen, setIsPlantingPlanOpen] = useState(false);
   const [isCustomPlantModalOpen, setIsCustomPlantModalOpen] = useState(false);
+  const [archiveError, setArchiveError] = useState<string | null>(null);
+  const [isArchiveBusy, setIsArchiveBusy] = useState(false);
 
   const sunMapGrid = useMemo(
     () => computeSunMap(site, activeScenario, sunTimeframe, 1),
@@ -196,6 +210,7 @@ export function App(): React.ReactElement {
     setShowCatalog(false);
     setArmedSpeciesId(null);
     setShowBuffersPopover(false);
+    setShowScheduleDrawer(false);
     setActiveTab(tab);
   };
 
@@ -212,14 +227,94 @@ export function App(): React.ReactElement {
   const handleToggleCatalog = () => {
     setCanvasTool('select');
     setShowBuffersPopover(false);
+    setShowScheduleDrawer(false);
     setShowCatalog((prev) => !prev);
   };
 
   const handleToggleBuffersPopover = () => {
     setCanvasTool('select');
     setShowCatalog(false);
+    setShowScheduleDrawer(false);
     selectPlacement(null);
     setShowBuffersPopover((prev) => !prev);
+  };
+
+  const handleToggleScheduleDrawer = () => {
+    setShowScheduleDrawer((prev) => {
+      const next = !prev;
+      if (next) {
+        setShowCatalog(false);
+        setArmedSpeciesId(null);
+        selectPlacement(null);
+        setShowBuffersPopover(false);
+        setActiveDockPopover('none');
+        setCanvasTool('select');
+      }
+      return next;
+    });
+  };
+
+  const handleExportScheduleCsv = () => {
+    const schedule = buildPlantSchedule(site, activeScenario, speciesMap);
+    const csv = formatPlantScheduleCsv(schedule, site, activeScenario, units);
+    const slug = `${site.propertyName}-${activeScenario.name}`
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    triggerBlobDownload(blob, `${slug || 'plant-schedule'}.csv`);
+  };
+
+  const handleExportArchive = async () => {
+    setArchiveError(null);
+    setIsArchiveBusy(true);
+    try {
+      const blob = await exportProjectArchiveBlob({
+        site,
+        scenarios,
+        activeScenarioId: activeScenario.id,
+        customSpecies,
+        settings: {
+          units,
+          activeTab,
+          siteReviewComplete,
+          snapToGrid,
+          gridStepFt,
+          clearanceSettings,
+        },
+      });
+      triggerBlobDownload(blob, buildArchiveFileName(site.propertyName));
+    } catch (err) {
+      setArchiveError(
+        err instanceof Error ? err.message : 'Unable to export .gardenbeaver archive.',
+      );
+    } finally {
+      setIsArchiveBusy(false);
+    }
+  };
+
+  const handleImportArchive = async (file: File) => {
+    setArchiveError(null);
+    setIsArchiveBusy(true);
+    try {
+      const { record } = await importProjectArchiveFile(file);
+      hydrateProject(record);
+      assetRegistry.refreshAssets();
+      setSelectedPhotoId(null);
+      setActiveVertexIndex(null);
+      setActiveDockPopover('none');
+      setShowCatalog(false);
+      setArmedSpeciesId(null);
+      setShowBuffersPopover(false);
+      setShowScheduleDrawer(false);
+      setIsPlantingPlanOpen(false);
+    } catch (err) {
+      setArchiveError(
+        err instanceof Error ? err.message : 'Unable to import .gardenbeaver archive.',
+      );
+    } finally {
+      setIsArchiveBusy(false);
+    }
   };
 
   const handlePlaceArmedPlant = (pt: Point) => {
@@ -312,7 +407,8 @@ export function App(): React.ReactElement {
     (canvasTool === 'draw-obstacle' || canvasTool === 'add-existing');
 
   return (
-    <div className="app-shell">
+    <>
+      <div className="app-shell">
       <h1 className="visually-hidden">GardenBeaver — {site.propertyName}</h1>
 
       <LeftRail
@@ -346,6 +442,10 @@ export function App(): React.ReactElement {
               setActiveVertexIndex(null);
               deleteScenario(id);
             }}
+            onExportArchive={handleExportArchive}
+            onImportArchive={handleImportArchive}
+            archiveError={archiveError}
+            isArchiveBusy={isArchiveBusy}
           />
 
           <SiteCanvas
@@ -406,6 +506,7 @@ export function App(): React.ReactElement {
               selectPlacement(id);
               if (id !== null) {
                 setShowBuffersPopover(false);
+                setShowScheduleDrawer(false);
               }
             }}
             onPlaceArmedPlant={handlePlaceArmedPlant}
@@ -615,10 +716,22 @@ export function App(): React.ReactElement {
             />
           )}
 
-          {activeTab === 'planting' && (
+          {activeTab === 'planting' && !showScheduleDrawer && (
             <PlantColorLegend
               colorMode={plantColorMode}
               onChangeColorMode={setPlantColorMode}
+            />
+          )}
+
+          {activeTab === 'planting' && showScheduleDrawer && (
+            <PlantSchedulePanel
+              site={site}
+              scenario={activeScenario}
+              speciesMap={speciesMap}
+              units={units}
+              onExportCsv={handleExportScheduleCsv}
+              onOpenPlantingPlan={() => setIsPlantingPlanOpen(true)}
+              onClose={() => setShowScheduleDrawer(false)}
             />
           )}
 
@@ -631,6 +744,7 @@ export function App(): React.ReactElement {
             showCatalog={showCatalog}
             canopyViewMode={canopyViewMode}
             showBuffersPopover={showBuffersPopover}
+            showScheduleDrawer={showScheduleDrawer}
             brushHours={brushHours}
             brushRadiusFt={brushRadiusFt}
             overrideCount={activeScenario.sunOverrides.length}
@@ -650,6 +764,8 @@ export function App(): React.ReactElement {
               setCanopyViewMode((m) => (m === 'mature' ? 'year-1' : 'mature'))
             }
             onToggleBuffersPopover={handleToggleBuffersPopover}
+            onToggleScheduleDrawer={handleToggleScheduleDrawer}
+            onOpenPlantingPlan={() => setIsPlantingPlanOpen(true)}
             onChangeBrushHours={setBrushHours}
             onChangeBrushRadius={setBrushRadiusFt}
             onResetSunOverrides={clearSunOverrides}
@@ -664,6 +780,7 @@ export function App(): React.ReactElement {
           sunMapGrid={sunMapGrid}
         />
       </div>
+      </div>
 
       <CustomPlantModal
         isOpen={isCustomPlantModalOpen}
@@ -674,6 +791,16 @@ export function App(): React.ReactElement {
         }}
       />
 
+      <PlantingPlanModal
+        isOpen={isPlantingPlanOpen}
+        site={site}
+        scenario={activeScenario}
+        speciesMap={speciesMap}
+        units={units}
+        plantColorMode={plantColorMode}
+        onClose={() => setIsPlantingPlanOpen(false)}
+      />
+
       {(activeTab === 'site-review' || isVisionSettingsOpen) && (
         <VisionSettingsModal
           open={isVisionSettingsOpen}
@@ -682,7 +809,7 @@ export function App(): React.ReactElement {
           onClose={() => setIsVisionSettingsOpen(false)}
         />
       )}
-    </div>
+    </>
   );
 }
 

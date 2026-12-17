@@ -305,6 +305,25 @@
   border-top: 1px solid var(--border);
 }
 
+.scenario-archive-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.scenario-archive-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.scenario-archive-actions .hud-btn {
+  flex: 1 1 auto;
+  justify-content: center;
+}
+
 /* ==========================================================================
    Floating Cards (Site Review Drawer & Right-Edge Inspector Pop-Up)
    ========================================================================== */
@@ -1891,8 +1910,13 @@ dialog::backdrop {
 }
 
 @container (width < 1120px) {
-  .dock-mode-badge {
+  .dock-mode-badge,
+  .dock-mode-sep {
     display: none;
+  }
+
+  .dock-btn {
+    padding: 5px 8px;
   }
 }
 
@@ -2444,6 +2468,447 @@ dialog.gb-dialog::backdrop {
 
   .catalog-popup {
     max-block-size: calc(100% - 245px);
+  }
+}
+
+/* ==========================================================================
+   Plant Schedule Drawer & @container Responsive Semantic Table
+   ========================================================================== */
+
+.schedule-drawer {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 70px;
+  max-block-size: 46%;
+  z-index: 30;
+  gap: 8px;
+}
+
+.schedule-embedded {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.schedule-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.schedule-title-block {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-inline-size: 0;
+}
+
+.schedule-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-primary);
+}
+
+.schedule-heading {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 0.9375rem;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.schedule-subtitle {
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--ink-secondary);
+}
+
+.schedule-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.schedule-summary-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.schedule-metric-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+}
+
+.schedule-bed-mulch-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.bed-mulch-chip {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.schedule-remove-callout {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--warn-bg);
+  border: 1px solid var(--warn-border);
+  color: var(--warn-ink);
+  font-size: 0.75rem;
+}
+
+.schedule-empty {
+  margin: 4px 0;
+  font-size: 0.8125rem;
+  color: var(--ink-muted);
+}
+
+.table-wrapper {
+  overflow: auto;
+  max-inline-size: 100%;
+  max-block-size: min(280px, 34dvh);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  container-type: inline-size;
+}
+
+.table-wrapper:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.plant-schedule-table {
+  inline-size: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 0.75rem;
+  text-align: left;
+}
+
+.plant-schedule-table thead {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+}
+
+.plant-schedule-table thead th {
+  padding: 7px 10px;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-strong);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+
+.plant-schedule-table tbody th,
+.plant-schedule-table tbody td {
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--bg-subtle);
+  vertical-align: middle;
+}
+
+.plant-schedule-table tbody th {
+  position: sticky;
+  inset-inline-start: 0;
+  z-index: 1;
+  background: var(--bg-elevated);
+  font-weight: 600;
+  text-align: left;
+}
+
+.species-row-header {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.species-common {
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.species-botanical {
+  font-style: italic;
+  font-size: 0.6875rem;
+  color: var(--ink-muted);
+}
+
+@container (width < 560px) {
+  .plant-schedule-table,
+  .plant-schedule-table thead,
+  .plant-schedule-table tbody,
+  .plant-schedule-table tr,
+  .plant-schedule-table th,
+  .plant-schedule-table td {
+    display: block;
+  }
+
+  .plant-schedule-table thead {
+    display: none;
+  }
+
+  .plant-schedule-table tr {
+    margin: 8px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--bg-elevated);
+  }
+
+  .plant-schedule-table tbody th {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 2;
+    background: var(--bg-surface);
+    border-bottom: 1px solid var(--border);
+  }
+
+  .plant-schedule-table tbody td {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 5px 10px;
+  }
+
+  .plant-schedule-table tbody td:nth-child(2)::before {
+    content: var(--label-2) ": ";
+    font-weight: 600;
+    color: var(--ink-secondary);
+  }
+
+  .plant-schedule-table tbody td:nth-child(3)::before {
+    content: var(--label-3) ": ";
+    font-weight: 600;
+    color: var(--ink-secondary);
+  }
+
+  .plant-schedule-table tbody td:nth-child(4)::before {
+    content: var(--label-4) ": ";
+    font-weight: 600;
+    color: var(--ink-secondary);
+  }
+
+  .plant-schedule-table tbody td:nth-child(5)::before {
+    content: var(--label-5) ": ";
+    font-weight: 600;
+    color: var(--ink-secondary);
+  }
+
+  .plant-schedule-table tbody td:nth-child(6)::before {
+    content: var(--label-6) ": ";
+    font-weight: 600;
+    color: var(--ink-secondary);
+  }
+
+  .plant-schedule-table tbody td:nth-child(7)::before {
+    content: var(--label-7) ": ";
+    font-weight: 600;
+    color: var(--ink-secondary);
+  }
+}
+
+/* ==========================================================================
+   Annotated 2D Planting Plan Modal & @media print Sheet
+   ========================================================================== */
+
+dialog.gb-dialog-wide {
+  inline-size: min(1040px, calc(100vw - 24px));
+  max-block-size: calc(100dvh - 24px);
+}
+
+.planting-plan-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.planting-plan-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px 18px;
+  overflow-y: auto;
+  background: var(--bg-canvas);
+}
+
+.planting-plan-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: #fcfbf7;
+  color: var(--ink-primary);
+}
+
+.plan-title-block {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding-bottom: 12px;
+  border-bottom: 2px solid var(--ink-primary);
+}
+
+.plan-title-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.plan-eyebrow {
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--accent-hover);
+}
+
+.plan-property-title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 1.25rem;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.plan-address {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--ink-secondary);
+}
+
+.plan-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(120px, auto));
+  gap: 8px 18px;
+  margin: 0;
+}
+
+.plan-meta-grid dt {
+  font-size: 0.625rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-muted);
+}
+
+.plan-meta-grid dd {
+  margin: 0;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.plan-svg-frame {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: #fcfbf7;
+  overflow: hidden;
+}
+
+.plan-svg {
+  display: block;
+  inline-size: 100%;
+  max-block-size: 56dvh;
+  block-size: auto;
+}
+
+.plan-legend-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+}
+
+.plan-key-group,
+.plan-callout-group {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.plan-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.plan-remove-note {
+  color: var(--warn-ink);
+}
+
+@media print {
+  .app-shell,
+  .dialog-print-hide {
+    display: none !important;
+  }
+
+  dialog.gb-dialog-wide[open] {
+    position: static;
+    inline-size: 100%;
+    max-inline-size: 100%;
+    max-block-size: none;
+    border: none;
+    box-shadow: none;
+    margin: 0;
+  }
+
+  dialog.gb-dialog-wide::backdrop {
+    display: none;
+  }
+
+  .planting-plan-scroll {
+    padding: 0;
+    overflow: visible;
+    background: #ffffff;
+  }
+
+  .planting-plan-sheet {
+    border: none;
+    padding: 0;
+    background: #ffffff;
+  }
+
+  .plan-svg {
+    max-block-size: none;
+  }
+
+  .table-wrapper {
+    max-block-size: none;
+    overflow: visible;
   }
 }
 
