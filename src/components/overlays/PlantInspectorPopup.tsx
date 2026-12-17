@@ -1,0 +1,179 @@
+import React, { useId } from 'react';
+import { AlertTriangle, CheckCircle2, Copy, Info, Trash2, X } from 'lucide-react';
+import type {
+  GardenBed,
+  PlacementDiagnostics,
+  PlantPlacement,
+  PlantSpecies,
+  SpacingMode,
+  UnitSystem,
+} from '../../types/domain';
+import { formatLength } from '../../utils/units';
+
+export interface PlantInspectorPopupProps {
+  placement: PlantPlacement;
+  species: PlantSpecies;
+  bed: GardenBed | undefined;
+  diagnostics: PlacementDiagnostics | undefined;
+  units: UnitSystem;
+  onUpdatePlacement: (placementId: string, patch: Partial<PlantPlacement>) => void;
+  onDuplicate: (placementId: string) => void;
+  onDelete: (placementId: string) => void;
+  onClose: () => void;
+}
+
+export const PlantInspectorPopup: React.FC<PlantInspectorPopupProps> = ({
+  placement,
+  species,
+  bed,
+  diagnostics,
+  units,
+  onUpdatePlacement,
+  onDuplicate,
+  onDelete,
+  onClose,
+}) => {
+  const spacingSelectId = useId();
+  const bedDefault = bed?.defaultSpacingMode ?? 'Natural Touch';
+  const selectValue = placement.spacingMode ?? 'inherit';
+  const violations = diagnostics?.violations ?? [];
+  const warningCount = violations.filter((v) => v.severity === 'warning').length;
+
+  return (
+    <aside
+      className="floating-card right-popup"
+      data-hud="inspector-popup"
+      aria-label="Plant Placement inspector"
+    >
+      <div className="popup-head">
+        <div>
+          <h3>{species.commonName}</h3>
+          <p className="micro-caption">
+            <em>{species.botanicalName}</em> ·{' '}
+            <span className="mono-val">{species.code}</span>
+          </p>
+        </div>
+        <button
+          type="button"
+          className="icon-close-btn"
+          aria-label="Close Plant Placement inspector"
+          onClick={onClose}
+        >
+          <X size={15} aria-hidden="true" />
+        </button>
+      </div>
+
+      <div className="metric-grid">
+        <div className="metric-box">
+          <span className="metric-label">Vertical Stratum</span>
+          <span className="metric-value">
+            {species.stratum} · {species.foliage}
+          </span>
+        </div>
+        <div className="metric-box">
+          <span className="metric-label">Mature W × H</span>
+          <span className="metric-value mono-val">
+            {formatLength(species.matureWidthFt, units, 1)} ×{' '}
+            {formatLength(species.matureHeightFt, units, 1)}
+          </span>
+        </div>
+        <div className="metric-box">
+          <span className="metric-label">Year 1 Width</span>
+          <span className="metric-value mono-val">
+            {formatLength(species.yearOneWidthFt, units, 1)}
+          </span>
+        </div>
+        <div className="metric-box">
+          <span className="metric-label">Canopy Sun</span>
+          <span className="metric-value mono-val">
+            {diagnostics
+              ? `${diagnostics.sunExposure.avgHours.toFixed(1)}h · ${diagnostics.sunExposure.primaryBand}`
+              : '—'}
+          </span>
+        </div>
+      </div>
+
+      <div className="control-row">
+        <label className="control-label" htmlFor={spacingSelectId}>
+          Spacing Mode
+        </label>
+        <select
+          id={spacingSelectId}
+          value={selectValue}
+          onChange={(e) => {
+            const val = e.target.value;
+            onUpdatePlacement(placement.id, {
+              spacingMode: val === 'inherit' ? undefined : (val as SpacingMode),
+            });
+          }}
+        >
+          <option value="inherit">Inherit Bed Default ({bedDefault})</option>
+          <option value="Strict">Strict</option>
+          <option value="Natural Touch">Natural Touch</option>
+          <option value="Massing Drift">Massing Drift</option>
+        </select>
+      </div>
+
+      <div className="plant-meta-chips">
+        <span className="snap-chip">
+          Needs {species.sunMinHours}–{species.sunMaxHours}h sun
+        </span>
+        <span className="snap-chip">
+          Zones {species.zoneMin}–{species.zoneMax}
+        </span>
+        <span className="snap-chip">{species.moisture.join('/')}</span>
+      </div>
+
+      <div className="diagnostics-box">
+        <div className="section-head">
+          <span className="section-label">Clearance & Horticultural Checks</span>
+          <span className="mono-val micro-caption">
+            {warningCount === 0 ? 'Clear' : `${warningCount} warning${warningCount === 1 ? '' : 's'}`}
+          </span>
+        </div>
+
+        {violations.length === 0 ? (
+          <div className="drawer-banner info">
+            <CheckCircle2 size={14} aria-hidden="true" />
+            <span>All clearance, sun, moisture, and spacing checks pass.</span>
+          </div>
+        ) : (
+          <ul className="violation-list">
+            {violations.map((v) => (
+              <li
+                key={v.id}
+                className={v.severity === 'warning' ? 'violation-item warn' : 'violation-item info'}
+              >
+                {v.severity === 'warning' ? (
+                  <AlertTriangle size={13} aria-hidden="true" />
+                ) : (
+                  <Info size={13} aria-hidden="true" />
+                )}
+                <span>{v.message}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      <div className="tool-btn-row">
+        <button
+          type="button"
+          className="btn-secondary flex-1"
+          onClick={() => onDuplicate(placement.id)}
+        >
+          <Copy size={13} aria-hidden="true" />
+          <span>Duplicate</span>
+        </button>
+        <button
+          type="button"
+          className="btn-danger-ghost flex-1"
+          onClick={() => onDelete(placement.id)}
+        >
+          <Trash2 size={13} aria-hidden="true" />
+          <span>Remove</span>
+        </button>
+      </div>
+    </aside>
+  );
+};

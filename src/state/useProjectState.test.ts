@@ -397,4 +397,117 @@ describe('sampleSite and useProjectState', () => {
     expect(result.current.selectedBedId).toBeNull();
     expect(result.current.activeScenario.gardenBeds.some((b) => b.id === createdId)).toBe(false);
   });
+
+  it('manages Plant Placements, Custom Plant Species, and Clearance Settings with persistence', async () => {
+    const dbName = `test-state-plants-${Date.now()}`;
+    await clearProjectDb({ dbName });
+    const { result, unmount } = renderHook(() => useProjectState({ dbName, persistDebounceMs: 10 }));
+    await waitFor(() => expect(result.current.isHydrated).toBe(true));
+
+    const firstBed = result.current.activeScenario.gardenBeds[0]!;
+    const secondBed = result.current.activeScenario.gardenBeds[1]!;
+
+    // Add custom PlantSpecies
+    act(() => {
+      result.current.addCustomSpecies({
+        id: 'custom-pawpaw',
+        code: 'PAW',
+        commonName: 'Native Pawpaw',
+        botanicalName: 'Asimina triloba',
+        stratum: 'Tree',
+        foliage: 'Deciduous',
+        matureWidthFt: 18,
+        yearOneWidthFt: 4,
+        matureHeightFt: 24,
+        sunMinHours: 3,
+        sunMaxHours: 7,
+        zoneMin: 5,
+        zoneMax: 9,
+        moisture: ['Medium', 'Wet'],
+        bloomSeason: 'Spring',
+        bloomColor: '#6E2B3E',
+        foliageColor: '#487A40',
+        isCustom: true,
+        notes: 'Custom understory tree.',
+      });
+    });
+
+    expect(result.current.customSpecies).toHaveLength(1);
+
+    // Add, move, update, duplicate, and delete PlantPlacement
+    let createdPlacementId = '';
+    act(() => {
+      createdPlacementId = result.current.addPlantPlacement({
+        bedId: firstBed.id,
+        speciesId: 'coneflower',
+        x: 48,
+        y: 72,
+      });
+    });
+
+    expect(result.current.selectedPlacementId).toBe(createdPlacementId);
+    expect(
+      result.current.activeScenario.plantPlacements.some((p) => p.id === createdPlacementId),
+    ).toBe(true);
+
+    // Move inside secondBed -> updates bedId automatically; move outside all beds -> retains bedId for out-of-bed warning
+    act(() => {
+      result.current.movePlantPlacement(createdPlacementId, { x: 14, y: 80 });
+    });
+    expect(
+      result.current.activeScenario.plantPlacements.find((p) => p.id === createdPlacementId)?.bedId,
+    ).toBe(secondBed.id);
+
+    act(() => {
+      result.current.movePlantPlacement(createdPlacementId, { x: 40, y: 100 });
+    });
+    expect(
+      result.current.activeScenario.plantPlacements.find((p) => p.id === createdPlacementId)?.bedId,
+    ).toBe(secondBed.id);
+
+    // Update SpacingMode & Duplicate
+    let dupId = '';
+    act(() => {
+      result.current.updatePlantPlacement(createdPlacementId, { spacingMode: 'Strict' });
+      dupId = result.current.duplicatePlantPlacement(createdPlacementId) ?? '';
+    });
+
+    expect(dupId).toBeTruthy();
+    expect(dupId).not.toBe(createdPlacementId);
+    expect(result.current.selectedPlacementId).toBe(dupId);
+
+    // Update ClearanceSettings
+    act(() => {
+      result.current.setClearanceSettings({
+        foundationBufferFt: 2.0,
+        hardscapeBufferFt: 0.5,
+        lotLineBufferFt: 1.0,
+      });
+    });
+
+    await waitFor(async () => {
+      const saved = await loadProjectRecord({ dbName });
+      expect(saved?.customSpecies).toHaveLength(1);
+      expect(saved?.settings.clearanceSettings?.foundationBufferFt).toBe(2.0);
+    });
+
+    // Delete duplicate and verify persistence hydration on remount
+    act(() => {
+      result.current.deletePlantPlacement(dupId);
+    });
+    expect(
+      result.current.activeScenario.plantPlacements.some((p) => p.id === dupId),
+    ).toBe(false);
+
+    unmount();
+
+    const remount = renderHook(() => useProjectState({ dbName, persistDebounceMs: 10 }));
+    await waitFor(() => expect(remount.result.current.isHydrated).toBe(true));
+    expect(remount.result.current.customSpecies).toHaveLength(1);
+    expect(remount.result.current.clearanceSettings).toEqual({
+      foundationBufferFt: 2.0,
+      hardscapeBufferFt: 0.5,
+      lotLineBufferFt: 1.0,
+    });
+  });
 });

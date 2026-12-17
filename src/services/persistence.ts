@@ -1,6 +1,7 @@
 import type {
   ClearanceSettings,
   DesignScenario,
+  PlantSpecies,
   SiteBase,
   UnitSystem,
   WorkflowTab,
@@ -28,6 +29,7 @@ export interface PersistedProjectRecord {
   site: SiteBase;
   scenarios: DesignScenario[];
   activeScenarioId: string;
+  customSpecies?: PlantSpecies[];
   settings: PersistedProjectSettings;
 }
 

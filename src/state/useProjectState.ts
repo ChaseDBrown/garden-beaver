@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { STARTER_PLANT_CATALOG } from '../data/plantCatalog';
 import { DEFAULT_CLEARANCE_SETTINGS, INITIAL_SCENARIOS, INITIAL_SITE_BASE } from '../data/sampleSite';
+import { findContainingBed } from '../engine/placementEngine';
 import {
   DEFAULT_DB_NAME,
   loadProjectRecord,
@@ -13,6 +15,8 @@ import type {
   DesignScenario,
   FeatureStatus,
   GardenBed,
+  PlantPlacement,
+  PlantSpecies,
   Point,
   PropertySurvey,
   SiteBase,
@@ -26,6 +30,7 @@ export interface ProjectState {
   site: SiteBase;
   scenarios: DesignScenario[];
   activeScenarioId: string;
+  customSpecies: PlantSpecies[];
   units: UnitSystem;
   activeTab: WorkflowTab;
   siteReviewComplete: boolean;
@@ -34,6 +39,7 @@ export interface ProjectState {
   canvasTool: CanvasTool;
   clearanceSettings: ClearanceSettings;
   selectedBedId: string | null;
+  selectedPlacementId: string | null;
   draftPoints: Point[];
 }
 
@@ -73,7 +79,15 @@ export type ProjectAction =
   | { type: 'INSERT_BED_VERTEX'; bedId: string; afterIndex: number; point: Point }
   | { type: 'DELETE_BED_VERTEX'; bedId: string; index: number }
   | { type: 'MOVE_BED_CUTOUT_VERTEX'; bedId: string; cutoutIndex: number; vertexIndex: number; point: Point }
-  | { type: 'DELETE_BED_CUTOUT'; bedId: string; cutoutIndex: number };
+  | { type: 'DELETE_BED_CUTOUT'; bedId: string; cutoutIndex: number }
+  | { type: 'ADD_CUSTOM_SPECIES'; species: PlantSpecies }
+  | { type: 'SELECT_PLACEMENT'; placementId: string | null }
+  | { type: 'ADD_PLANT_PLACEMENT'; placement: PlantPlacement }
+  | { type: 'MOVE_PLANT_PLACEMENT'; placementId: string; point: Point }
+  | { type: 'UPDATE_PLANT_PLACEMENT'; placementId: string; patch: Partial<PlantPlacement> }
+  | { type: 'DUPLICATE_PLANT_PLACEMENT'; sourcePlacementId: string; newId: string }
+  | { type: 'DELETE_PLANT_PLACEMENT'; placementId: string }
+  | { type: 'SET_CLEARANCE_SETTINGS'; settings: ClearanceSettings };
 
 export interface UseProjectStateOptions {
   dbName?: string;
@@ -169,6 +183,7 @@ export function createInitialProjectState(): ProjectState {
     site: INITIAL_SITE_BASE,
     scenarios: INITIAL_SCENARIOS,
     activeScenarioId: INITIAL_SCENARIOS[0]!.id,
+    customSpecies: [],
     units: 'imperial',
     activeTab: 'sun-beds',
     siteReviewComplete: true,
@@ -177,6 +192,7 @@ export function createInitialProjectState(): ProjectState {
     canvasTool: 'select',
     clearanceSettings: DEFAULT_CLEARANCE_SETTINGS,
     selectedBedId: null,
+    selectedPlacementId: null,
     draftPoints: [],
   };
 }
@@ -190,6 +206,7 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
         ...state,
         activeScenarioId: action.scenarioId,
         selectedBedId: null,
+        selectedPlacementId: null,
         draftPoints: [],
         canvasTool:
           state.canvasTool === 'pan' || state.canvasTool === 'sun-brush'
@@ -214,6 +231,7 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
         scenarios: [...state.scenarios, created],
         activeScenarioId: created.id,
         selectedBedId: null,
+        selectedPlacementId: null,
         draftPoints: [],
       };
     }
@@ -230,6 +248,7 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
         scenarios: [...state.scenarios, duplicated],
         activeScenarioId: duplicated.id,
         selectedBedId: null,
+        selectedPlacementId: null,
         draftPoints: [],
       };
     }
@@ -257,6 +276,7 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
         scenarios: remaining,
         activeScenarioId: nextActive,
         selectedBedId: null,
+        selectedPlacementId: null,
         draftPoints: [],
       };
     }
@@ -321,6 +341,7 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
         ...state,
         activeTab: action.tab,
         selectedBedId: null,
+        selectedPlacementId: null,
         draftPoints: [],
         canvasTool:
           state.canvasTool === 'pan' || state.canvasTool === 'sun-brush'
@@ -350,6 +371,7 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
         site: record.site,
         scenarios: validScenarios,
         activeScenarioId: activeExists ? record.activeScenarioId : validScenarios[0]!.id,
+        customSpecies: record.customSpecies ?? [],
         units: record.settings.units,
         activeTab: record.settings.activeTab,
         siteReviewComplete: record.settings.siteReviewComplete,
@@ -357,6 +379,7 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
         gridStepFt: record.settings.gridStepFt,
         clearanceSettings: record.settings.clearanceSettings ?? DEFAULT_CLEARANCE_SETTINGS,
         selectedBedId: null,
+        selectedPlacementId: null,
         draftPoints: [],
       };
     }
@@ -526,6 +549,86 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
           cutouts: bed.cutouts.filter((_, idx) => idx !== action.cutoutIndex),
         })),
       );
+    case 'ADD_CUSTOM_SPECIES':
+      return {
+        ...state,
+        customSpecies: [...state.customSpecies, action.species],
+      };
+    case 'SELECT_PLACEMENT':
+      return {
+        ...state,
+        selectedPlacementId: action.placementId,
+      };
+    case 'ADD_PLANT_PLACEMENT':
+      return {
+        ...updateActiveScenario(state, (sc) => ({
+          ...sc,
+          plantPlacements: [...sc.plantPlacements, action.placement],
+        })),
+        selectedPlacementId: action.placement.id,
+      };
+    case 'MOVE_PLANT_PLACEMENT':
+      return updateActiveScenario(state, (sc) => {
+        const containingBed = findContainingBed(action.point, sc.gardenBeds);
+        return {
+          ...sc,
+          plantPlacements: sc.plantPlacements.map((p) =>
+            p.id === action.placementId
+              ? {
+                  ...p,
+                  x: action.point.x,
+                  y: action.point.y,
+                  bedId: containingBed ? containingBed.id : p.bedId,
+                }
+              : p,
+          ),
+        };
+      });
+    case 'UPDATE_PLANT_PLACEMENT':
+      return updateActiveScenario(state, (sc) => ({
+        ...sc,
+        plantPlacements: sc.plantPlacements.map((p) =>
+          p.id === action.placementId ? { ...p, ...action.patch } : p,
+        ),
+      }));
+    case 'DUPLICATE_PLANT_PLACEMENT': {
+      const active = state.scenarios.find((s) => s.id === state.activeScenarioId);
+      const source = active?.plantPlacements.find((p) => p.id === action.sourcePlacementId);
+      if (!source) return state;
+      const offsetPt = {
+        x: Math.min(state.site.lotWidthFt - 1, source.x + 1.5),
+        y: Math.min(state.site.lotHeightFt - 1, source.y + 1.5),
+      };
+      const containingBed = active ? findContainingBed(offsetPt, active.gardenBeds) : undefined;
+      const duplicated: PlantPlacement = {
+        ...source,
+        id: action.newId,
+        x: offsetPt.x,
+        y: offsetPt.y,
+        bedId: containingBed ? containingBed.id : source.bedId,
+      };
+      return {
+        ...updateActiveScenario(state, (sc) => ({
+          ...sc,
+          plantPlacements: [...sc.plantPlacements, duplicated],
+        })),
+        selectedPlacementId: duplicated.id,
+      };
+    }
+    case 'DELETE_PLANT_PLACEMENT':
+      return {
+        ...updateActiveScenario(state, (sc) => ({
+          ...sc,
+          plantPlacements: sc.plantPlacements.filter((p) => p.id !== action.placementId),
+        })),
+        selectedPlacementId:
+          state.selectedPlacementId === action.placementId ? null : state.selectedPlacementId,
+      };
+    case 'SET_CLEARANCE_SETTINGS':
+      return {
+        ...state,
+        clearanceSettings: action.settings,
+      };
     default:
       return state;
   }
@@ -588,6 +691,7 @@ export function useProjectState(options: UseProjectStateOptions = {}) {
           site: s.site,
           scenarios: s.scenarios,
           activeScenarioId: s.activeScenarioId,
+          customSpecies: s.customSpecies,
           settings: {
             units: s.units,
             activeTab: s.activeTab,
@@ -615,6 +719,16 @@ export function useProjectState(options: UseProjectStateOptions = {}) {
   const selectedBed = useMemo(
     () => activeScenario.gardenBeds.find((b) => b.id === state.selectedBedId) ?? null,
     [activeScenario.gardenBeds, state.selectedBedId],
+  );
+
+  const allSpecies = useMemo(
+    () => [...STARTER_PLANT_CATALOG, ...state.customSpecies],
+    [state.customSpecies],
+  );
+
+  const selectedPlacement = useMemo(
+    () => activeScenario.plantPlacements.find((p) => p.id === state.selectedPlacementId) ?? null,
+    [activeScenario.plantPlacements, state.selectedPlacementId],
   );
 
   const selectScenario = useCallback(
@@ -758,11 +872,56 @@ export function useProjectState(options: UseProjectStateOptions = {}) {
     [dispatch],
   );
 
+  const addCustomSpecies = useCallback(
+    (species: PlantSpecies) => dispatch({ type: 'ADD_CUSTOM_SPECIES', species }),
+    [dispatch],
+  );
+  const selectPlacement = useCallback(
+    (placementId: string | null) => dispatch({ type: 'SELECT_PLACEMENT', placementId }),
+    [dispatch],
+  );
+  const addPlantPlacement = useCallback(
+    (input: Omit<PlantPlacement, 'id'>) => {
+      const id = generateId('plant');
+      dispatch({ type: 'ADD_PLANT_PLACEMENT', placement: { ...input, id } });
+      return id;
+    },
+    [dispatch],
+  );
+  const movePlantPlacement = useCallback(
+    (placementId: string, point: Point) =>
+      dispatch({ type: 'MOVE_PLANT_PLACEMENT', placementId, point }),
+    [dispatch],
+  );
+  const updatePlantPlacement = useCallback(
+    (placementId: string, patch: Partial<PlantPlacement>) =>
+      dispatch({ type: 'UPDATE_PLANT_PLACEMENT', placementId, patch }),
+    [dispatch],
+  );
+  const duplicatePlantPlacement = useCallback(
+    (sourcePlacementId: string) => {
+      const newId = generateId('plant');
+      dispatch({ type: 'DUPLICATE_PLANT_PLACEMENT', sourcePlacementId, newId });
+      return newId;
+    },
+    [dispatch],
+  );
+  const deletePlantPlacement = useCallback(
+    (placementId: string) => dispatch({ type: 'DELETE_PLANT_PLACEMENT', placementId }),
+    [dispatch],
+  );
+  const setClearanceSettings = useCallback(
+    (settings: ClearanceSettings) => dispatch({ type: 'SET_CLEARANCE_SETTINGS', settings }),
+    [dispatch],
+  );
+
   return {
     ...state,
     isHydrated,
     activeScenario,
     selectedBed,
+    allSpecies,
+    selectedPlacement,
     selectScenario,
     createScenario,
     duplicateScenario,
@@ -798,5 +957,13 @@ export function useProjectState(options: UseProjectStateOptions = {}) {
     deleteBedVertex,
     moveBedCutoutVertex,
     deleteBedCutout,
+    addCustomSpecies,
+    selectPlacement,
+    addPlantPlacement,
+    movePlantPlacement,
+    updatePlantPlacement,
+    duplicatePlantPlacement,
+    deletePlantPlacement,
+    setClearanceSettings,
   };
 }
