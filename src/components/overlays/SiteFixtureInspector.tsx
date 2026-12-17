@@ -1,5 +1,5 @@
 import React, { useId } from 'react';
-import { Building2, Trash2, Trees, X } from 'lucide-react';
+import { Building2, Trash2, Trees, TrendingDown, X } from 'lucide-react';
 import {
   BOTANICAL_ATLAS_THEME,
   getObstacleFill,
@@ -12,9 +12,13 @@ import type {
   Obstacle,
   ObstacleKind,
   SelectedSiteItem,
+  SlopeDrainage,
+  SlopeZone,
+  Steepness,
   UnitSystem,
   VerticalStratum,
 } from '../../types/domain';
+import { normalizeDegrees } from '../../utils/exif';
 import { formatLength } from '../../utils/units';
 
 const STRUCTURE_SWATCHES = [
@@ -39,13 +43,24 @@ export interface SiteFixtureInspectorProps {
   selectedItem: SelectedSiteItem;
   obstacles: readonly Obstacle[];
   existingFeatures: readonly ExistingFeature[];
+  slopeZones?: readonly SlopeZone[];
   units: UnitSystem;
   hasChipBar?: boolean;
   onUpdateObstacle: (obstacleId: string, patch: Partial<Obstacle>) => void;
   onDeleteObstacle: (obstacleId: string) => void;
   onUpdateExisting: (featureId: string, patch: Partial<ExistingFeature>) => void;
   onDeleteExisting: (featureId: string) => void;
+  onUpdateSlopeZone?: (zoneId: string, patch: Partial<SlopeZone>) => void;
+  onDeleteSlopeZone?: (zoneId: string) => void;
   onClose: () => void;
+}
+
+const COMPASS_DIRECTIONS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'] as const;
+
+function formatFlowCompassLabel(angleDeg: number): string {
+  const normalized = normalizeDegrees(angleDeg);
+  const idx = Math.round(normalized / 45) % COMPASS_DIRECTIONS.length;
+  return `${Math.round(normalized)}° · ${COMPASS_DIRECTIONS[idx] ?? 'N'}`;
 }
 
 function stratumToKind(stratum: VerticalStratum): ExistingFeatureKind {
@@ -64,12 +79,15 @@ export const SiteFixtureInspector: React.FC<SiteFixtureInspectorProps> = ({
   selectedItem,
   obstacles,
   existingFeatures,
+  slopeZones = [],
   units,
   hasChipBar = false,
   onUpdateObstacle,
   onDeleteObstacle,
   onUpdateExisting,
   onDeleteExisting,
+  onUpdateSlopeZone,
+  onDeleteSlopeZone,
   onClose,
 }) => {
   const idPrefix = useId();
@@ -254,6 +272,137 @@ export const SiteFixtureInspector: React.FC<SiteFixtureInspectorProps> = ({
           >
             <Trash2 size={13} aria-hidden="true" />
             <span>Delete Fixture</span>
+          </button>
+        </footer>
+      </aside>
+    );
+  }
+
+  if (selectedItem.kind === 'slope-zone') {
+    const zone = slopeZones.find((z) => z.id === selectedItem.id);
+    if (!zone) return null;
+
+    const normalizedFlow = Math.round(normalizeDegrees(zone.flowAngleDeg));
+
+    return (
+      <aside
+        className={popupClass}
+        data-hud="inspector-popup"
+        aria-label={`Edit Slope Zone: ${zone.name}`}
+      >
+        <header className="popup-head">
+          <div className="inspector-heading-group">
+            <TrendingDown size={15} aria-hidden="true" />
+            <h3>Edit Slope Zone</h3>
+          </div>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={onClose}
+            aria-label="Close fixture inspector"
+          >
+            <X size={15} aria-hidden="true" />
+          </button>
+        </header>
+
+        <p className="micro-caption">
+          Drag corner handles to reshape, click <strong>(+)</strong> midpoints to insert vertices, or
+          press Delete / right-click a vertex to remove.
+        </p>
+
+        <div className="control-row">
+          <label htmlFor={`${idPrefix}-sz-name`} className="control-label">
+            Zone Name
+          </label>
+          <input
+            id={`${idPrefix}-sz-name`}
+            type="text"
+            value={zone.name}
+            onChange={(e) => onUpdateSlopeZone?.(zone.id, { name: e.target.value })}
+          />
+        </div>
+
+        <div className="inline-inputs">
+          <div className="control-row">
+            <label htmlFor={`${idPrefix}-sz-steepness`} className="control-label">
+              Steepness
+            </label>
+            <select
+              id={`${idPrefix}-sz-steepness`}
+              value={zone.steepness}
+              onChange={(e) =>
+                onUpdateSlopeZone?.(zone.id, { steepness: e.target.value as Steepness })
+              }
+            >
+              <option value="Flat">Flat</option>
+              <option value="Gentle">Gentle</option>
+              <option value="Moderate">Moderate</option>
+              <option value="Steep">Steep</option>
+            </select>
+          </div>
+
+          <div className="control-row">
+            <label htmlFor={`${idPrefix}-sz-drainage`} className="control-label">
+              Drainage
+            </label>
+            <select
+              id={`${idPrefix}-sz-drainage`}
+              value={zone.drainage}
+              onChange={(e) =>
+                onUpdateSlopeZone?.(zone.id, { drainage: e.target.value as SlopeDrainage })
+              }
+            >
+              <option value="Dry">Dry</option>
+              <option value="Average">Average</option>
+              <option value="Wet">Wet</option>
+            </select>
+          </div>
+        </div>
+
+        <div className="control-row">
+          <div className="control-label-row">
+            <label htmlFor={`${idPrefix}-sz-flow`} className="control-label">
+              Downslope Direction
+            </label>
+            <span className="mono-val control-val">
+              {formatFlowCompassLabel(normalizedFlow)}
+            </span>
+          </div>
+          <input
+            id={`${idPrefix}-sz-flow`}
+            type="range"
+            min={0}
+            max={359}
+            step={1}
+            value={normalizedFlow}
+            onChange={(e) =>
+              onUpdateSlopeZone?.(zone.id, { flowAngleDeg: Number.parseInt(e.target.value, 10) })
+            }
+          />
+        </div>
+
+        <div className="notes-field">
+          <label htmlFor={`${idPrefix}-sz-notes`} className="section-label">
+            Notes
+          </label>
+          <textarea
+            id={`${idPrefix}-sz-notes`}
+            className="hud-textarea"
+            rows={3}
+            placeholder="Add grade, runoff, or drainage observations…"
+            value={zone.notes}
+            onChange={(e) => onUpdateSlopeZone?.(zone.id, { notes: e.target.value })}
+          />
+        </div>
+
+        <footer className="inspector-footer">
+          <button
+            type="button"
+            className="hud-btn danger"
+            onClick={() => onDeleteSlopeZone?.(zone.id)}
+          >
+            <Trash2 size={13} aria-hidden="true" />
+            <span>Delete Slope Zone</span>
           </button>
         </footer>
       </aside>

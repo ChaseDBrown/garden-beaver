@@ -17,6 +17,7 @@ import {
   Sun,
   TreePine,
   Trees,
+  TrendingDown,
   X,
 } from 'lucide-react';
 import type { CanvasTool, UnitSystem, WorkflowTab } from '../../types/domain';
@@ -103,6 +104,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   const isDrawingBed =
     activeTab === 'sun-beds' && (canvasTool === 'draw-bed' || canvasTool === 'draw-cutout');
   const isDrawingObstacle = activeTab === 'site-review' && canvasTool === 'draw-obstacle';
+  const isDrawingSlopeZone = activeTab === 'site-review' && canvasTool === 'draw-slope-zone';
   const isAddingExisting = activeTab === 'site-review' && canvasTool === 'add-existing';
 
   return (
@@ -133,6 +135,25 @@ export const BottomDock: React.FC<BottomDockProps> = ({
       {isDrawingObstacle && (
         <div className="floating-chip-bar accent">
           <span>Click canvas to trace structure ({draftPointsCount} placed)</span>
+          <button
+            type="button"
+            className="btn-primary"
+            disabled={draftPointsCount < 3}
+            onClick={onFinishDraft}
+          >
+            <Check size={13} aria-hidden="true" />
+            <span>Finish</span>
+          </button>
+          <button type="button" className="btn-ghost" onClick={onCancelDraft}>
+            <X size={13} aria-hidden="true" />
+            <span>Cancel</span>
+          </button>
+        </div>
+      )}
+
+      {isDrawingSlopeZone && (
+        <div className="floating-chip-bar accent">
+          <span>Click canvas to trace Slope Zone ({draftPointsCount} placed)</span>
           <button
             type="button"
             className="btn-primary"
@@ -249,6 +270,19 @@ export const BottomDock: React.FC<BottomDockProps> = ({
             >
               <Trees size={14} aria-hidden="true" />
               <span>+ Existing Plant</span>
+            </button>
+            <button
+              type="button"
+              className="dock-btn primary"
+              aria-label="Add Slope Zone"
+              aria-pressed={canvasTool === 'draw-slope-zone'}
+              title="Draw a Slope Zone"
+              onClick={() =>
+                onSetCanvasTool(canvasTool === 'draw-slope-zone' ? 'select' : 'draw-slope-zone')
+              }
+            >
+              <TrendingDown size={14} aria-hidden="true" />
+              <span>+ Slope</span>
             </button>
             {onToggleCalibrationRuler && (
               <button

@@ -3,6 +3,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { INITIAL_SCENARIOS, INITIAL_SITE_BASE } from '../data/sampleSite';
 import { clearProjectDb, loadProjectRecord, saveProjectRecord } from '../services/persistence';
+import { exportProjectArchiveBytes, importProjectArchiveBytes } from '../services/projectArchive';
 import type { Obstacle, SitePhoto } from '../types/domain';
 import { createInitialProjectState, projectReducer, useProjectState } from './useProjectState';
 
@@ -860,5 +861,156 @@ describe('sampleSite and useProjectState', () => {
     state = projectReducer(state, { type: 'SET_CANVAS_TOOL', tool: 'pan' });
     state = projectReducer(state, { type: 'SET_ACTIVE_TAB', tab: 'planting' });
     expect(state.canvasTool).toBe('pan');
+  });
+
+  it('creates a blank Site Base with empty fixtures and round-trips through .gardenbeaver archive', async () => {
+    let state = createInitialProjectState();
+    state = projectReducer(state, { type: 'SET_UNITS', units: 'metric' });
+    state = projectReducer(state, { type: 'TOGGLE_SNAP_TO_GRID' }); // false
+    state = projectReducer(state, {
+      type: 'ADD_CUSTOM_SPECIES',
+      species: {
+        id: 'custom-test',
+        code: 'CST',
+        commonName: 'Custom Test',
+        botanicalName: 'Testus customus',
+        stratum: 'Perennial',
+        foliage: 'Deciduous',
+        matureWidthFt: 2,
+        yearOneWidthFt: 1,
+        matureHeightFt: 2,
+        sunMinHours: 4,
+        sunMaxHours: 8,
+        zoneMin: 5,
+        zoneMax: 9,
+        moisture: ['Medium'],
+        bloomSeason: 'Summer',
+        bloomColor: '#ffffff',
+        foliageColor: '#3f7349',
+        isCustom: true,
+        notes: '',
+      },
+    });
+    state = projectReducer(state, { type: 'SELECT_BED', bedId: INITIAL_SCENARIOS[0]!.gardenBeds[0]!.id });
+
+    state = projectReducer(state, { type: 'CREATE_BLANK_SITE' });
+
+    expect(state.site.propertyName).toBe('Untitled Site');
+    expect(state.site.obstacles).toEqual([]);
+    expect(state.site.existingFeatures).toEqual([]);
+    expect(state.site.slopeZones).toEqual([]);
+    expect(state.site.sitePhotos).toEqual([]);
+    expect(state.site.propertySurvey).toBeUndefined();
+    expect(state.site.lotBoundary.length).toBeGreaterThanOrEqual(3);
+    expect(state.scenarios).toHaveLength(1);
+    expect(state.scenarios[0]!.name).toBe('Primary Scenario');
+    expect(state.scenarios[0]!.gardenBeds).toEqual([]);
+    expect(state.scenarios[0]!.plantPlacements).toEqual([]);
+    expect(state.scenarios[0]!.sunOverrides).toEqual([]);
+    expect(state.activeScenarioId).toBe(state.scenarios[0]!.id);
+    expect(state.customSpecies).toEqual([]);
+    expect(state.activeTab).toBe('site-review');
+    expect(state.siteReviewComplete).toBe(false);
+    expect(state.selectedBedId).toBeNull();
+    expect(state.selectedPlacementId).toBeNull();
+    expect(state.selectedSiteItem).toBeNull();
+    expect(state.draftPoints).toEqual([]);
+    expect(state.units).toBe('metric');
+    expect(state.snapToGrid).toBe(false);
+    expect(state.gridStepFt).toBe(1);
+
+    const dbName = `test-blank-archive-${Date.now()}`;
+    const bytes = await exportProjectArchiveBytes(
+      {
+        site: state.site,
+        scenarios: state.scenarios,
+        activeScenarioId: state.activeScenarioId,
+        customSpecies: state.customSpecies,
+        settings: {
+          units: state.units,
+          activeTab: state.activeTab,
+          siteReviewComplete: state.siteReviewComplete,
+          snapToGrid: state.snapToGrid,
+          gridStepFt: state.gridStepFt,
+          clearanceSettings: state.clearanceSettings,
+        },
+      },
+      { dbName },
+    );
+    const imported = await importProjectArchiveBytes(bytes, { dbName });
+    expect(imported.record.site.propertyName).toBe('Untitled Site');
+    expect(imported.record.site.slopeZones).toEqual([]);
+    expect(imported.record.scenarios).toHaveLength(1);
+    await clearProjectDb({ dbName });
+  });
+
+  it('draws, updates, reshapes vertices, and deletes Slope Zones in Site Review', () => {
+    let state = createInitialProjectState();
+    state = projectReducer(state, { type: 'SET_ACTIVE_TAB', tab: 'site-review' });
+    state = projectReducer(state, { type: 'SET_CANVAS_TOOL', tool: 'draw-slope-zone' });
+    expect(state.selectedSiteItem).toBeNull();
+
+    state = projectReducer(state, { type: 'ADD_DRAFT_POINT', point: { x: 10, y: 10 } });
+    state = projectReducer(state, { type: 'ADD_DRAFT_POINT', point: { x: 25, y: 10 } });
+    state = projectReducer(state, { type: 'ADD_DRAFT_POINT', point: { x: 25, y: 25 } });
+    state = projectReducer(state, { type: 'FINISH_DRAFT' });
+
+    expect(state.canvasTool).toBe('select');
+    expect(state.site.slopeZones).toHaveLength(INITIAL_SITE_BASE.slopeZones.length + 1);
+    const added = state.site.slopeZones[state.site.slopeZones.length - 1]!;
+    expect(added.name).toBe(`Slope Zone ${INITIAL_SITE_BASE.slopeZones.length + 1}`);
+    expect(added.steepness).toBe('Gentle');
+    expect(added.drainage).toBe('Average');
+    expect(state.selectedSiteItem).toEqual({ kind: 'slope-zone', id: added.id });
+
+    // Update properties
+    state = projectReducer(state, {
+      type: 'UPDATE_SLOPE_ZONE',
+      zoneId: added.id,
+      patch: { name: 'South Berm', steepness: 'Steep', drainage: 'Dry', flowAngleDeg: 135, notes: 'Sandy soil' },
+    });
+    const updated = state.site.slopeZones.find((z) => z.id === added.id)!;
+    expect(updated.name).toBe('South Berm');
+    expect(updated.steepness).toBe('Steep');
+    expect(updated.drainage).toBe('Dry');
+    expect(updated.flowAngleDeg).toBe(135);
+    expect(updated.notes).toBe('Sandy soil');
+
+    // Move, insert, and delete vertices (enforcing >= 3 vertices)
+    state = projectReducer(state, {
+      type: 'MOVE_SLOPE_ZONE_VERTEX',
+      zoneId: added.id,
+      index: 1,
+      point: { x: 30, y: 12 },
+    });
+    expect(state.site.slopeZones.find((z) => z.id === added.id)!.points[1]).toEqual({ x: 30, y: 12 });
+
+    state = projectReducer(state, {
+      type: 'INSERT_SLOPE_ZONE_VERTEX',
+      zoneId: added.id,
+      afterIndex: 1,
+      point: { x: 28, y: 18 },
+    });
+    expect(state.site.slopeZones.find((z) => z.id === added.id)!.points).toHaveLength(4);
+
+    state = projectReducer(state, {
+      type: 'DELETE_SLOPE_ZONE_VERTEX',
+      zoneId: added.id,
+      index: 2,
+    });
+    expect(state.site.slopeZones.find((z) => z.id === added.id)!.points).toHaveLength(3);
+
+    // Minimum 3 vertices guard
+    state = projectReducer(state, {
+      type: 'DELETE_SLOPE_ZONE_VERTEX',
+      zoneId: added.id,
+      index: 0,
+    });
+    expect(state.site.slopeZones.find((z) => z.id === added.id)!.points).toHaveLength(3);
+
+    // Delete Slope Zone clears selectedSiteItem
+    state = projectReducer(state, { type: 'DELETE_SLOPE_ZONE', zoneId: added.id });
+    expect(state.site.slopeZones.some((z) => z.id === added.id)).toBe(false);
+    expect(state.selectedSiteItem).toBeNull();
   });
 });

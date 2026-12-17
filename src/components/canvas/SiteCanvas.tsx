@@ -27,7 +27,7 @@ import { FixturesLayer } from './FixturesLayer';
 import { GridAndSurveyLayer } from './GridAndSurveyLayer';
 import { type CanopyViewMode, PlacementsLayer } from './PlacementsLayer';
 import { SitePhotosLayer } from './SitePhotosLayer';
-import { SlopeZonesLayer } from './SlopeZonesLayer';
+import { SlopeZoneHandlesLayer, SlopeZonesLayer } from './SlopeZonesLayer';
 import { SunMapLayer } from './SunMapLayer';
 
 export interface SiteCanvasProps {
@@ -54,6 +54,9 @@ export interface SiteCanvasProps {
   onDeleteObstacleVertex?: (obstacleId: string, index: number) => void;
   onMoveExistingFeature?: (featureId: string, pt: Point) => void;
   onAddExistingFeatureAt?: (pt: Point) => void;
+  onMoveSlopeZoneVertex?: (zoneId: string, index: number, pt: Point) => void;
+  onInsertSlopeZoneVertex?: (zoneId: string, afterIndex: number, pt: Point) => void;
+  onDeleteSlopeZoneVertex?: (zoneId: string, index: number) => void;
   selectedBedId: string | null;
   activeVertexIndex: number | null;
   draftPoints: readonly Point[];
@@ -102,6 +105,7 @@ type DragState =
   | { type: 'calibration-point'; which: 'p1' | 'p2' }
   | { type: 'lot-vertex'; index: number }
   | { type: 'obs-vertex'; obstacleId: string; index: number }
+  | { type: 'slope-vertex'; zoneId: string; index: number }
   | { type: 'existing-feature'; featureId: string }
   | {
       type: 'bed-vertex';
@@ -142,6 +146,9 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
   onDeleteObstacleVertex,
   onMoveExistingFeature,
   onAddExistingFeatureAt,
+  onMoveSlopeZoneVertex,
+  onInsertSlopeZoneVertex,
+  onDeleteSlopeZoneVertex,
   selectedBedId,
   activeVertexIndex,
   draftPoints,
@@ -201,6 +208,7 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
           canvasTool === 'draw-bed' ||
           canvasTool === 'draw-cutout' ||
           canvasTool === 'draw-obstacle' ||
+          canvasTool === 'draw-slope-zone' ||
           canvasTool === 'add-existing'
         ) {
           onCancelDraft();
@@ -248,7 +256,8 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
     const isDrawingPolygon =
       (activeTab === 'sun-beds' &&
         (canvasTool === 'draw-bed' || canvasTool === 'draw-cutout')) ||
-      (activeTab === 'site-review' && canvasTool === 'draw-obstacle');
+      (activeTab === 'site-review' &&
+        (canvasTool === 'draw-obstacle' || canvasTool === 'draw-slope-zone'));
 
     if (isDrawingPolygon) {
       const rawWorld = viewport.clientToWorldPoint(e.clientX, e.clientY);
@@ -373,6 +382,9 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
     } else if (drag?.type === 'obs-vertex') {
       const vertexPt = snapPoint(rawWorld, snapToGrid, fineSnapStepFt);
       onMoveObstacleVertex?.(drag.obstacleId, drag.index, vertexPt);
+    } else if (drag?.type === 'slope-vertex') {
+      const vertexPt = snapPoint(rawWorld, snapToGrid, fineSnapStepFt);
+      onMoveSlopeZoneVertex?.(drag.zoneId, drag.index, vertexPt);
     } else if (drag?.type === 'existing-feature') {
       const featPt = snapPoint(rawWorld, snapToGrid, fineSnapStepFt);
       onMoveExistingFeature?.(drag.featureId, clampToLot(featPt));
@@ -445,6 +457,11 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
     setDrag({ type: 'obs-vertex', obstacleId, index });
   };
 
+  const startSlopeZoneVertexDrag = (zoneId: string, index: number, e: React.PointerEvent) => {
+    svgRef.current?.setPointerCapture?.(e.pointerId);
+    setDrag({ type: 'slope-vertex', zoneId, index });
+  };
+
   const startExistingFeatureDrag = (featureId: string, e: React.PointerEvent) => {
     svgRef.current?.setPointerCapture?.(e.pointerId);
     setDrag({ type: 'existing-feature', featureId });
@@ -463,6 +480,11 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
 
   const selectedBed =
     activeScenario.gardenBeds.find((b) => b.id === selectedBedId) ?? null;
+  const siteFixturesInteractive = activeTab === 'site-review' && canvasTool === 'select';
+  const selectedSlopeZone =
+    selectedSiteItem?.kind === 'slope-zone'
+      ? (site.slopeZones.find((z) => z.id === selectedSiteItem.id) ?? null)
+      : null;
 
   const isPanning = drag?.type === 'pan';
   const svgClasses = [
@@ -528,7 +550,12 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
 
         {((activeTab === 'sun-beds' && showSlopeZones) ||
           (activeTab === 'site-review' && surveyComparisonMode !== 'original-survey')) && (
-          <SlopeZonesLayer slopeZones={site.slopeZones} />
+          <SlopeZonesLayer
+            slopeZones={site.slopeZones}
+            interactive={siteFixturesInteractive}
+            selectedSlopeZoneId={selectedSlopeZone?.id ?? null}
+            onSelectSlopeZone={(id) => handleSelectSiteItem({ kind: 'slope-zone', id })}
+          />
         )}
 
         <BedsLayer
@@ -607,11 +634,26 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
           onDeleteBedCutout={onDeleteBedCutout}
         />
 
-        {/* Draft Obstacle Preview (Site Review: + Structure) */}
+        {activeTab === 'site-review' && surveyComparisonMode !== 'original-survey' && (
+          <SlopeZoneHandlesLayer
+            selectedZone={selectedSlopeZone}
+            interactive={siteFixturesInteractive}
+            onStartVertexDrag={startSlopeZoneVertexDrag}
+            onInsertVertex={onInsertSlopeZoneVertex}
+            onDeleteVertex={onDeleteSlopeZoneVertex}
+          />
+        )}
+
+        {/* Draft Obstacle / Slope Zone Preview (Site Review) */}
         {activeTab === 'site-review' &&
-          canvasTool === 'draw-obstacle' &&
+          (canvasTool === 'draw-obstacle' || canvasTool === 'draw-slope-zone') &&
           draftPoints.length > 0 && (
-            <g data-layer="draft-obstacle" pointerEvents="none">
+            <g
+              data-layer={
+                canvasTool === 'draw-slope-zone' ? 'draft-slope-zone' : 'draft-obstacle'
+              }
+              pointerEvents="none"
+            >
               <polyline
                 points={[...draftPoints, ...(hoverWorld ? [hoverWorld] : [])]
                   .map((p) => `${p.x},${p.y}`)

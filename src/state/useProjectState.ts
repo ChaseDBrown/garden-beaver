@@ -58,6 +58,7 @@ export interface ProjectState {
 
 export type ProjectAction =
   | { type: 'SELECT_SCENARIO'; scenarioId: string }
+  | { type: 'CREATE_BLANK_SITE' }
   | { type: 'CREATE_SCENARIO'; name: string; description?: string; id?: string }
   | { type: 'DUPLICATE_SCENARIO'; sourceScenarioId?: string; newName?: string; id?: string }
   | { type: 'RENAME_SCENARIO'; scenarioId: string; name: string }
@@ -91,6 +92,12 @@ export type ProjectAction =
   | { type: 'ADD_EXISTING_FEATURE'; feature: ExistingFeature }
   | { type: 'UPDATE_EXISTING_FEATURE'; featureId: string; patch: Partial<ExistingFeature> }
   | { type: 'DELETE_EXISTING_FEATURE'; featureId: string }
+  | { type: 'ADD_SLOPE_ZONE'; zone: SlopeZone }
+  | { type: 'UPDATE_SLOPE_ZONE'; zoneId: string; patch: Partial<SlopeZone> }
+  | { type: 'DELETE_SLOPE_ZONE'; zoneId: string }
+  | { type: 'MOVE_SLOPE_ZONE_VERTEX'; zoneId: string; index: number; point: Point }
+  | { type: 'INSERT_SLOPE_ZONE_VERTEX'; zoneId: string; afterIndex: number; point: Point }
+  | { type: 'DELETE_SLOPE_ZONE_VERTEX'; zoneId: string; index: number }
   | { type: 'TOGGLE_UNITS' }
   | { type: 'SET_UNITS'; units: UnitSystem }
   | { type: 'SET_ACTIVE_TAB'; tab: WorkflowTab }
@@ -222,6 +229,36 @@ function updateBedInScenario(
   };
 }
 
+export function createBlankSiteBase(): SiteBase {
+  const { usdaZone, usdaSubzone } = deriveUsdaZoneFromLatitude(39.83);
+  return {
+    propertyName: 'Untitled Site',
+    address: '',
+    latitude: 39.83,
+    longitude: -98.58,
+    usdaZone,
+    usdaSubzone,
+    lotWidthFt: 80,
+    lotHeightFt: 100,
+    northAngleDeg: 0,
+    calibration: {
+      p1: { x: 4, y: 96 },
+      p2: { x: 76, y: 96 },
+      knownDistanceFt: 72,
+    },
+    lotBoundary: [
+      { x: 4, y: 4 },
+      { x: 76, y: 4 },
+      { x: 76, y: 96 },
+      { x: 4, y: 96 },
+    ],
+    obstacles: [],
+    existingFeatures: [],
+    slopeZones: [],
+    sitePhotos: [],
+  };
+}
+
 export function createInitialProjectState(): ProjectState {
   return {
     site: INITIAL_SITE_BASE,
@@ -257,6 +294,32 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
           state.canvasTool === 'pan' || state.canvasTool === 'sun-brush'
             ? state.canvasTool
             : 'select',
+      };
+    }
+    case 'CREATE_BLANK_SITE': {
+      const blankScenario: DesignScenario = {
+        id: generateId('scenario'),
+        name: 'Primary Scenario',
+        description: '',
+        featureStatuses: {},
+        gardenBeds: [],
+        plantPlacements: [],
+        sunOverrides: [],
+      };
+      return {
+        ...state,
+        site: createBlankSiteBase(),
+        scenarios: [blankScenario],
+        activeScenarioId: blankScenario.id,
+        customSpecies: [],
+        activeTab: 'site-review',
+        siteReviewComplete: false,
+        canvasTool: 'select',
+        clearanceSettings: DEFAULT_CLEARANCE_SETTINGS,
+        selectedBedId: null,
+        selectedPlacementId: null,
+        selectedSiteItem: null,
+        draftPoints: [],
       };
     }
     case 'CREATE_SCENARIO': {
@@ -588,6 +651,83 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
             ? null
             : state.selectedSiteItem,
       };
+    case 'ADD_SLOPE_ZONE':
+      return {
+        ...state,
+        site: {
+          ...state.site,
+          slopeZones: [...state.site.slopeZones, action.zone],
+        },
+        selectedSiteItem: { kind: 'slope-zone', id: action.zone.id },
+        canvasTool: 'select',
+      };
+    case 'UPDATE_SLOPE_ZONE':
+      return {
+        ...state,
+        site: {
+          ...state.site,
+          slopeZones: state.site.slopeZones.map((zone) =>
+            zone.id === action.zoneId ? { ...zone, ...action.patch } : zone,
+          ),
+        },
+      };
+    case 'DELETE_SLOPE_ZONE':
+      return {
+        ...state,
+        site: {
+          ...state.site,
+          slopeZones: state.site.slopeZones.filter((zone) => zone.id !== action.zoneId),
+        },
+        selectedSiteItem:
+          state.selectedSiteItem?.kind === 'slope-zone' &&
+          state.selectedSiteItem.id === action.zoneId
+            ? null
+            : state.selectedSiteItem,
+      };
+    case 'MOVE_SLOPE_ZONE_VERTEX':
+      return {
+        ...state,
+        site: {
+          ...state.site,
+          slopeZones: state.site.slopeZones.map((zone) =>
+            zone.id === action.zoneId
+              ? {
+                  ...zone,
+                  points: zone.points.map((pt, idx) =>
+                    idx === action.index ? action.point : pt,
+                  ),
+                }
+              : zone,
+          ),
+        },
+      };
+    case 'INSERT_SLOPE_ZONE_VERTEX':
+      return {
+        ...state,
+        site: {
+          ...state.site,
+          slopeZones: state.site.slopeZones.map((zone) => {
+            if (zone.id !== action.zoneId) return zone;
+            const nextPts = [...zone.points];
+            nextPts.splice(action.afterIndex + 1, 0, action.point);
+            return { ...zone, points: nextPts };
+          }),
+        },
+      };
+    case 'DELETE_SLOPE_ZONE_VERTEX':
+      return {
+        ...state,
+        site: {
+          ...state.site,
+          slopeZones: state.site.slopeZones.map((zone) => {
+            if (zone.id !== action.zoneId || zone.points.length <= 3) return zone;
+            return {
+              ...zone,
+              points: zone.points.filter((_, idx) => idx !== action.index),
+            };
+          }),
+        },
+      };
     case 'TOGGLE_UNITS':
       return { ...state, units: state.units === 'imperial' ? 'metric' : 'imperial' };
     case 'SET_UNITS':
@@ -619,7 +759,9 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
         draftPoints: [],
         selectedBedId: action.tool === 'draw-bed' ? null : state.selectedBedId,
         selectedSiteItem:
-          action.tool === 'draw-obstacle' || action.tool === 'add-existing'
+          action.tool === 'draw-obstacle' ||
+          action.tool === 'draw-slope-zone' ||
+          action.tool === 'add-existing'
             ? null
             : state.selectedSiteItem,
       };
@@ -747,6 +889,27 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
             obstacles: [...state.site.obstacles, newObs],
           },
           selectedSiteItem: { kind: 'obstacle', id: newObs.id },
+          draftPoints: [],
+          canvasTool: 'select',
+        };
+      }
+      if (state.canvasTool === 'draw-slope-zone') {
+        const newZone: SlopeZone = {
+          id: generateId('slope'),
+          name: `Slope Zone ${state.site.slopeZones.length + 1}`,
+          points: state.draftPoints.map((pt) => ({ x: pt.x, y: pt.y })),
+          steepness: 'Gentle',
+          drainage: 'Average',
+          flowAngleDeg: 180,
+          notes: '',
+        };
+        return {
+          ...state,
+          site: {
+            ...state.site,
+            slopeZones: [...state.site.slopeZones, newZone],
+          },
+          selectedSiteItem: { kind: 'slope-zone', id: newZone.id },
           draftPoints: [],
           canvasTool: 'select',
         };
@@ -1147,6 +1310,7 @@ export function useProjectState(options: UseProjectStateOptions = {}) {
     (scenarioId: string) => dispatch({ type: 'SELECT_SCENARIO', scenarioId }),
     [dispatch],
   );
+  const createBlankSite = useCallback(() => dispatch({ type: 'CREATE_BLANK_SITE' }), [dispatch]);
   const createScenario = useCallback(
     (name: string, description?: string) =>
       dispatch({ type: 'CREATE_SCENARIO', name, description }),
@@ -1282,6 +1446,34 @@ export function useProjectState(options: UseProjectStateOptions = {}) {
   );
   const deleteExistingFeature = useCallback(
     (featureId: string) => dispatch({ type: 'DELETE_EXISTING_FEATURE', featureId }),
+    [dispatch],
+  );
+  const addSlopeZone = useCallback(
+    (zone: SlopeZone) => dispatch({ type: 'ADD_SLOPE_ZONE', zone }),
+    [dispatch],
+  );
+  const updateSlopeZone = useCallback(
+    (zoneId: string, patch: Partial<SlopeZone>) =>
+      dispatch({ type: 'UPDATE_SLOPE_ZONE', zoneId, patch }),
+    [dispatch],
+  );
+  const deleteSlopeZone = useCallback(
+    (zoneId: string) => dispatch({ type: 'DELETE_SLOPE_ZONE', zoneId }),
+    [dispatch],
+  );
+  const moveSlopeZoneVertex = useCallback(
+    (zoneId: string, index: number, point: Point) =>
+      dispatch({ type: 'MOVE_SLOPE_ZONE_VERTEX', zoneId, index, point }),
+    [dispatch],
+  );
+  const insertSlopeZoneVertex = useCallback(
+    (zoneId: string, afterIndex: number, point: Point) =>
+      dispatch({ type: 'INSERT_SLOPE_ZONE_VERTEX', zoneId, afterIndex, point }),
+    [dispatch],
+  );
+  const deleteSlopeZoneVertex = useCallback(
+    (zoneId: string, index: number) =>
+      dispatch({ type: 'DELETE_SLOPE_ZONE_VERTEX', zoneId, index }),
     [dispatch],
   );
 
@@ -1441,6 +1633,7 @@ export function useProjectState(options: UseProjectStateOptions = {}) {
     allSpecies,
     selectedPlacement,
     selectScenario,
+    createBlankSite,
     createScenario,
     duplicateScenario,
     renameScenario,
@@ -1467,6 +1660,12 @@ export function useProjectState(options: UseProjectStateOptions = {}) {
     addExistingFeatureAt,
     updateExistingFeature,
     deleteExistingFeature,
+    addSlopeZone,
+    updateSlopeZone,
+    deleteSlopeZone,
+    moveSlopeZoneVertex,
+    insertSlopeZoneVertex,
+    deleteSlopeZoneVertex,
     toggleUnits,
     setUnits,
     setActiveTab,

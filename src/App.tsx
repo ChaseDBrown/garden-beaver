@@ -70,6 +70,7 @@ export function App(): React.ReactElement {
     canvasTool,
     draftPoints,
     selectScenario,
+    createBlankSite,
     createScenario,
     duplicateScenario,
     renameScenario,
@@ -94,6 +95,11 @@ export function App(): React.ReactElement {
     addExistingFeatureAt,
     updateExistingFeature,
     deleteExistingFeature,
+    updateSlopeZone,
+    deleteSlopeZone,
+    moveSlopeZoneVertex,
+    insertSlopeZoneVertex,
+    deleteSlopeZoneVertex,
     toggleUnits,
     setActiveTab,
     toggleSnapToGrid,
@@ -317,6 +323,23 @@ export function App(): React.ReactElement {
     }
   };
 
+  const handleCreateBlankSite = () => {
+    createBlankSite();
+    assetRegistry.refreshAssets();
+    viewport.fitToView();
+    setSelectedPhotoId(null);
+    setActiveVertexIndex(null);
+    setActiveDockPopover('none');
+    setShowCatalog(false);
+    setArmedSpeciesId(null);
+    setShowBuffersPopover(false);
+    setShowScheduleDrawer(false);
+    setIsPlantingPlanOpen(false);
+    setSurveyComparisonMode('overlay');
+    setShowCalibrationRuler(true);
+    setArchiveError(null);
+  };
+
   const handlePlaceArmedPlant = (pt: Point) => {
     if (!armedSpecies) return;
     const containingBed = findContainingBed(pt, activeScenario.gardenBeds);
@@ -404,7 +427,9 @@ export function App(): React.ReactElement {
 
   const hasSiteReviewChipBar =
     activeTab === 'site-review' &&
-    (canvasTool === 'draw-obstacle' || canvasTool === 'add-existing');
+    (canvasTool === 'draw-obstacle' ||
+      canvasTool === 'draw-slope-zone' ||
+      canvasTool === 'add-existing');
 
   return (
     <>
@@ -442,6 +467,7 @@ export function App(): React.ReactElement {
               setActiveVertexIndex(null);
               deleteScenario(id);
             }}
+            onCreateBlankSite={handleCreateBlankSite}
             onExportArchive={handleExportArchive}
             onImportArchive={handleImportArchive}
             archiveError={archiveError}
@@ -472,6 +498,9 @@ export function App(): React.ReactElement {
             onDeleteObstacleVertex={deleteObstacleVertex}
             onMoveExistingFeature={(id, pt) => updateExistingFeature(id, { center: pt })}
             onAddExistingFeatureAt={addExistingFeatureAt}
+            onMoveSlopeZoneVertex={moveSlopeZoneVertex}
+            onInsertSlopeZoneVertex={insertSlopeZoneVertex}
+            onDeleteSlopeZoneVertex={deleteSlopeZoneVertex}
             selectedBedId={selectedBedId}
             activeVertexIndex={activeVertexIndex}
             draftPoints={draftPoints}
@@ -606,12 +635,15 @@ export function App(): React.ReactElement {
               selectedItem={selectedSiteItem}
               obstacles={site.obstacles}
               existingFeatures={site.existingFeatures}
+              slopeZones={site.slopeZones}
               units={units}
               hasChipBar={hasSiteReviewChipBar}
               onUpdateObstacle={updateObstacle}
               onDeleteObstacle={deleteObstacle}
               onUpdateExisting={updateExistingFeature}
               onDeleteExisting={deleteExistingFeature}
+              onUpdateSlopeZone={updateSlopeZone}
+              onDeleteSlopeZone={deleteSlopeZone}
               onClose={() => selectSiteItem(null)}
             />
           )}

@@ -46,11 +46,13 @@ export type CanvasTool =
   | 'draw-bed'
   | 'draw-cutout'
   | 'draw-obstacle'
+  | 'draw-slope-zone'
   | 'add-existing';
 
 export type SelectedSiteItem =
   | { kind: 'obstacle'; id: string }
-  | { kind: 'existing'; id: string };
+  | { kind: 'existing'; id: string }
+  | { kind: 'slope-zone'; id: string };
 
 export interface Point {
   /** Real-world feet east of the property's west origin. */

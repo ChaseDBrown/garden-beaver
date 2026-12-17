@@ -296,6 +296,18 @@ for (const vp of VIEWPORTS) {
       await assertHudLayout(page, 'Site Review: drawer + inspector + draw-obstacle chip bar');
       await page.getByRole('button', { name: 'Cancel' }).click();
 
+      // Activate + Slope chip bar alongside drawer
+      await page.getByRole('button', { name: 'Add Slope Zone' }).click();
+      await assertHudLayout(page, 'Site Review: drawer + draw-slope-zone chip bar');
+      await page.getByRole('button', { name: 'Cancel' }).click();
+
+      // Select a Slope Zone alongside site-review-drawer
+      const slopePt = await worldToClient(page, 42, 97);
+      await page.mouse.click(slopePt.x, slopePt.y);
+      await expect(page.locator('[data-hud="inspector-popup"]')).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Edit Slope Zone' })).toBeVisible();
+      await assertHudLayout(page, 'Site Review: drawer + slope-zone inspector-popup');
+
       // Switch inspector to a Site Photo pin
       await page
         .locator('[data-hud="site-review-drawer"]')

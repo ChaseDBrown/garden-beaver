@@ -77,4 +77,38 @@ describe('ContextChip Design Scenario CRUD', () => {
     fireEvent.click(screen.getByRole('button', { name: /Manage Design Scenarios/i }));
     expect(screen.getByRole('button', { name: /Delete active scenario/i })).toBeDisabled();
   });
+
+  it('requires inline confirmation before creating a New Blank Site', () => {
+    const onCreateBlankSite = vi.fn();
+    render(
+      <ContextChip
+        site={INITIAL_SITE_BASE}
+        scenarios={INITIAL_SCENARIOS}
+        activeScenarioId={INITIAL_SCENARIOS[0]!.id}
+        onSelectScenario={vi.fn()}
+        onCreateScenario={vi.fn()}
+        onDuplicateScenario={vi.fn()}
+        onRenameScenario={vi.fn()}
+        onDeleteScenario={vi.fn()}
+        onCreateBlankSite={onCreateBlankSite}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Manage Design Scenarios/i }));
+    fireEvent.click(screen.getByRole('button', { name: /New Blank Site/i }));
+
+    expect(screen.getByRole('alertdialog', { name: /Confirm new blank site/i })).toBeInTheDocument();
+    expect(onCreateBlankSite).not.toHaveBeenCalled();
+
+    // Cancel dismisses confirmation without calling callback
+    fireEvent.click(screen.getByRole('button', { name: /^Cancel$/i }));
+    expect(screen.queryByRole('alertdialog', { name: /Confirm new blank site/i })).not.toBeInTheDocument();
+    expect(onCreateBlankSite).not.toHaveBeenCalled();
+
+    // Confirm triggers callback and closes popover
+    fireEvent.click(screen.getByRole('button', { name: /New Blank Site/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Create Blank Site/i }));
+    expect(onCreateBlankSite).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('region', { name: /Design Scenario management/i })).not.toBeInTheDocument();
+  });
 });
