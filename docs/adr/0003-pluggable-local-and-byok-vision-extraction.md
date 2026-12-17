@@ -1,0 +1,9 @@
+# Pluggable Local and BYOK Vision Extraction With Import Review
+
+First-pass extraction of geometry, scale, compass North, location, and site features from **Property Surveys** and **Site Photos** runs behind a provider-agnostic vision adapter supporting both Bring-Your-Own-Key (BYOK) cloud multimodal APIs and local OpenAI-compatible VLM servers (e.g., GGUF models served via Unsloth/`llama.cpp`/Ollama), plus a deterministic fixture provider for offline testing and prototyping. A lightweight local companion proxy bundled with the local app server forwards vision requests to avoid browser CORS restrictions across local and cloud providers while keeping everything on the user's machine. Because vision extraction on messy surveys is probabilistic, every extraction passes through an interactive **Import Review** overlaid on the original survey before becoming the editable site model.
+
+## Considered Options
+
+- **Hosted SaaS extraction backend**: Simplifies key handling, but violates the local-first single-user deployment model and adds cloud infrastructure costs.
+- **Cloud-only BYOK**: Locks out privacy-conscious or zero-API-cost local VLM workflows.
+- **Manual tracing only**: Avoids AI complexity, but forces tedious cleanup of dense, cluttered property surveys.
