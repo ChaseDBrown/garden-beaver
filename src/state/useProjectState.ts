@@ -17,6 +17,7 @@ import type {
   PropertySurvey,
   SiteBase,
   SitePhoto,
+  SunOverrideStroke,
   UnitSystem,
   WorkflowTab,
 } from '../types/domain';
@@ -55,6 +56,11 @@ export type ProjectAction =
   | { type: 'SET_CANVAS_TOOL'; tool: CanvasTool }
   | { type: 'SET_SITE_REVIEW_COMPLETE'; complete: boolean }
   | { type: 'HYDRATE_PROJECT'; record: PersistedProjectRecord }
+  | { type: 'SET_FEATURE_STATUS'; featureId: string; status: FeatureStatus }
+  | { type: 'ADD_SUN_OVERRIDE_STROKE'; stroke: SunOverrideStroke }
+  | { type: 'CLEAR_SUN_OVERRIDES' }
+  | { type: 'SET_OBSTACLE_HEIGHT'; obstacleId: string; heightFt: number }
+  | { type: 'SET_FEATURE_HEIGHT'; featureId: string; heightFt: number }
   | { type: 'SELECT_BED'; bedId: string | null }
   | { type: 'ADD_DRAFT_POINT'; point: Point }
   | { type: 'UNDO_DRAFT_POINT' }
@@ -185,7 +191,10 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
         activeScenarioId: action.scenarioId,
         selectedBedId: null,
         draftPoints: [],
-        canvasTool: state.canvasTool === 'pan' ? 'pan' : 'select',
+        canvasTool:
+          state.canvasTool === 'pan' || state.canvasTool === 'sun-brush'
+            ? state.canvasTool
+            : 'select',
       };
     }
     case 'CREATE_SCENARIO': {
@@ -313,7 +322,10 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
         activeTab: action.tab,
         selectedBedId: null,
         draftPoints: [],
-        canvasTool: state.canvasTool === 'pan' ? 'pan' : 'select',
+        canvasTool:
+          state.canvasTool === 'pan' || state.canvasTool === 'sun-brush'
+            ? state.canvasTool
+            : 'select',
       };
     case 'TOGGLE_SNAP_TO_GRID':
       return { ...state, snapToGrid: !state.snapToGrid };
@@ -348,6 +360,44 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
         draftPoints: [],
       };
     }
+    case 'SET_FEATURE_STATUS':
+      return updateActiveScenario(state, (sc) => ({
+        ...sc,
+        featureStatuses: {
+          ...sc.featureStatuses,
+          [action.featureId]: action.status,
+        },
+      }));
+    case 'ADD_SUN_OVERRIDE_STROKE':
+      return updateActiveScenario(state, (sc) => ({
+        ...sc,
+        sunOverrides: [...sc.sunOverrides, action.stroke],
+      }));
+    case 'CLEAR_SUN_OVERRIDES':
+      return updateActiveScenario(state, (sc) => ({
+        ...sc,
+        sunOverrides: [],
+      }));
+    case 'SET_OBSTACLE_HEIGHT':
+      return {
+        ...state,
+        site: {
+          ...state.site,
+          obstacles: state.site.obstacles.map((obs) =>
+            obs.id === action.obstacleId ? { ...obs, heightFt: Math.max(0, action.heightFt) } : obs,
+          ),
+        },
+      };
+    case 'SET_FEATURE_HEIGHT':
+      return {
+        ...state,
+        site: {
+          ...state.site,
+          existingFeatures: state.site.existingFeatures.map((feat) =>
+            feat.id === action.featureId ? { ...feat, heightFt: Math.max(1, action.heightFt) } : feat,
+          ),
+        },
+      };
     case 'SELECT_BED':
       return { ...state, selectedBedId: action.bedId };
     case 'ADD_DRAFT_POINT':
@@ -637,6 +687,26 @@ export function useProjectState(options: UseProjectStateOptions = {}) {
     (complete: boolean) => dispatch({ type: 'SET_SITE_REVIEW_COMPLETE', complete }),
     [dispatch],
   );
+  const setFeatureStatus = useCallback(
+    (featureId: string, status: FeatureStatus) =>
+      dispatch({ type: 'SET_FEATURE_STATUS', featureId, status }),
+    [dispatch],
+  );
+  const addSunOverrideStroke = useCallback(
+    (stroke: SunOverrideStroke) => dispatch({ type: 'ADD_SUN_OVERRIDE_STROKE', stroke }),
+    [dispatch],
+  );
+  const clearSunOverrides = useCallback(() => dispatch({ type: 'CLEAR_SUN_OVERRIDES' }), [dispatch]);
+  const setObstacleHeight = useCallback(
+    (obstacleId: string, heightFt: number) =>
+      dispatch({ type: 'SET_OBSTACLE_HEIGHT', obstacleId, heightFt }),
+    [dispatch],
+  );
+  const setFeatureHeight = useCallback(
+    (featureId: string, heightFt: number) =>
+      dispatch({ type: 'SET_FEATURE_HEIGHT', featureId, heightFt }),
+    [dispatch],
+  );
 
   const selectBed = useCallback(
     (bedId: string | null) => dispatch({ type: 'SELECT_BED', bedId }),
@@ -710,6 +780,11 @@ export function useProjectState(options: UseProjectStateOptions = {}) {
     setCanvasTool,
     togglePanTool,
     setSiteReviewComplete,
+    setFeatureStatus,
+    addSunOverrideStroke,
+    clearSunOverrides,
+    setObstacleHeight,
+    setFeatureHeight,
     selectBed,
     addDraftPoint,
     undoDraftPoint,
