@@ -1,5 +1,5 @@
-import React, { useRef, useState } from 'react';
-import { snapPoint } from '../../engine/geometry';
+import React, { useEffect, useRef, useState } from 'react';
+import { distance, snapPoint } from '../../engine/geometry';
 import type { CanvasViewportController } from '../../hooks/useCanvasViewport';
 import type {
   CanvasTool,
@@ -10,6 +10,7 @@ import type {
   WorkflowTab,
 } from '../../types/domain';
 import { FT_TO_M } from '../../utils/units';
+import { BedHandlesLayer, BedsLayer } from './BedsLayer';
 import { CompassRose, ZoomHud } from './CanvasHud';
 import { FixturesLayer } from './FixturesLayer';
 import { GridAndSurveyLayer } from './GridAndSurveyLayer';
@@ -23,8 +24,44 @@ export interface SiteCanvasProps {
   gridStepFt: number;
   canvasTool: CanvasTool;
   viewport: CanvasViewportController;
+  selectedBedId: string | null;
+  activeVertexIndex: number | null;
+  draftPoints: readonly Point[];
   onCursorMove: (pt: Point | null) => void;
+  onSelectBed: (bedId: string | null) => void;
+  onSelectVertex: (index: number | null) => void;
+  onAddDraftPoint: (pt: Point) => void;
+  onFinishDraft: () => void;
+  onCancelDraft: () => void;
+  onMoveBedVertex: (bedId: string, index: number, pt: Point) => void;
+  onToggleBedVertexSmooth: (bedId: string, index: number) => void;
+  onInsertBedVertex: (bedId: string, afterIndex: number, pt: Point) => void;
+  onDeleteBedVertex: (bedId: string, index: number) => void;
+  onMoveBedCutoutVertex: (
+    bedId: string,
+    cutoutIndex: number,
+    vertexIndex: number,
+    pt: Point,
+  ) => void;
+  onDeleteBedCutout: (bedId: string, cutoutIndex: number) => void;
 }
+
+type DragState =
+  | { type: 'pan'; lastClientX: number; lastClientY: number }
+  | {
+      type: 'bed-vertex';
+      bedId: string;
+      index: number;
+      startClientX: number;
+      startClientY: number;
+      moved: boolean;
+    }
+  | {
+      type: 'cutout-vertex';
+      bedId: string;
+      cutoutIndex: number;
+      vertexIndex: number;
+    };
 
 export const SiteCanvas: React.FC<SiteCanvasProps> = ({
   site,
@@ -35,12 +72,41 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
   gridStepFt,
   canvasTool,
   viewport,
+  selectedBedId,
+  activeVertexIndex,
+  draftPoints,
   onCursorMove,
+  onSelectBed,
+  onSelectVertex,
+  onAddDraftPoint,
+  onFinishDraft,
+  onCancelDraft,
+  onMoveBedVertex,
+  onToggleBedVertexSmooth,
+  onInsertBedVertex,
+  onDeleteBedVertex,
+  onMoveBedCutoutVertex,
+  onDeleteBedCutout,
 }) => {
-  const [isPanning, setIsPanning] = useState(false);
-  const lastPanPosRef = useRef<Point | null>(null);
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const [drag, setDrag] = useState<DragState | null>(null);
+  const [hoverWorld, setHoverWorld] = useState<Point | null>(null);
 
   const effectiveSnapStepFt = units === 'imperial' ? gridStepFt : 0.5 / FT_TO_M;
+  const fineSnapStepFt = units === 'imperial' ? Math.min(gridStepFt, 0.5) : 0.25 / FT_TO_M;
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setDrag(null);
+        if (canvasTool === 'draw-bed' || canvasTool === 'draw-cutout') {
+          onCancelDraft();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [canvasTool, onCancelDraft]);
 
   const handleWheel = (e: React.WheelEvent<SVGSVGElement>) => {
     e.preventDefault();
@@ -53,40 +119,103 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
     if (wantsPan) {
       e.preventDefault();
       e.currentTarget.setPointerCapture?.(e.pointerId);
-      setIsPanning(true);
-      lastPanPosRef.current = { x: e.clientX, y: e.clientY };
+      setDrag({ type: 'pan', lastClientX: e.clientX, lastClientY: e.clientY });
+      return;
+    }
+
+    if (activeTab === 'sun-beds' && (canvasTool === 'draw-bed' || canvasTool === 'draw-cutout')) {
+      const rawWorld = viewport.clientToWorldPoint(e.clientX, e.clientY);
+      const snapped = snapPoint(rawWorld, snapToGrid, effectiveSnapStepFt);
+      if (draftPoints.length >= 3 && distance(snapped, draftPoints[0]!) < 2.2) {
+        onFinishDraft();
+      } else {
+        onAddDraftPoint(snapped);
+      }
+      return;
+    }
+
+    if (activeTab === 'sun-beds' && canvasTool === 'select') {
+      onSelectBed(null);
+      onSelectVertex(null);
     }
   };
 
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
     if (!Number.isFinite(e.clientX) || !Number.isFinite(e.clientY)) return;
 
-    if (isPanning && lastPanPosRef.current) {
-      const dx = e.clientX - lastPanPosRef.current.x;
-      const dy = e.clientY - lastPanPosRef.current.y;
-      lastPanPosRef.current = { x: e.clientX, y: e.clientY };
+    if (drag?.type === 'pan') {
+      const dx = e.clientX - drag.lastClientX;
+      const dy = e.clientY - drag.lastClientY;
+      setDrag({ type: 'pan', lastClientX: e.clientX, lastClientY: e.clientY });
       viewport.panByPixels(dx, dy);
     }
 
     const rawWorld = viewport.clientToWorldPoint(e.clientX, e.clientY);
     const snapped = snapPoint(rawWorld, snapToGrid, effectiveSnapStepFt);
+    setHoverWorld(snapped);
     onCursorMove(snapped);
+
+    if (drag?.type === 'bed-vertex') {
+      const moved =
+        drag.moved ||
+        Math.hypot(e.clientX - drag.startClientX, e.clientY - drag.startClientY) > 2;
+      if (!drag.moved && moved) {
+        setDrag({ ...drag, moved: true });
+      }
+      const vertexPt = snapPoint(rawWorld, snapToGrid, fineSnapStepFt);
+      onMoveBedVertex(drag.bedId, drag.index, vertexPt);
+    } else if (drag?.type === 'cutout-vertex') {
+      const vertexPt = snapPoint(rawWorld, snapToGrid, fineSnapStepFt);
+      onMoveBedCutoutVertex(drag.bedId, drag.cutoutIndex, drag.vertexIndex, vertexPt);
+    }
   };
 
   const handlePointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (isPanning) {
+    if (drag) {
       e.currentTarget.releasePointerCapture?.(e.pointerId);
-      setIsPanning(false);
-      lastPanPosRef.current = null;
+      if (drag.type === 'bed-vertex') {
+        onSelectVertex(drag.index);
+        if (!drag.moved) {
+          onToggleBedVertexSmooth(drag.bedId, drag.index);
+        }
+      }
+      setDrag(null);
     }
   };
 
   const handlePointerLeave = () => {
-    if (!isPanning) {
+    if (!drag) {
+      setHoverWorld(null);
       onCursorMove(null);
     }
   };
 
+  const startVertexDrag = (bedId: string, index: number, e: React.PointerEvent) => {
+    svgRef.current?.setPointerCapture?.(e.pointerId);
+    setDrag({
+      type: 'bed-vertex',
+      bedId,
+      index,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      moved: false,
+    });
+  };
+
+  const startCutoutDrag = (
+    bedId: string,
+    cutoutIndex: number,
+    vertexIndex: number,
+    e: React.PointerEvent,
+  ) => {
+    svgRef.current?.setPointerCapture?.(e.pointerId);
+    setDrag({ type: 'cutout-vertex', bedId, cutoutIndex, vertexIndex });
+  };
+
+  const selectedBed =
+    activeScenario.gardenBeds.find((b) => b.id === selectedBedId) ?? null;
+
+  const isPanning = drag?.type === 'pan';
   const svgClasses = [
     'site-svg',
     canvasTool === 'pan' ? 'pan-mode' : '',
@@ -98,6 +227,7 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
   return (
     <div className="canvas-shell" ref={viewport.containerRef}>
       <svg
+        ref={svgRef}
         data-canvas="site-svg"
         className={svgClasses}
         viewBox={`${viewport.viewBox.x} ${viewport.viewBox.y} ${viewport.viewBox.width} ${viewport.viewBox.height}`}
@@ -119,12 +249,41 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
           units={units}
         />
 
+        <BedsLayer
+          gardenBeds={activeScenario.gardenBeds}
+          selectedBedId={selectedBedId}
+          activeTab={activeTab}
+          canvasTool={canvasTool}
+          units={units}
+          onSelectBed={(id) => {
+            onSelectBed(id);
+            onSelectVertex(null);
+          }}
+        />
+
         <FixturesLayer
           lotBoundary={site.lotBoundary}
           obstacles={site.obstacles}
           existingFeatures={site.existingFeatures}
           featureStatuses={activeScenario.featureStatuses}
           activeTab={activeTab}
+        />
+
+        <BedHandlesLayer
+          selectedBed={selectedBed}
+          activeTab={activeTab}
+          canvasTool={canvasTool}
+          draftPoints={draftPoints}
+          hoverWorld={hoverWorld}
+          activeVertexIndex={activeVertexIndex}
+          onStartVertexDrag={startVertexDrag}
+          onInsertBedVertex={onInsertBedVertex}
+          onDeleteBedVertex={(bedId, index) => {
+            onDeleteBedVertex(bedId, index);
+            onSelectVertex(null);
+          }}
+          onStartCutoutDrag={startCutoutDrag}
+          onDeleteBedCutout={onDeleteBedCutout}
         />
       </svg>
 
