@@ -8,12 +8,19 @@ import { BottomDock, type SunBedsDockPopover } from './components/overlays/Botto
 import { ExistingTreesPopup } from './components/overlays/ExistingTreesPopup';
 import { SiteFixtureInspector } from './components/overlays/SiteFixtureInspector';
 import { SitePhotoInspector } from './components/overlays/SitePhotoInspector';
-import { SiteReviewDrawer } from './components/overlays/SiteReviewDrawer';
+import { SiteReviewDrawer, type SurveyComparisonMode } from './components/overlays/SiteReviewDrawer';
 import { SunControlsPopup } from './components/overlays/SunControlsPopup';
+import { VisionSettingsModal } from './components/modals/VisionSettingsModal';
 import { computeSiteBounds } from './engine/geometry';
 import { computeSunMap } from './engine/solarEngine';
 import { useAssetUrls } from './hooks/useAssetUrls';
 import { useCanvasViewport } from './hooks/useCanvasViewport';
+import {
+  loadVisionSettings,
+  saveVisionSettings,
+  type VisionExtractionOutput,
+  type VisionSettings,
+} from './services/visionExtraction';
 import { useProjectState } from './state/useProjectState';
 import type {
   Point,
@@ -86,6 +93,7 @@ export function App(): React.ReactElement {
     deleteBedVertex,
     moveBedCutoutVertex,
     deleteBedCutout,
+    applyVisionExtraction,
   } = useProjectState();
 
   const bounds = useMemo(
@@ -109,6 +117,11 @@ export function App(): React.ReactElement {
   const [brushHours, setBrushHours] = useState(6);
   const [brushRadiusFt, setBrushRadiusFt] = useState(6);
 
+  const [visionSettings, setVisionSettings] = useState<VisionSettings>(() => loadVisionSettings());
+  const [isVisionSettingsOpen, setIsVisionSettingsOpen] = useState(false);
+  const [surveyComparisonMode, setSurveyComparisonMode] =
+    useState<SurveyComparisonMode>('overlay');
+
   const sunMapGrid = useMemo(
     () => computeSunMap(site, activeScenario, sunTimeframe, 1),
     [activeScenario, site, sunTimeframe],
@@ -126,6 +139,16 @@ export function App(): React.ReactElement {
     setActiveVertexIndex(null);
     setActiveDockPopover('none');
     setActiveTab(tab);
+  };
+
+  const handleSaveVisionSettings = (nextSettings: VisionSettings) => {
+    setVisionSettings(nextSettings);
+    saveVisionSettings(nextSettings);
+  };
+
+  const handleApplyVisionExtraction = (extraction: Partial<VisionExtractionOutput>) => {
+    applyVisionExtraction(extraction);
+    setSurveyComparisonMode('overlay');
   };
 
   const handleToggleSunPopover = () => {
@@ -253,6 +276,7 @@ export function App(): React.ReactElement {
             canvasTool={canvasTool}
             viewport={viewport}
             surveyAssetUrl={surveyAssetUrl}
+            surveyComparisonMode={surveyComparisonMode}
             showCalibrationRuler={showCalibrationRuler}
             selectedPhotoId={selectedPhotoId}
             onSelectPhoto={handleSelectPhoto}
@@ -299,6 +323,8 @@ export function App(): React.ReactElement {
               showCalibrationRuler={showCalibrationRuler}
               hasChipBar={hasSiteReviewChipBar}
               selectedPhotoId={selectedPhotoId}
+              visionSettings={visionSettings}
+              surveyComparisonMode={surveyComparisonMode}
               onSelectPhoto={handleSelectPhoto}
               onSetSurvey={setPropertySurvey}
               onUpdateSurvey={updatePropertySurvey}
@@ -309,6 +335,9 @@ export function App(): React.ReactElement {
               onApplyScaleCalibration={() => applyScaleCalibration()}
               onSetNorthAngle={setNorthAngle}
               onUpdateSiteMeta={updateSiteMeta}
+              onOpenVisionSettings={() => setIsVisionSettingsOpen(true)}
+              onApplyExtraction={handleApplyVisionExtraction}
+              onChangeComparisonMode={setSurveyComparisonMode}
               onDone={() => {
                 setSiteReviewComplete(true);
                 selectSiteItem(null);
@@ -437,6 +466,13 @@ export function App(): React.ReactElement {
           sunMapGrid={sunMapGrid}
         />
       </div>
+
+      <VisionSettingsModal
+        open={isVisionSettingsOpen}
+        settings={visionSettings}
+        onSave={handleSaveVisionSettings}
+        onClose={() => setIsVisionSettingsOpen(false)}
+      />
     </div>
   );
 }

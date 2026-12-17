@@ -3,6 +3,7 @@ import { DEFAULT_CLEARANCE_SETTINGS, INITIAL_SCENARIOS, INITIAL_SITE_BASE } from
 import {
   applyScaleCalibrationToSite,
   computeCalibrationMetrics,
+  deriveUsdaZoneFromLatitude,
   scaleScenarioCoordinates,
 } from '../engine/calibration';
 import {
@@ -12,6 +13,7 @@ import {
   saveProjectRecord,
   type PersistedProjectRecord,
 } from '../services/persistence';
+import type { VisionExtractionOutput } from '../services/visionExtraction';
 import type {
   CanvasTool,
   ClearanceSettings,
@@ -25,6 +27,7 @@ import type {
   SelectedSiteItem,
   SiteBase,
   SitePhoto,
+  SlopeZone,
   SunOverrideStroke,
   UnitSystem,
   WorkflowTab,
@@ -107,7 +110,8 @@ export type ProjectAction =
   | { type: 'INSERT_BED_VERTEX'; bedId: string; afterIndex: number; point: Point }
   | { type: 'DELETE_BED_VERTEX'; bedId: string; index: number }
   | { type: 'MOVE_BED_CUTOUT_VERTEX'; bedId: string; cutoutIndex: number; vertexIndex: number; point: Point }
-  | { type: 'DELETE_BED_CUTOUT'; bedId: string; cutoutIndex: number };
+  | { type: 'DELETE_BED_CUTOUT'; bedId: string; cutoutIndex: number }
+  | { type: 'APPLY_VISION_EXTRACTION'; extraction: Partial<VisionExtractionOutput> };
 
 export interface UseProjectStateOptions {
   dbName?: string;
@@ -793,12 +797,146 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
         })),
       );
     case 'DELETE_BED_CUTOUT':
-      return updateActiveScenario(state, (sc) =>
-        updateBedInScenario(sc, action.bedId, (bed) => ({
-          ...bed,
-          cutouts: bed.cutouts.filter((_, idx) => idx !== action.cutoutIndex),
-        })),
-      );
+      return updateActiveScenario(state, (sc) => ({
+        ...sc,
+        gardenBeds: sc.gardenBeds.map((bed) =>
+          bed.id === action.bedId
+            ? {
+                ...bed,
+                cutouts: bed.cutouts.filter((_, idx) => idx !== action.cutoutIndex),
+              }
+            : bed,
+        ),
+      }));
+    case 'APPLY_VISION_EXTRACTION': {
+      const ext = action.extraction;
+      const nextNorth =
+        ext.northAngleDeg !== undefined
+          ? ((Math.round(ext.northAngleDeg) + 540) % 360) - 180
+          : state.site.northAngleDeg;
+      const northDelta = nextNorth - state.site.northAngleDeg;
+
+      const derivedZone =
+        ext.latitude !== undefined && ext.usdaZone === undefined
+          ? deriveUsdaZoneFromLatitude(ext.latitude)
+          : undefined;
+
+      const nextObstacles: Obstacle[] = ext.obstacles
+        ? ext.obstacles.map((obs, idx) => ({
+            id: obs.id ?? generateId(`obs-ext-${idx + 1}`),
+            name: obs.name,
+            kind: obs.kind,
+            points: obs.points.map((pt) => ({ x: pt.x, y: pt.y })),
+            heightFt: obs.heightFt,
+            castsShadow: obs.castsShadow ?? (obs.kind !== 'hardscape' && obs.heightFt > 0),
+            isFoundation: obs.isFoundation ?? (obs.kind === 'house' || obs.kind === 'porch'),
+            isHardscape: obs.isHardscape ?? obs.kind === 'hardscape',
+          }))
+        : state.site.obstacles;
+
+      const nextFeatures: ExistingFeature[] = ext.existingFeatures
+        ? ext.existingFeatures.map((feat, idx) => ({
+            id: feat.id ?? generateId(`feat-ext-${idx + 1}`),
+            name: feat.name,
+            kind: feat.kind,
+            stratum: feat.stratum,
+            center: { x: feat.center.x, y: feat.center.y },
+            canopyRadiusFt: feat.canopyRadiusFt,
+            trunkRadiusFt: feat.trunkRadiusFt,
+            heightFt: feat.heightFt,
+            transmission: feat.transmission,
+            sourcePhotoId: feat.sourcePhotoId,
+            notes: feat.notes ?? 'Extracted from Property Survey / Site Photo.',
+          }))
+        : state.site.existingFeatures;
+
+      const nextSlopeZones: SlopeZone[] = ext.slopeZones
+        ? ext.slopeZones.map((zone, idx) => ({
+            id: zone.id ?? generateId(`slope-ext-${idx + 1}`),
+            name: zone.name,
+            points: zone.points.map((pt) => ({ x: pt.x, y: pt.y })),
+            steepness: zone.steepness,
+            drainage: zone.drainage,
+            flowAngleDeg: zone.flowAngleDeg,
+            notes: zone.notes ?? '',
+          }))
+        : state.site.slopeZones;
+
+      const insightsByPhoto = new Map<string, string[]>();
+      for (const feat of nextFeatures) {
+        if (!feat.sourcePhotoId) continue;
+        const summary = `${feat.name} (${feat.stratum}, ~${Math.round(feat.canopyRadiusFt * 2)} ft spread, ~${Math.round(feat.heightFt)} ft tall)`;
+        const existing = insightsByPhoto.get(feat.sourcePhotoId) ?? [];
+        existing.push(summary);
+        insightsByPhoto.set(feat.sourcePhotoId, existing);
+      }
+
+      const nextSitePhotos = state.site.sitePhotos.map((photo) => {
+        let nextHeading = photo.headingDeg;
+        if (photo.exifHeadingDeg !== undefined) {
+          nextHeading = compassHeadingToScreenHeading(photo.exifHeadingDeg, nextNorth);
+        } else if (photo.exifDetected && northDelta !== 0) {
+          nextHeading = normalizeDegrees(photo.headingDeg + northDelta);
+        }
+
+        const newInsights = insightsByPhoto.get(photo.id);
+        if (!newInsights || newInsights.length === 0) {
+          return nextHeading === photo.headingDeg ? photo : { ...photo, headingDeg: nextHeading };
+        }
+        const mergedInsights = Array.from(new Set([...photo.extractedInsights, ...newInsights]));
+        return {
+          ...photo,
+          headingDeg: nextHeading,
+          extractedInsights: mergedInsights,
+        };
+      });
+
+      const nextSite: SiteBase = {
+        ...state.site,
+        propertyName: ext.propertyName ?? state.site.propertyName,
+        address: ext.address ?? state.site.address,
+        latitude: ext.latitude ?? state.site.latitude,
+        longitude: ext.longitude ?? state.site.longitude,
+        usdaZone: ext.usdaZone ?? derivedZone?.usdaZone ?? state.site.usdaZone,
+        usdaSubzone: ext.usdaSubzone ?? derivedZone?.usdaSubzone ?? state.site.usdaSubzone,
+        lotWidthFt: ext.lotWidthFt ?? state.site.lotWidthFt,
+        lotHeightFt: ext.lotHeightFt ?? state.site.lotHeightFt,
+        northAngleDeg: nextNorth,
+        calibration: ext.calibration
+          ? {
+              p1: { ...ext.calibration.p1 },
+              p2: { ...ext.calibration.p2 },
+              knownDistanceFt: ext.calibration.knownDistanceFt,
+            }
+          : state.site.calibration,
+        lotBoundary: ext.lotBoundary
+          ? ext.lotBoundary.map((pt) => ({ x: pt.x, y: pt.y }))
+          : state.site.lotBoundary,
+        obstacles: nextObstacles,
+        existingFeatures: nextFeatures,
+        slopeZones: nextSlopeZones,
+        sitePhotos: nextSitePhotos,
+      };
+
+      const nextScenarios = state.scenarios.map((sc) => {
+        const nextStatuses: Record<string, FeatureStatus> = {};
+        for (const feat of nextFeatures) {
+          nextStatuses[feat.id] = sc.featureStatuses[feat.id] ?? 'Keep';
+        }
+        return {
+          ...sc,
+          featureStatuses: nextStatuses,
+        };
+      });
+
+      return {
+        ...state,
+        site: nextSite,
+        scenarios: nextScenarios,
+        selectedSiteItem: null,
+        draftPoints: [],
+      };
+    }
     default:
       return state;
   }
@@ -1126,6 +1264,11 @@ export function useProjectState(options: UseProjectStateOptions = {}) {
       dispatch({ type: 'DELETE_BED_CUTOUT', bedId, cutoutIndex }),
     [dispatch],
   );
+  const applyVisionExtraction = useCallback(
+    (extraction: Partial<VisionExtractionOutput>) =>
+      dispatch({ type: 'APPLY_VISION_EXTRACTION', extraction }),
+    [dispatch],
+  );
 
   return {
     ...state,
@@ -1184,5 +1327,6 @@ export function useProjectState(options: UseProjectStateOptions = {}) {
     deleteBedVertex,
     moveBedCutoutVertex,
     deleteBedCutout,
+    applyVisionExtraction,
   };
 }

@@ -255,4 +255,127 @@ describe('SiteReviewDrawer Property Survey & Site Photo uploads', () => {
     });
     expect(onUpdateSiteMeta).toHaveBeenCalledWith({ usdaSubzone: 'b' });
   });
+
+  it('runs vision extraction, toggles before/after comparison, and surfaces partial/error banners gracefully', async () => {
+    const onOpenVisionSettings = vi.fn();
+    const onApplyExtraction = vi.fn();
+    const onChangeComparisonMode = vi.fn();
+
+    const runExtractionSuccess = vi.fn(async () => ({
+      status: 'ok' as const,
+      data: {
+        lotWidthFt: 80,
+        lotHeightFt: 110,
+        northAngleDeg: 18,
+        lotBoundary: [
+          { x: 4, y: 4 },
+          { x: 76, y: 4 },
+          { x: 76, y: 106 },
+          { x: 4, y: 106 },
+        ],
+        obstacles: [
+          {
+            name: 'Extracted House',
+            kind: 'house' as const,
+            points: [
+              { x: 18, y: 34 },
+              { x: 56, y: 34 },
+              { x: 56, y: 66 },
+              { x: 18, y: 66 },
+            ],
+            heightFt: 24,
+          },
+        ],
+        existingFeatures: [],
+        slopeZones: [],
+        strippedClutter: ['Utility Easement', 'Surveyor Stamp'],
+      },
+      warnings: [],
+    }));
+
+    const { rerender } = render(
+      <SiteReviewDrawer
+        site={INITIAL_SITE_BASE}
+        selectedPhotoId={null}
+        onSelectPhoto={vi.fn()}
+        onSetSurvey={vi.fn()}
+        onUpdateSurvey={vi.fn()}
+        onAddPhotos={vi.fn()}
+        onRegisterAssetBlob={vi.fn()}
+        onOpenVisionSettings={onOpenVisionSettings}
+        onApplyExtraction={onApplyExtraction}
+        surveyComparisonMode="overlay"
+        onChangeComparisonMode={onChangeComparisonMode}
+        runExtraction={runExtractionSuccess}
+        onDone={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Configure Vision Provider/i }));
+    expect(onOpenVisionSettings).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: /Extract from Survey & Photos/i }));
+    await waitFor(() => expect(onApplyExtraction).toHaveBeenCalledTimes(1));
+    expect(screen.getByText(/Stripped 2 survey clutter items/i)).toBeInTheDocument();
+
+    // Before/after comparison toggle
+    fireEvent.click(screen.getByRole('button', { name: 'Original Survey' }));
+    expect(onChangeComparisonMode).toHaveBeenCalledWith('original-survey');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Extracted Site Base' }));
+    expect(onChangeComparisonMode).toHaveBeenCalledWith('extracted-base');
+
+    // Partial output still applies valid items and displays a warning banner
+    const runExtractionPartial = vi.fn(async () => ({
+      status: 'partial' as const,
+      data: { address: '55 Oak St' },
+      warnings: ['Skipped obstacles[0] (polygon needs >= 3 points)'],
+    }));
+    rerender(
+      <SiteReviewDrawer
+        site={INITIAL_SITE_BASE}
+        selectedPhotoId={null}
+        onSelectPhoto={vi.fn()}
+        onSetSurvey={vi.fn()}
+        onUpdateSurvey={vi.fn()}
+        onAddPhotos={vi.fn()}
+        onRegisterAssetBlob={vi.fn()}
+        onApplyExtraction={onApplyExtraction}
+        runExtraction={runExtractionPartial}
+        onDone={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Extract from Survey & Photos/i }));
+    await waitFor(() => expect(onApplyExtraction).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText(/Partial extraction applied/i)).toBeInTheDocument();
+
+    // Unreachable/error output does not apply or crash, and renders an alert banner
+    const runExtractionError = vi.fn(async () => ({
+      status: 'error' as const,
+      errorCode: 'PROXY_ERROR' as const,
+      message: 'Local VLM server unreachable at http://127.0.0.1:8080/v1.',
+      warnings: [],
+    }));
+    rerender(
+      <SiteReviewDrawer
+        site={INITIAL_SITE_BASE}
+        selectedPhotoId={null}
+        onSelectPhoto={vi.fn()}
+        onSetSurvey={vi.fn()}
+        onUpdateSurvey={vi.fn()}
+        onAddPhotos={vi.fn()}
+        onRegisterAssetBlob={vi.fn()}
+        onApplyExtraction={onApplyExtraction}
+        runExtraction={runExtractionError}
+        onDone={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Extract from Survey & Photos/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /Local VLM server unreachable/i,
+    );
+    expect(onApplyExtraction).toHaveBeenCalledTimes(2);
+  });
 });

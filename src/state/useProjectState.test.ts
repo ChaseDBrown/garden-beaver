@@ -569,4 +569,103 @@ describe('sampleSite and useProjectState', () => {
     expect(state.site.existingFeatures.some((f) => f.id === 'ex-new-oak')).toBe(false);
     expect(state.scenarios.every((sc) => sc.featureStatuses['ex-new-oak'] === undefined)).toBe(true);
   });
+
+  it('applies vision extraction to SiteBase while preserving Property Survey, Site Photos, and syncing scenario featureStatuses', () => {
+    let state = createInitialProjectState();
+    state = projectReducer(state, {
+      type: 'SET_PROPERTY_SURVEY',
+      survey: {
+        assetId: 'survey-img-1',
+        fileName: 'plat.png',
+        mimeType: 'image/png',
+        sourceType: 'image',
+        pageCount: 1,
+        selectedPage: 1,
+        widthPx: 1200,
+        heightPx: 1600,
+        opacity: 0.7,
+        visible: true,
+      },
+    });
+
+    state = projectReducer(state, {
+      type: 'APPLY_VISION_EXTRACTION',
+      extraction: {
+        propertyName: '900 Pine Hollow',
+        address: '900 Pine Hollow Rd, Apex, NC',
+        latitude: 35.73,
+        longitude: -78.85,
+        lotWidthFt: 90,
+        lotHeightFt: 120,
+        northAngleDeg: 12,
+        calibration: {
+          p1: { x: 5, y: 110 },
+          p2: { x: 85, y: 110 },
+          knownDistanceFt: 80,
+        },
+        lotBoundary: [
+          { x: 5, y: 5 },
+          { x: 85, y: 5 },
+          { x: 85, y: 115 },
+          { x: 5, y: 115 },
+        ],
+        obstacles: [
+          {
+            name: 'Extracted Residence',
+            kind: 'house',
+            points: [
+              { x: 20, y: 35 },
+              { x: 60, y: 35 },
+              { x: 60, y: 70 },
+              { x: 20, y: 70 },
+            ],
+            heightFt: 22,
+          },
+        ],
+        existingFeatures: [
+          {
+            id: 'ext-oak-1',
+            name: 'White Oak',
+            kind: 'tree',
+            stratum: 'Tree',
+            center: { x: 14, y: 90 },
+            canopyRadiusFt: 15,
+            trunkRadiusFt: 1.5,
+            heightFt: 38,
+            transmission: 'Dappled',
+            sourcePhotoId: 'photo-1',
+          },
+        ],
+        slopeZones: [
+          {
+            name: 'South Lawn Slope',
+            points: [
+              { x: 5, y: 75 },
+              { x: 85, y: 75 },
+              { x: 85, y: 115 },
+              { x: 5, y: 115 },
+            ],
+            steepness: 'Gentle',
+            drainage: 'Dry',
+            flowAngleDeg: 180,
+          },
+        ],
+      },
+    });
+
+    expect(state.site.propertyName).toBe('900 Pine Hollow');
+    expect(state.site.northAngleDeg).toBe(12);
+    expect(state.site.lotWidthFt).toBe(90);
+    expect(state.site.propertySurvey?.assetId).toBe('survey-img-1');
+    expect(state.site.sitePhotos.length).toBeGreaterThan(0);
+    expect(state.site.obstacles).toHaveLength(1);
+    expect(state.site.obstacles[0]!.castsShadow).toBe(true);
+    expect(state.site.obstacles[0]!.isFoundation).toBe(true);
+    expect(state.site.existingFeatures).toHaveLength(1);
+    expect(state.site.slopeZones).toHaveLength(1);
+    expect(state.site.slopeZones[0]!.drainage).toBe('Dry');
+    expect(state.scenarios.every((sc) => sc.featureStatuses['ext-oak-1'] === 'Keep')).toBe(true);
+    const linkedPhoto = state.site.sitePhotos.find((p) => p.id === 'photo-1');
+    expect(linkedPhoto?.extractedInsights.some((s) => s.includes('White Oak'))).toBe(true);
+  });
 });
