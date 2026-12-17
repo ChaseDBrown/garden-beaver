@@ -3,6 +3,7 @@ import { SiteCanvas } from './components/canvas/SiteCanvas';
 import { ContextChip } from './components/layout/ContextChip';
 import { LeftRail } from './components/layout/LeftRail';
 import { StatusFooter } from './components/layout/StatusFooter';
+import { BedInspectorPopup } from './components/overlays/BedInspectorPopup';
 import { BottomDock } from './components/overlays/BottomDock';
 import { SitePhotoInspector } from './components/overlays/SitePhotoInspector';
 import { SiteReviewDrawer } from './components/overlays/SiteReviewDrawer';
@@ -17,12 +18,15 @@ export function App(): React.ReactElement {
     site,
     scenarios,
     activeScenario,
+    selectedBed,
+    selectedBedId,
     units,
     activeTab,
     siteReviewComplete,
     snapToGrid,
     gridStepFt,
     canvasTool,
+    draftPoints,
     selectScenario,
     createScenario,
     duplicateScenario,
@@ -36,8 +40,21 @@ export function App(): React.ReactElement {
     toggleUnits,
     setActiveTab,
     toggleSnapToGrid,
+    setCanvasTool,
     togglePanTool,
     setSiteReviewComplete,
+    selectBed,
+    addDraftPoint,
+    cancelDraft,
+    finishDraft,
+    updateBed,
+    deleteBed,
+    moveBedVertex,
+    toggleBedVertexSmooth,
+    insertBedVertex,
+    deleteBedVertex,
+    moveBedCutoutVertex,
+    deleteBedCutout,
   } = useProjectState();
 
   const bounds = useMemo(
@@ -49,6 +66,12 @@ export function App(): React.ReactElement {
 
   const [cursorWorld, setCursorWorld] = useState<Point | null>(null);
   const [selectedPhotoId, setSelectedPhotoId] = useState<string | null>(null);
+  const [activeVertexIndex, setActiveVertexIndex] = useState<number | null>(null);
+
+  const handleSelectBed = (bedId: string | null) => {
+    selectBed(bedId);
+    setActiveVertexIndex(null);
+  };
 
   // Clear photo selection when leaving Site Review or if selected photo is removed
   useEffect(() => {
@@ -84,7 +107,10 @@ export function App(): React.ReactElement {
         activeTab={activeTab}
         siteReviewComplete={siteReviewComplete}
         units={units}
-        onSelectTab={setActiveTab}
+        onSelectTab={(tab) => {
+          setActiveVertexIndex(null);
+          setActiveTab(tab);
+        }}
         onToggleUnits={toggleUnits}
       />
 
@@ -94,11 +120,23 @@ export function App(): React.ReactElement {
             site={site}
             scenarios={scenarios}
             activeScenarioId={activeScenario.id}
-            onSelectScenario={selectScenario}
-            onCreateScenario={(name) => createScenario(name)}
-            onDuplicateScenario={(id) => duplicateScenario(id)}
+            onSelectScenario={(id) => {
+              setActiveVertexIndex(null);
+              selectScenario(id);
+            }}
+            onCreateScenario={(name) => {
+              setActiveVertexIndex(null);
+              createScenario(name);
+            }}
+            onDuplicateScenario={(id) => {
+              setActiveVertexIndex(null);
+              duplicateScenario(id);
+            }}
             onRenameScenario={renameScenario}
-            onDeleteScenario={deleteScenario}
+            onDeleteScenario={(id) => {
+              setActiveVertexIndex(null);
+              deleteScenario(id);
+            }}
           />
 
           <SiteCanvas
@@ -114,7 +152,21 @@ export function App(): React.ReactElement {
             selectedPhotoId={selectedPhotoId}
             onSelectPhoto={setSelectedPhotoId}
             onUpdatePhoto={updateSitePhoto}
+            selectedBedId={selectedBedId}
+            activeVertexIndex={activeVertexIndex}
+            draftPoints={draftPoints}
             onCursorMove={setCursorWorld}
+            onSelectBed={handleSelectBed}
+            onSelectVertex={setActiveVertexIndex}
+            onAddDraftPoint={addDraftPoint}
+            onFinishDraft={finishDraft}
+            onCancelDraft={cancelDraft}
+            onMoveBedVertex={moveBedVertex}
+            onToggleBedVertexSmooth={toggleBedVertexSmooth}
+            onInsertBedVertex={insertBedVertex}
+            onDeleteBedVertex={deleteBedVertex}
+            onMoveBedCutoutVertex={moveBedCutoutVertex}
+            onDeleteBedCutout={deleteBedCutout}
           />
 
           {activeTab === 'site-review' && (
@@ -148,12 +200,40 @@ export function App(): React.ReactElement {
             />
           )}
 
+          {activeTab === 'sun-beds' && selectedBed && (
+            <BedInspectorPopup
+              bed={selectedBed}
+              units={units}
+              isCutoutActive={canvasTool === 'draw-cutout'}
+              activeVertexIndex={activeVertexIndex}
+              onToggleCutout={() =>
+                setCanvasTool(canvasTool === 'draw-cutout' ? 'select' : 'draw-cutout')
+              }
+              onDeleteCutout={deleteBedCutout}
+              onToggleVertexSmooth={toggleBedVertexSmooth}
+              onDeleteVertex={(bedId, index) => {
+                deleteBedVertex(bedId, index);
+                setActiveVertexIndex(null);
+              }}
+              onUpdateBed={updateBed}
+              onDeleteBed={(bedId) => {
+                deleteBed(bedId);
+                setActiveVertexIndex(null);
+              }}
+              onClose={() => handleSelectBed(null)}
+            />
+          )}
+
           <BottomDock
             activeTab={activeTab}
             canvasTool={canvasTool}
             snapToGrid={snapToGrid}
+            draftPointsCount={draftPoints.length}
             onTogglePan={togglePanTool}
             onToggleSnap={toggleSnapToGrid}
+            onSetCanvasTool={setCanvasTool}
+            onFinishDraft={finishDraft}
+            onCancelDraft={cancelDraft}
           />
         </main>
 

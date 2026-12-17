@@ -124,11 +124,10 @@ export function sampleBedOutline(vertices: readonly BedVertex[], curveSteps = 8)
       continue;
     }
 
-    const p0 = prev.smooth ? midpoint(prev, curr) : { x: prev.x, y: prev.y };
-    const p2 = next.smooth ? midpoint(curr, next) : { x: next.x, y: next.y };
-    // Avoid duplicating p0 if the preceding vertex already emitted it
-    for (let s = 0; s <= curveSteps; s++) {
-      if (s === 0 && sampled.length > 0) continue;
+    const p0 = midpoint(prev, curr);
+    const p2 = midpoint(curr, next);
+    const endStep = next.smooth ? curveSteps - 1 : curveSteps;
+    for (let s = 0; s <= endStep; s++) {
       const t = s / curveSteps;
       const inv = 1 - t;
       sampled.push({
@@ -142,7 +141,7 @@ export function sampleBedOutline(vertices: readonly BedVertex[], curveSteps = 8)
 
 export function bedToSvgPath(vertices: readonly BedVertex[], cutouts: readonly Point[][] = []): string {
   const n = vertices.length;
-  if (n === 0) return '';
+  if (n < 3) return '';
 
   const parts: string[] = [];
   const first = vertices[0]!;
@@ -156,6 +155,9 @@ export function bedToSvgPath(vertices: readonly BedVertex[], cutouts: readonly P
     if (curr.smooth) {
       const endPt = midpoint(curr, next);
       parts.push(`Q ${curr.x} ${curr.y} ${endPt.x} ${endPt.y}`);
+      if (!next.smooth) {
+        parts.push(`L ${next.x} ${next.y}`);
+      }
     } else {
       const nextPt = next.smooth ? midpoint(curr, next) : { x: next.x, y: next.y };
       parts.push(`L ${nextPt.x} ${nextPt.y}`);

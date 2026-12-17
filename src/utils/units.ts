@@ -67,3 +67,10 @@ export function formatMulchBulk(cuFt: number, units: UnitSystem): string {
   }
   return `${(cuFt / 27).toFixed(1)} cu yd`;
 }
+
+export function formatMulchDepth(depthInches: number, units: UnitSystem): string {
+  if (units === 'metric') {
+    return `${(depthInches * 2.54).toFixed(1)} cm`;
+  }
+  return `${Number.isInteger(depthInches) ? depthInches : depthInches.toFixed(1)}"`;
+}
