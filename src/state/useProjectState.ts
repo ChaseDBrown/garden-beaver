@@ -1,0 +1,1506 @@
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { STARTER_PLANT_CATALOG } from '../data/plantCatalog';
+import { DEFAULT_CLEARANCE_SETTINGS, INITIAL_SCENARIOS, INITIAL_SITE_BASE } from '../data/sampleSite';
+import { findContainingBed } from '../engine/placementEngine';
+import {
+  applyScaleCalibrationToSite,
+  computeCalibrationMetrics,
+  deriveUsdaZoneFromLatitude,
+  scaleScenarioCoordinates,
+} from '../engine/calibration';
+import {
+  DEFAULT_DB_NAME,
+  loadProjectRecord,
+  pruneUnusedAssets,
+  saveProjectRecord,
+  type PersistedProjectRecord,
+} from '../services/persistence';
+import type { VisionExtractionOutput } from '../services/visionExtraction';
+import type {
+  CanvasTool,
+  ClearanceSettings,
+  DesignScenario,
+  ExistingFeature,
+  FeatureStatus,
+  GardenBed,
+  Obstacle,
+  PlantPlacement,
+  PlantSpecies,
+  Point,
+  PropertySurvey,
+  SelectedSiteItem,
+  SiteBase,
+  SitePhoto,
+  SlopeZone,
+  SunOverrideStroke,
+  UnitSystem,
+  WorkflowTab,
+} from '../types/domain';
+import { compassHeadingToScreenHeading, normalizeDegrees } from '../utils/exif';
+
+export interface ProjectState {
+  site: SiteBase;
+  scenarios: DesignScenario[];
+  activeScenarioId: string;
+  customSpecies: PlantSpecies[];
+  units: UnitSystem;
+  activeTab: WorkflowTab;
+  siteReviewComplete: boolean;
+  snapToGrid: boolean;
+  gridStepFt: number;
+  canvasTool: CanvasTool;
+  clearanceSettings: ClearanceSettings;
+  selectedBedId: string | null;
+  selectedPlacementId: string | null;
+  selectedSiteItem: SelectedSiteItem | null;
+  draftPoints: Point[];
+}
+
+export type ProjectAction =
+  | { type: 'SELECT_SCENARIO'; scenarioId: string }
+  | { type: 'CREATE_SCENARIO'; name: string; description?: string; id?: string }
+  | { type: 'DUPLICATE_SCENARIO'; sourceScenarioId?: string; newName?: string; id?: string }
+  | { type: 'RENAME_SCENARIO'; scenarioId: string; name: string }
+  | { type: 'DELETE_SCENARIO'; scenarioId: string }
+  | { type: 'SET_PROPERTY_SURVEY'; survey: PropertySurvey | undefined }
+  | { type: 'UPDATE_PROPERTY_SURVEY'; patch: Partial<PropertySurvey> }
+  | { type: 'ADD_SITE_PHOTOS'; photos: SitePhoto[] }
+  | { type: 'UPDATE_SITE_PHOTO'; photoId: string; patch: Partial<SitePhoto> }
+  | { type: 'DELETE_SITE_PHOTO'; photoId: string }
+  | {
+      type: 'UPDATE_SITE_META';
+      patch: Partial<
+        Pick<
+          SiteBase,
+          'propertyName' | 'address' | 'latitude' | 'longitude' | 'usdaZone' | 'usdaSubzone'
+        >
+      >;
+    }
+  | { type: 'SET_NORTH_ANGLE'; northAngleDeg: number }
+  | { type: 'MOVE_CALIBRATION_POINT'; which: 'p1' | 'p2'; point: Point }
+  | { type: 'SET_KNOWN_DISTANCE'; knownDistanceFt: number }
+  | { type: 'APPLY_SCALE_CALIBRATION'; targetDistanceFt?: number }
+  | { type: 'MOVE_LOT_VERTEX'; index: number; point: Point }
+  | { type: 'SELECT_SITE_ITEM'; item: SelectedSiteItem | null }
+  | { type: 'ADD_OBSTACLE'; obstacle: Obstacle }
+  | { type: 'UPDATE_OBSTACLE'; obstacleId: string; patch: Partial<Obstacle> }
+  | { type: 'DELETE_OBSTACLE'; obstacleId: string }
+  | { type: 'MOVE_OBSTACLE_VERTEX'; obstacleId: string; index: number; point: Point }
+  | { type: 'INSERT_OBSTACLE_VERTEX'; obstacleId: string; afterIndex: number; point: Point }
+  | { type: 'DELETE_OBSTACLE_VERTEX'; obstacleId: string; index: number }
+  | { type: 'ADD_EXISTING_FEATURE'; feature: ExistingFeature }
+  | { type: 'UPDATE_EXISTING_FEATURE'; featureId: string; patch: Partial<ExistingFeature> }
+  | { type: 'DELETE_EXISTING_FEATURE'; featureId: string }
+  | { type: 'TOGGLE_UNITS' }
+  | { type: 'SET_UNITS'; units: UnitSystem }
+  | { type: 'SET_ACTIVE_TAB'; tab: WorkflowTab }
+  | { type: 'TOGGLE_SNAP_TO_GRID' }
+  | { type: 'SET_GRID_STEP'; stepFt: number }
+  | { type: 'SET_CANVAS_TOOL'; tool: CanvasTool }
+  | { type: 'SET_SITE_REVIEW_COMPLETE'; complete: boolean }
+  | { type: 'HYDRATE_PROJECT'; record: PersistedProjectRecord }
+  | { type: 'SET_FEATURE_STATUS'; featureId: string; status: FeatureStatus }
+  | { type: 'ADD_SUN_OVERRIDE_STROKE'; stroke: SunOverrideStroke }
+  | { type: 'CLEAR_SUN_OVERRIDES' }
+  | { type: 'SET_OBSTACLE_HEIGHT'; obstacleId: string; heightFt: number }
+  | { type: 'SET_FEATURE_HEIGHT'; featureId: string; heightFt: number }
+  | { type: 'SELECT_BED'; bedId: string | null }
+  | { type: 'ADD_DRAFT_POINT'; point: Point }
+  | { type: 'UNDO_DRAFT_POINT' }
+  | { type: 'CANCEL_DRAFT' }
+  | { type: 'FINISH_DRAFT' }
+  | { type: 'UPDATE_BED'; bedId: string; patch: Partial<GardenBed> }
+  | { type: 'DELETE_BED'; bedId: string }
+  | { type: 'MOVE_BED_VERTEX'; bedId: string; index: number; point: Point }
+  | { type: 'TOGGLE_BED_VERTEX_SMOOTH'; bedId: string; index: number }
+  | { type: 'INSERT_BED_VERTEX'; bedId: string; afterIndex: number; point: Point }
+  | { type: 'DELETE_BED_VERTEX'; bedId: string; index: number }
+  | { type: 'MOVE_BED_CUTOUT_VERTEX'; bedId: string; cutoutIndex: number; vertexIndex: number; point: Point }
+  | { type: 'DELETE_BED_CUTOUT'; bedId: string; cutoutIndex: number }
+  | { type: 'APPLY_VISION_EXTRACTION'; extraction: Partial<VisionExtractionOutput> }
+  | { type: 'ADD_CUSTOM_SPECIES'; species: PlantSpecies }
+  | { type: 'SELECT_PLACEMENT'; placementId: string | null }
+  | { type: 'ADD_PLANT_PLACEMENT'; placement: PlantPlacement }
+  | { type: 'MOVE_PLANT_PLACEMENT'; placementId: string; point: Point }
+  | { type: 'UPDATE_PLANT_PLACEMENT'; placementId: string; patch: Partial<PlantPlacement> }
+  | { type: 'DUPLICATE_PLANT_PLACEMENT'; sourcePlacementId: string; newId: string }
+  | { type: 'DELETE_PLANT_PLACEMENT'; placementId: string }
+  | { type: 'SET_CLEARANCE_SETTINGS'; settings: ClearanceSettings };
+
+export interface UseProjectStateOptions {
+  dbName?: string;
+  persistDebounceMs?: number;
+}
+
+let bedIdSeq = 1;
+
+function nextBedId(): string {
+  bedIdSeq += 1;
+  return `bed-${Date.now()}-${bedIdSeq}`;
+}
+
+function generateId(prefix: string): string {
+  if (typeof globalThis.crypto?.randomUUID === 'function') {
+    return `${prefix}-${globalThis.crypto.randomUUID().slice(0, 8)}`;
+  }
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
+function buildDefaultFeatureStatuses(site: SiteBase): Record<string, FeatureStatus> {
+  const statuses: Record<string, FeatureStatus> = {};
+  for (const feat of site.existingFeatures) {
+    statuses[feat.id] = 'Keep';
+  }
+  return statuses;
+}
+
+function cloneScenario(
+  source: DesignScenario,
+  newId: string,
+  newName: string,
+): DesignScenario {
+  const bedIdMap = new Map<string, string>();
+  const clonedBeds = source.gardenBeds.map((bed) => {
+    const nextId = generateId('bed');
+    bedIdMap.set(bed.id, nextId);
+    return {
+      ...bed,
+      id: nextId,
+      vertices: bed.vertices.map((v) => ({ ...v })),
+      cutouts: bed.cutouts.map((ring) => ring.map((pt) => ({ ...pt }))),
+    };
+  });
+
+  const clonedPlacements = source.plantPlacements.map((p) => ({
+    ...p,
+    id: generateId('plant'),
+    bedId: bedIdMap.get(p.bedId) ?? p.bedId,
+  }));
+
+  const clonedOverrides = source.sunOverrides.map((ov) => ({
+    ...ov,
+    id: generateId('sun-ov'),
+  }));
+
+  return {
+    id: newId,
+    name: newName,
+    description: source.description,
+    featureStatuses: { ...source.featureStatuses },
+    gardenBeds: clonedBeds,
+    plantPlacements: clonedPlacements,
+    sunOverrides: clonedOverrides,
+    ...(source.obstacleHeightOverrides
+      ? { obstacleHeightOverrides: { ...source.obstacleHeightOverrides } }
+      : {}),
+    ...(source.featureHeightOverrides
+      ? { featureHeightOverrides: { ...source.featureHeightOverrides } }
+      : {}),
+  };
+}
+
+function updateActiveScenario(
+  state: ProjectState,
+  updater: (scenario: DesignScenario) => DesignScenario,
+): ProjectState {
+  return {
+    ...state,
+    scenarios: state.scenarios.map((sc) =>
+      sc.id === state.activeScenarioId ? updater(sc) : sc,
+    ),
+  };
+}
+
+function updateBedInScenario(
+  scenario: DesignScenario,
+  bedId: string,
+  updater: (bed: GardenBed) => GardenBed,
+): DesignScenario {
+  return {
+    ...scenario,
+    gardenBeds: scenario.gardenBeds.map((bed) => (bed.id === bedId ? updater(bed) : bed)),
+  };
+}
+
+export function createInitialProjectState(): ProjectState {
+  return {
+    site: INITIAL_SITE_BASE,
+    scenarios: INITIAL_SCENARIOS,
+    activeScenarioId: INITIAL_SCENARIOS[0]!.id,
+    customSpecies: [],
+    units: 'imperial',
+    activeTab: 'sun-beds',
+    siteReviewComplete: true,
+    snapToGrid: true,
+    gridStepFt: 1,
+    canvasTool: 'select',
+    clearanceSettings: DEFAULT_CLEARANCE_SETTINGS,
+    selectedBedId: null,
+    selectedPlacementId: null,
+    selectedSiteItem: null,
+    draftPoints: [],
+  };
+}
+
+export function projectReducer(state: ProjectState, action: ProjectAction): ProjectState {
+  switch (action.type) {
+    case 'SELECT_SCENARIO': {
+      const exists = state.scenarios.some((sc) => sc.id === action.scenarioId);
+      if (!exists) return state;
+      return {
+        ...state,
+        activeScenarioId: action.scenarioId,
+        selectedBedId: null,
+        selectedPlacementId: null,
+        draftPoints: [],
+        canvasTool:
+          state.canvasTool === 'pan' || state.canvasTool === 'sun-brush'
+            ? state.canvasTool
+            : 'select',
+      };
+    }
+    case 'CREATE_SCENARIO': {
+      const trimmed = action.name.trim() || `Design Scenario ${state.scenarios.length + 1}`;
+      const id = action.id ?? generateId('scenario');
+      const created: DesignScenario = {
+        id,
+        name: trimmed,
+        description: action.description ?? '',
+        featureStatuses: buildDefaultFeatureStatuses(state.site),
+        gardenBeds: [],
+        plantPlacements: [],
+        sunOverrides: [],
+      };
+      return {
+        ...state,
+        scenarios: [...state.scenarios, created],
+        activeScenarioId: created.id,
+        selectedBedId: null,
+        selectedPlacementId: null,
+        draftPoints: [],
+      };
+    }
+    case 'DUPLICATE_SCENARIO': {
+      const sourceId = action.sourceScenarioId ?? state.activeScenarioId;
+      const source =
+        state.scenarios.find((sc) => sc.id === sourceId) ?? state.scenarios[0];
+      if (!source) return state;
+      const nextName = action.newName?.trim() || `${source.name} (Copy)`;
+      const nextId = action.id ?? generateId('scenario');
+      const duplicated = cloneScenario(source, nextId, nextName);
+      return {
+        ...state,
+        scenarios: [...state.scenarios, duplicated],
+        activeScenarioId: duplicated.id,
+        selectedBedId: null,
+        selectedPlacementId: null,
+        draftPoints: [],
+      };
+    }
+    case 'RENAME_SCENARIO': {
+      const trimmed = action.name.trim();
+      if (!trimmed) return state;
+      return {
+        ...state,
+        scenarios: state.scenarios.map((sc) =>
+          sc.id === action.scenarioId ? { ...sc, name: trimmed } : sc,
+        ),
+      };
+    }
+    case 'DELETE_SCENARIO': {
+      if (state.scenarios.length <= 1) return state;
+      const idx = state.scenarios.findIndex((sc) => sc.id === action.scenarioId);
+      if (idx === -1) return state;
+      const remaining = state.scenarios.filter((sc) => sc.id !== action.scenarioId);
+      const nextActive =
+        state.activeScenarioId === action.scenarioId
+          ? (remaining[Math.min(idx, remaining.length - 1)]?.id ?? remaining[0]!.id)
+          : state.activeScenarioId;
+      return {
+        ...state,
+        scenarios: remaining,
+        activeScenarioId: nextActive,
+        selectedBedId: null,
+        selectedPlacementId: null,
+        draftPoints: [],
+      };
+    }
+    case 'SET_PROPERTY_SURVEY':
+      return {
+        ...state,
+        site: {
+          ...state.site,
+          propertySurvey: action.survey,
+        },
+      };
+    case 'UPDATE_PROPERTY_SURVEY': {
+      if (!state.site.propertySurvey) return state;
+      return {
+        ...state,
+        site: {
+          ...state.site,
+          propertySurvey: {
+            ...state.site.propertySurvey,
+            ...action.patch,
+          },
+        },
+      };
+    }
+    case 'ADD_SITE_PHOTOS': {
+      if (action.photos.length === 0) return state;
+      return {
+        ...state,
+        site: {
+          ...state.site,
+          sitePhotos: [...state.site.sitePhotos, ...action.photos],
+        },
+      };
+    }
+    case 'UPDATE_SITE_PHOTO': {
+      const exists = state.site.sitePhotos.some((p) => p.id === action.photoId);
+      if (!exists) return state;
+      return {
+        ...state,
+        site: {
+          ...state.site,
+          sitePhotos: state.site.sitePhotos.map((photo) =>
+            photo.id === action.photoId ? { ...photo, ...action.patch } : photo,
+          ),
+        },
+      };
+    }
+    case 'DELETE_SITE_PHOTO':
+      return {
+        ...state,
+        site: {
+          ...state.site,
+          sitePhotos: state.site.sitePhotos.filter((photo) => photo.id !== action.photoId),
+        },
+      };
+    case 'UPDATE_SITE_META':
+      return {
+        ...state,
+        site: {
+          ...state.site,
+          ...action.patch,
+        },
+      };
+    case 'SET_NORTH_ANGLE': {
+      const prevNorth = state.site.northAngleDeg;
+      const nextNorth = action.northAngleDeg;
+      const delta = nextNorth - prevNorth;
+      return {
+        ...state,
+        site: {
+          ...state.site,
+          northAngleDeg: nextNorth,
+          sitePhotos: state.site.sitePhotos.map((photo) => {
+            if (photo.exifHeadingDeg !== undefined) {
+              return {
+                ...photo,
+                headingDeg: compassHeadingToScreenHeading(photo.exifHeadingDeg, nextNorth),
+              };
+            }
+            if (photo.exifDetected && delta !== 0) {
+              return {
+                ...photo,
+                headingDeg: normalizeDegrees(photo.headingDeg + delta),
+              };
+            }
+            return photo;
+          }),
+        },
+      };
+    }
+    case 'MOVE_CALIBRATION_POINT':
+      return {
+        ...state,
+        site: {
+          ...state.site,
+          calibration: {
+            ...state.site.calibration,
+            [action.which]: action.point,
+          },
+        },
+      };
+    case 'SET_KNOWN_DISTANCE':
+      return {
+        ...state,
+        site: {
+          ...state.site,
+          calibration: {
+            ...state.site.calibration,
+            knownDistanceFt: action.knownDistanceFt,
+          },
+        },
+      };
+    case 'APPLY_SCALE_CALIBRATION': {
+      const effectiveCal =
+        action.targetDistanceFt !== undefined
+          ? { ...state.site.calibration, knownDistanceFt: action.targetDistanceFt }
+          : state.site.calibration;
+      const { scaleFactor } = computeCalibrationMetrics(effectiveCal);
+      const calibratedSite = applyScaleCalibrationToSite(state.site, action.targetDistanceFt);
+      const calibratedScenarios =
+        Math.abs(scaleFactor - 1) <= 1e-6
+          ? state.scenarios
+          : state.scenarios.map((sc) => scaleScenarioCoordinates(sc, scaleFactor));
+      return {
+        ...state,
+        site: calibratedSite,
+        scenarios: calibratedScenarios,
+      };
+    }
+    case 'MOVE_LOT_VERTEX':
+      return {
+        ...state,
+        site: {
+          ...state.site,
+          lotBoundary: state.site.lotBoundary.map((pt, idx) =>
+            idx === action.index ? action.point : pt,
+          ),
+        },
+      };
+    case 'SELECT_SITE_ITEM':
+      return { ...state, selectedSiteItem: action.item };
+    case 'ADD_OBSTACLE':
+      return {
+        ...state,
+        site: {
+          ...state.site,
+          obstacles: [...state.site.obstacles, action.obstacle],
+        },
+        selectedSiteItem: { kind: 'obstacle', id: action.obstacle.id },
+        canvasTool: 'select',
+      };
+    case 'UPDATE_OBSTACLE':
+      return {
+        ...state,
+        site: {
+          ...state.site,
+          obstacles: state.site.obstacles.map((obs) =>
+            obs.id === action.obstacleId ? { ...obs, ...action.patch } : obs,
+          ),
+        },
+      };
+    case 'DELETE_OBSTACLE':
+      return {
+        ...state,
+        site: {
+          ...state.site,
+          obstacles: state.site.obstacles.filter((obs) => obs.id !== action.obstacleId),
+        },
+        selectedSiteItem:
+          state.selectedSiteItem?.kind === 'obstacle' &&
+          state.selectedSiteItem.id === action.obstacleId
+            ? null
+            : state.selectedSiteItem,
+      };
+    case 'MOVE_OBSTACLE_VERTEX':
+      return {
+        ...state,
+        site: {
+          ...state.site,
+          obstacles: state.site.obstacles.map((obs) =>
+            obs.id === action.obstacleId
+              ? {
+                  ...obs,
+                  points: obs.points.map((pt, idx) =>
+                    idx === action.index ? action.point : pt,
+                  ),
+                }
+              : obs,
+          ),
+        },
+      };
+    case 'INSERT_OBSTACLE_VERTEX':
+      return {
+        ...state,
+        site: {
+          ...state.site,
+          obstacles: state.site.obstacles.map((obs) => {
+            if (obs.id !== action.obstacleId) return obs;
+            const nextPts = [...obs.points];
+            nextPts.splice(action.afterIndex + 1, 0, action.point);
+            return { ...obs, points: nextPts };
+          }),
+        },
+      };
+    case 'DELETE_OBSTACLE_VERTEX':
+      return {
+        ...state,
+        site: {
+          ...state.site,
+          obstacles: state.site.obstacles.map((obs) => {
+            if (obs.id !== action.obstacleId || obs.points.length <= 3) return obs;
+            return {
+              ...obs,
+              points: obs.points.filter((_, idx) => idx !== action.index),
+            };
+          }),
+        },
+      };
+    case 'ADD_EXISTING_FEATURE':
+      return {
+        ...state,
+        site: {
+          ...state.site,
+          existingFeatures: [...state.site.existingFeatures, action.feature],
+        },
+        scenarios: state.scenarios.map((sc) => ({
+          ...sc,
+          featureStatuses: {
+            ...sc.featureStatuses,
+            [action.feature.id]: 'Keep',
+          },
+        })),
+        selectedSiteItem: { kind: 'existing', id: action.feature.id },
+        canvasTool: 'select',
+      };
+    case 'UPDATE_EXISTING_FEATURE':
+      return {
+        ...state,
+        site: {
+          ...state.site,
+          existingFeatures: state.site.existingFeatures.map((feat) =>
+            feat.id === action.featureId ? { ...feat, ...action.patch } : feat,
+          ),
+        },
+      };
+    case 'DELETE_EXISTING_FEATURE':
+      return {
+        ...state,
+        site: {
+          ...state.site,
+          existingFeatures: state.site.existingFeatures.filter(
+            (feat) => feat.id !== action.featureId,
+          ),
+        },
+        scenarios: state.scenarios.map((sc) => {
+          if (!(action.featureId in sc.featureStatuses)) return sc;
+          const nextStatuses = { ...sc.featureStatuses };
+          delete nextStatuses[action.featureId];
+          return { ...sc, featureStatuses: nextStatuses };
+        }),
+        selectedSiteItem:
+          state.selectedSiteItem?.kind === 'existing' &&
+          state.selectedSiteItem.id === action.featureId
+            ? null
+            : state.selectedSiteItem,
+      };
+    case 'TOGGLE_UNITS':
+      return { ...state, units: state.units === 'imperial' ? 'metric' : 'imperial' };
+    case 'SET_UNITS':
+      return { ...state, units: action.units };
+    case 'SET_ACTIVE_TAB':
+      return {
+        ...state,
+        activeTab: action.tab,
+        selectedBedId: null,
+        selectedPlacementId: null,
+        selectedSiteItem: null,
+        draftPoints: [],
+        canvasTool:
+          state.canvasTool === 'pan' ||
+          (state.activeTab === action.tab &&
+            state.canvasTool === 'sun-brush' &&
+            action.tab === 'sun-beds')
+            ? state.canvasTool
+            : 'select',
+      };
+    case 'TOGGLE_SNAP_TO_GRID':
+      return { ...state, snapToGrid: !state.snapToGrid };
+    case 'SET_GRID_STEP':
+      return { ...state, gridStepFt: action.stepFt };
+    case 'SET_CANVAS_TOOL':
+      return {
+        ...state,
+        canvasTool: action.tool,
+        draftPoints: [],
+        selectedBedId: action.tool === 'draw-bed' ? null : state.selectedBedId,
+        selectedSiteItem:
+          action.tool === 'draw-obstacle' || action.tool === 'add-existing'
+            ? null
+            : state.selectedSiteItem,
+      };
+    case 'SET_SITE_REVIEW_COMPLETE':
+      return { ...state, siteReviewComplete: action.complete };
+    case 'HYDRATE_PROJECT': {
+      const { record } = action;
+      const validScenarios =
+        record.scenarios.length > 0 ? record.scenarios : INITIAL_SCENARIOS;
+      const activeExists = validScenarios.some((sc) => sc.id === record.activeScenarioId);
+      return {
+        ...state,
+        site: record.site,
+        scenarios: validScenarios,
+        activeScenarioId: activeExists ? record.activeScenarioId : validScenarios[0]!.id,
+        customSpecies: record.customSpecies ?? [],
+        units: record.settings.units,
+        activeTab: record.settings.activeTab,
+        siteReviewComplete: record.settings.siteReviewComplete,
+        snapToGrid: record.settings.snapToGrid,
+        gridStepFt: record.settings.gridStepFt,
+        clearanceSettings: record.settings.clearanceSettings ?? DEFAULT_CLEARANCE_SETTINGS,
+        selectedBedId: null,
+        selectedPlacementId: null,
+        selectedSiteItem: null,
+        draftPoints: [],
+      };
+    }
+    case 'SET_FEATURE_STATUS':
+      return updateActiveScenario(state, (sc) => ({
+        ...sc,
+        featureStatuses: {
+          ...sc.featureStatuses,
+          [action.featureId]: action.status,
+        },
+      }));
+    case 'ADD_SUN_OVERRIDE_STROKE':
+      return updateActiveScenario(state, (sc) => ({
+        ...sc,
+        sunOverrides: [...sc.sunOverrides, action.stroke],
+      }));
+    case 'CLEAR_SUN_OVERRIDES':
+      return updateActiveScenario(state, (sc) => ({
+        ...sc,
+        sunOverrides: [],
+      }));
+    case 'SET_OBSTACLE_HEIGHT':
+      return updateActiveScenario(state, (sc) => ({
+        ...sc,
+        obstacleHeightOverrides: {
+          ...sc.obstacleHeightOverrides,
+          [action.obstacleId]: Math.max(0, action.heightFt),
+        },
+      }));
+    case 'SET_FEATURE_HEIGHT':
+      return updateActiveScenario(state, (sc) => ({
+        ...sc,
+        featureHeightOverrides: {
+          ...sc.featureHeightOverrides,
+          [action.featureId]: Math.max(1, action.heightFt),
+        },
+      }));
+    case 'SELECT_BED':
+      return { ...state, selectedBedId: action.bedId };
+    case 'ADD_DRAFT_POINT':
+      return { ...state, draftPoints: [...state.draftPoints, action.point] };
+    case 'UNDO_DRAFT_POINT':
+      return { ...state, draftPoints: state.draftPoints.slice(0, -1) };
+    case 'CANCEL_DRAFT':
+      return { ...state, draftPoints: [], canvasTool: 'select' };
+    case 'FINISH_DRAFT': {
+      if (state.draftPoints.length < 3) {
+        return { ...state, draftPoints: [], canvasTool: 'select' };
+      }
+      if (state.canvasTool === 'draw-bed') {
+        const active = state.scenarios.find((s) => s.id === state.activeScenarioId);
+        const bedNum = (active?.gardenBeds.length ?? 0) + 1;
+        const newBed: GardenBed = {
+          id: nextBedId(),
+          name: `Garden Bed ${bedNum}`,
+          vertices: state.draftPoints.map((pt) => ({ x: pt.x, y: pt.y, smooth: true })),
+          cutouts: [],
+          mulchType: 'Shredded Hardwood Bark',
+          mulchDepthInches: 3,
+          defaultSpacingMode: 'Natural Touch',
+        };
+        return {
+          ...updateActiveScenario(state, (sc) => ({
+            ...sc,
+            gardenBeds: [...sc.gardenBeds, newBed],
+          })),
+          selectedBedId: newBed.id,
+          draftPoints: [],
+          canvasTool: 'select',
+        };
+      }
+      if (state.canvasTool === 'draw-cutout' && state.selectedBedId) {
+        const targetId = state.selectedBedId;
+        const hole = state.draftPoints.map((pt) => ({ x: pt.x, y: pt.y }));
+        return {
+          ...updateActiveScenario(state, (sc) =>
+            updateBedInScenario(sc, targetId, (bed) => ({
+              ...bed,
+              cutouts: [...bed.cutouts, hole],
+            })),
+          ),
+          draftPoints: [],
+          canvasTool: 'select',
+        };
+      }
+      if (state.canvasTool === 'draw-obstacle') {
+        const newObs: Obstacle = {
+          id: generateId('obs'),
+          name: `New Structure ${state.site.obstacles.length + 1}`,
+          kind: 'house',
+          points: state.draftPoints.map((pt) => ({ x: pt.x, y: pt.y })),
+          heightFt: 12,
+          castsShadow: true,
+          isFoundation: true,
+        };
+        return {
+          ...state,
+          site: {
+            ...state.site,
+            obstacles: [...state.site.obstacles, newObs],
+          },
+          selectedSiteItem: { kind: 'obstacle', id: newObs.id },
+          draftPoints: [],
+          canvasTool: 'select',
+        };
+      }
+      return { ...state, draftPoints: [], canvasTool: 'select' };
+    }
+    case 'UPDATE_BED':
+      return updateActiveScenario(state, (sc) =>
+        updateBedInScenario(sc, action.bedId, (bed) => ({ ...bed, ...action.patch })),
+      );
+    case 'DELETE_BED':
+      if (!action.bedId) return state;
+      return {
+        ...updateActiveScenario(state, (sc) => ({
+          ...sc,
+          gardenBeds: sc.gardenBeds.filter((b) => b.id !== action.bedId),
+          plantPlacements: sc.plantPlacements.filter((p) => p.bedId !== action.bedId),
+        })),
+        selectedBedId: state.selectedBedId === action.bedId ? null : state.selectedBedId,
+        draftPoints: state.selectedBedId === action.bedId ? [] : state.draftPoints,
+        canvasTool:
+          state.selectedBedId === action.bedId && state.canvasTool === 'draw-cutout'
+            ? 'select'
+            : state.canvasTool,
+      };
+    case 'MOVE_BED_VERTEX':
+      return updateActiveScenario(state, (sc) =>
+        updateBedInScenario(sc, action.bedId, (bed) => ({
+          ...bed,
+          vertices: bed.vertices.map((v, idx) =>
+            idx === action.index ? { ...v, x: action.point.x, y: action.point.y } : v,
+          ),
+        })),
+      );
+    case 'TOGGLE_BED_VERTEX_SMOOTH':
+      return updateActiveScenario(state, (sc) =>
+        updateBedInScenario(sc, action.bedId, (bed) => ({
+          ...bed,
+          vertices: bed.vertices.map((v, idx) =>
+            idx === action.index ? { ...v, smooth: !v.smooth } : v,
+          ),
+        })),
+      );
+    case 'INSERT_BED_VERTEX':
+      return updateActiveScenario(state, (sc) =>
+        updateBedInScenario(sc, action.bedId, (bed) => {
+          const nextVerts = [...bed.vertices];
+          nextVerts.splice(action.afterIndex + 1, 0, {
+            x: action.point.x,
+            y: action.point.y,
+            smooth: true,
+          });
+          return { ...bed, vertices: nextVerts };
+        }),
+      );
+    case 'DELETE_BED_VERTEX':
+      return updateActiveScenario(state, (sc) =>
+        updateBedInScenario(sc, action.bedId, (bed) => {
+          if (bed.vertices.length <= 3) return bed;
+          return {
+            ...bed,
+            vertices: bed.vertices.filter((_, idx) => idx !== action.index),
+          };
+        }),
+      );
+    case 'MOVE_BED_CUTOUT_VERTEX':
+      return updateActiveScenario(state, (sc) =>
+        updateBedInScenario(sc, action.bedId, (bed) => ({
+          ...bed,
+          cutouts: bed.cutouts.map((cutout, cIdx) =>
+            cIdx === action.cutoutIndex
+              ? cutout.map((pt, vIdx) =>
+                  vIdx === action.vertexIndex ? { x: action.point.x, y: action.point.y } : pt,
+                )
+              : cutout,
+          ),
+        })),
+      );
+    case 'DELETE_BED_CUTOUT':
+      return updateActiveScenario(state, (sc) =>
+        updateBedInScenario(sc, action.bedId, (bed) => ({
+          ...bed,
+          cutouts: bed.cutouts.filter((_, idx) => idx !== action.cutoutIndex),
+        })),
+      );
+    case 'APPLY_VISION_EXTRACTION': {
+      const ext = action.extraction;
+      const nextNorth =
+        ext.northAngleDeg !== undefined
+          ? ((Math.round(ext.northAngleDeg) + 540) % 360) - 180
+          : state.site.northAngleDeg;
+      const northDelta = nextNorth - state.site.northAngleDeg;
+
+      const derivedZone =
+        ext.latitude !== undefined && ext.usdaZone === undefined
+          ? deriveUsdaZoneFromLatitude(ext.latitude)
+          : undefined;
+
+      const nextObstacles: Obstacle[] = ext.obstacles
+        ? ext.obstacles.map((obs, idx) => ({
+            id: obs.id ?? generateId(`obs-ext-${idx + 1}`),
+            name: obs.name,
+            kind: obs.kind,
+            points: obs.points.map((pt) => ({ x: pt.x, y: pt.y })),
+            heightFt: obs.heightFt,
+            castsShadow: obs.castsShadow ?? (obs.kind !== 'hardscape' && obs.heightFt > 0),
+            isFoundation: obs.isFoundation ?? (obs.kind === 'house' || obs.kind === 'porch'),
+            isHardscape: obs.isHardscape ?? obs.kind === 'hardscape',
+          }))
+        : state.site.obstacles;
+
+      const nextFeatures: ExistingFeature[] = ext.existingFeatures
+        ? ext.existingFeatures.map((feat, idx) => ({
+            id: feat.id ?? generateId(`feat-ext-${idx + 1}`),
+            name: feat.name,
+            kind: feat.kind,
+            stratum: feat.stratum,
+            center: { x: feat.center.x, y: feat.center.y },
+            canopyRadiusFt: feat.canopyRadiusFt,
+            trunkRadiusFt: feat.trunkRadiusFt,
+            heightFt: feat.heightFt,
+            transmission: feat.transmission,
+            sourcePhotoId: feat.sourcePhotoId,
+            notes: feat.notes ?? 'Extracted from Property Survey / Site Photo.',
+          }))
+        : state.site.existingFeatures;
+
+      const nextSlopeZones: SlopeZone[] = ext.slopeZones
+        ? ext.slopeZones.map((zone, idx) => ({
+            id: zone.id ?? generateId(`slope-ext-${idx + 1}`),
+            name: zone.name,
+            points: zone.points.map((pt) => ({ x: pt.x, y: pt.y })),
+            steepness: zone.steepness,
+            drainage: zone.drainage,
+            flowAngleDeg: zone.flowAngleDeg,
+            notes: zone.notes ?? '',
+          }))
+        : state.site.slopeZones;
+
+      const insightsByPhoto = new Map<string, string[]>();
+      for (const feat of nextFeatures) {
+        if (!feat.sourcePhotoId) continue;
+        const summary = `${feat.name} (${feat.stratum}, ~${Math.round(feat.canopyRadiusFt * 2)} ft spread, ~${Math.round(feat.heightFt)} ft tall)`;
+        const existing = insightsByPhoto.get(feat.sourcePhotoId) ?? [];
+        existing.push(summary);
+        insightsByPhoto.set(feat.sourcePhotoId, existing);
+      }
+
+      const nextSitePhotos = state.site.sitePhotos.map((photo) => {
+        let nextHeading = photo.headingDeg;
+        if (photo.exifHeadingDeg !== undefined) {
+          nextHeading = compassHeadingToScreenHeading(photo.exifHeadingDeg, nextNorth);
+        } else if (photo.exifDetected && northDelta !== 0) {
+          nextHeading = normalizeDegrees(photo.headingDeg + northDelta);
+        }
+
+        const newInsights = insightsByPhoto.get(photo.id);
+        if (!newInsights || newInsights.length === 0) {
+          return nextHeading === photo.headingDeg ? photo : { ...photo, headingDeg: nextHeading };
+        }
+        const mergedInsights = Array.from(new Set([...photo.extractedInsights, ...newInsights]));
+        return {
+          ...photo,
+          headingDeg: nextHeading,
+          extractedInsights: mergedInsights,
+        };
+      });
+
+      const nextSite: SiteBase = {
+        ...state.site,
+        propertyName: ext.propertyName ?? state.site.propertyName,
+        address: ext.address ?? state.site.address,
+        latitude: ext.latitude ?? state.site.latitude,
+        longitude: ext.longitude ?? state.site.longitude,
+        usdaZone: ext.usdaZone ?? derivedZone?.usdaZone ?? state.site.usdaZone,
+        usdaSubzone: ext.usdaSubzone ?? derivedZone?.usdaSubzone ?? state.site.usdaSubzone,
+        lotWidthFt: ext.lotWidthFt ?? state.site.lotWidthFt,
+        lotHeightFt: ext.lotHeightFt ?? state.site.lotHeightFt,
+        northAngleDeg: nextNorth,
+        calibration: ext.calibration
+          ? {
+              p1: { ...ext.calibration.p1 },
+              p2: { ...ext.calibration.p2 },
+              knownDistanceFt: ext.calibration.knownDistanceFt,
+            }
+          : state.site.calibration,
+        lotBoundary: ext.lotBoundary
+          ? ext.lotBoundary.map((pt) => ({ x: pt.x, y: pt.y }))
+          : state.site.lotBoundary,
+        obstacles: nextObstacles,
+        existingFeatures: nextFeatures,
+        slopeZones: nextSlopeZones,
+        sitePhotos: nextSitePhotos,
+      };
+
+      const nextScenarios = state.scenarios.map((sc) => {
+        const nextStatuses: Record<string, FeatureStatus> = {};
+        for (const feat of nextFeatures) {
+          nextStatuses[feat.id] = sc.featureStatuses[feat.id] ?? 'Keep';
+        }
+        return {
+          ...sc,
+          featureStatuses: nextStatuses,
+        };
+      });
+
+      return {
+        ...state,
+        site: nextSite,
+        scenarios: nextScenarios,
+        selectedSiteItem: null,
+        draftPoints: [],
+      };
+    }
+    case 'ADD_CUSTOM_SPECIES':
+      return {
+        ...state,
+        customSpecies: [...state.customSpecies, action.species],
+      };
+    case 'SELECT_PLACEMENT':
+      return {
+        ...state,
+        selectedPlacementId: action.placementId,
+      };
+    case 'ADD_PLANT_PLACEMENT':
+      return {
+        ...updateActiveScenario(state, (sc) => ({
+          ...sc,
+          plantPlacements: [...sc.plantPlacements, action.placement],
+        })),
+        selectedPlacementId: action.placement.id,
+      };
+    case 'MOVE_PLANT_PLACEMENT':
+      return updateActiveScenario(state, (sc) => {
+        const containingBed = findContainingBed(action.point, sc.gardenBeds);
+        return {
+          ...sc,
+          plantPlacements: sc.plantPlacements.map((p) =>
+            p.id === action.placementId
+              ? {
+                  ...p,
+                  x: action.point.x,
+                  y: action.point.y,
+                  bedId: containingBed ? containingBed.id : '',
+                }
+              : p,
+          ),
+        };
+      });
+    case 'UPDATE_PLANT_PLACEMENT':
+      return updateActiveScenario(state, (sc) => ({
+        ...sc,
+        plantPlacements: sc.plantPlacements.map((p) =>
+          p.id === action.placementId ? { ...p, ...action.patch } : p,
+        ),
+      }));
+    case 'DUPLICATE_PLANT_PLACEMENT': {
+      const active = state.scenarios.find((s) => s.id === state.activeScenarioId);
+      const source = active?.plantPlacements.find((p) => p.id === action.sourcePlacementId);
+      if (!source) return state;
+      const offsetPt = {
+        x: Math.min(state.site.lotWidthFt - 1, source.x + 1.5),
+        y: Math.min(state.site.lotHeightFt - 1, source.y + 1.5),
+      };
+      const containingBed = active ? findContainingBed(offsetPt, active.gardenBeds) : undefined;
+      const duplicated: PlantPlacement = {
+        ...source,
+        id: action.newId,
+        x: offsetPt.x,
+        y: offsetPt.y,
+        bedId: containingBed ? containingBed.id : source.bedId,
+      };
+      return {
+        ...updateActiveScenario(state, (sc) => ({
+          ...sc,
+          plantPlacements: [...sc.plantPlacements, duplicated],
+        })),
+        selectedPlacementId: duplicated.id,
+      };
+    }
+    case 'DELETE_PLANT_PLACEMENT':
+      return {
+        ...updateActiveScenario(state, (sc) => ({
+          ...sc,
+          plantPlacements: sc.plantPlacements.filter((p) => p.id !== action.placementId),
+        })),
+        selectedPlacementId:
+          state.selectedPlacementId === action.placementId ? null : state.selectedPlacementId,
+      };
+    case 'SET_CLEARANCE_SETTINGS':
+      return {
+        ...state,
+        clearanceSettings: action.settings,
+      };
+    default:
+      return state;
+  }
+}
+
+export function useProjectState(options: UseProjectStateOptions = {}) {
+  const dbName = options.dbName ?? DEFAULT_DB_NAME;
+  const persistDebounceMs = options.persistDebounceMs ?? 150;
+
+  const [state, rawDispatch] = useReducer(projectReducer, undefined, createInitialProjectState);
+  const [isHydrated, setIsHydrated] = useState(false);
+
+  const hasUserMutatedRef = useRef(false);
+  const skipNextPersistRef = useRef(false);
+  const latestStateRef = useRef(state);
+  latestStateRef.current = state;
+
+  const dispatch = useCallback((action: ProjectAction) => {
+    if (action.type !== 'HYDRATE_PROJECT') {
+      hasUserMutatedRef.current = true;
+    }
+    rawDispatch(action);
+  }, []);
+
+  // Load persisted project from IndexedDB on mount
+  useEffect(() => {
+    let cancelled = false;
+    loadProjectRecord({ dbName })
+      .then((record) => {
+        if (cancelled) return;
+        if (record && !hasUserMutatedRef.current) {
+          skipNextPersistRef.current = true;
+          rawDispatch({ type: 'HYDRATE_PROJECT', record });
+        }
+        setIsHydrated(true);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setIsHydrated(true);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [dbName]);
+
+  // Auto-save state mutations to IndexedDB
+  useEffect(() => {
+    if (!isHydrated && !hasUserMutatedRef.current) return;
+    if (skipNextPersistRef.current) {
+      skipNextPersistRef.current = false;
+      return;
+    }
+    if (!hasUserMutatedRef.current) return;
+
+    const persistNow = () => {
+      const s = latestStateRef.current;
+      void saveProjectRecord(
+        {
+          site: s.site,
+          scenarios: s.scenarios,
+          activeScenarioId: s.activeScenarioId,
+          customSpecies: s.customSpecies,
+          settings: {
+            units: s.units,
+            activeTab: s.activeTab,
+            siteReviewComplete: s.siteReviewComplete,
+            snapToGrid: s.snapToGrid,
+            gridStepFt: s.gridStepFt,
+            clearanceSettings: s.clearanceSettings,
+          },
+        },
+        { dbName },
+      ).then(() => pruneUnusedAssets(s.site, { dbName }));
+    };
+
+    const timer = window.setTimeout(persistNow, persistDebounceMs);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [state, isHydrated, dbName, persistDebounceMs]);
+
+  const activeScenario = useMemo(
+    () => state.scenarios.find((s) => s.id === state.activeScenarioId) ?? state.scenarios[0]!,
+    [state.activeScenarioId, state.scenarios],
+  );
+
+  const selectedBed = useMemo(
+    () => activeScenario.gardenBeds.find((b) => b.id === state.selectedBedId) ?? null,
+    [activeScenario.gardenBeds, state.selectedBedId],
+  );
+
+  const allSpecies = useMemo(
+    () => [...STARTER_PLANT_CATALOG, ...state.customSpecies],
+    [state.customSpecies],
+  );
+
+  const selectedPlacement = useMemo(
+    () => activeScenario.plantPlacements.find((p) => p.id === state.selectedPlacementId) ?? null,
+    [activeScenario.plantPlacements, state.selectedPlacementId],
+  );
+
+  const selectScenario = useCallback(
+    (scenarioId: string) => dispatch({ type: 'SELECT_SCENARIO', scenarioId }),
+    [dispatch],
+  );
+  const createScenario = useCallback(
+    (name: string, description?: string) =>
+      dispatch({ type: 'CREATE_SCENARIO', name, description }),
+    [dispatch],
+  );
+  const duplicateScenario = useCallback(
+    (sourceScenarioId?: string, newName?: string) =>
+      dispatch({ type: 'DUPLICATE_SCENARIO', sourceScenarioId, newName }),
+    [dispatch],
+  );
+  const renameScenario = useCallback(
+    (scenarioId: string, name: string) =>
+      dispatch({ type: 'RENAME_SCENARIO', scenarioId, name }),
+    [dispatch],
+  );
+  const deleteScenario = useCallback(
+    (scenarioId: string) => dispatch({ type: 'DELETE_SCENARIO', scenarioId }),
+    [dispatch],
+  );
+
+  const setPropertySurvey = useCallback(
+    (survey: PropertySurvey | undefined) => dispatch({ type: 'SET_PROPERTY_SURVEY', survey }),
+    [dispatch],
+  );
+  const updatePropertySurvey = useCallback(
+    (patch: Partial<PropertySurvey>) => dispatch({ type: 'UPDATE_PROPERTY_SURVEY', patch }),
+    [dispatch],
+  );
+  const addSitePhotos = useCallback(
+    (photos: SitePhoto[]) => dispatch({ type: 'ADD_SITE_PHOTOS', photos }),
+    [dispatch],
+  );
+  const updateSitePhoto = useCallback(
+    (photoId: string, patch: Partial<SitePhoto>) =>
+      dispatch({ type: 'UPDATE_SITE_PHOTO', photoId, patch }),
+    [dispatch],
+  );
+  const deleteSitePhoto = useCallback(
+    (photoId: string) => dispatch({ type: 'DELETE_SITE_PHOTO', photoId }),
+    [dispatch],
+  );
+  const updateSiteMeta = useCallback(
+    (
+      patch: Partial<
+        Pick<
+          SiteBase,
+          'propertyName' | 'address' | 'latitude' | 'longitude' | 'usdaZone' | 'usdaSubzone'
+        >
+      >,
+    ) => dispatch({ type: 'UPDATE_SITE_META', patch }),
+    [dispatch],
+  );
+  const setNorthAngle = useCallback(
+    (northAngleDeg: number) => dispatch({ type: 'SET_NORTH_ANGLE', northAngleDeg }),
+    [dispatch],
+  );
+  const moveCalibrationPoint = useCallback(
+    (which: 'p1' | 'p2', point: Point) =>
+      dispatch({ type: 'MOVE_CALIBRATION_POINT', which, point }),
+    [dispatch],
+  );
+  const setKnownDistance = useCallback(
+    (knownDistanceFt: number) => dispatch({ type: 'SET_KNOWN_DISTANCE', knownDistanceFt }),
+    [dispatch],
+  );
+  const applyScaleCalibration = useCallback(
+    (targetDistanceFt?: number) =>
+      dispatch({ type: 'APPLY_SCALE_CALIBRATION', targetDistanceFt }),
+    [dispatch],
+  );
+  const moveLotVertex = useCallback(
+    (index: number, point: Point) => dispatch({ type: 'MOVE_LOT_VERTEX', index, point }),
+    [dispatch],
+  );
+  const selectSiteItem = useCallback(
+    (item: SelectedSiteItem | null) => dispatch({ type: 'SELECT_SITE_ITEM', item }),
+    [dispatch],
+  );
+  const addObstacle = useCallback(
+    (obstacle: Obstacle) => dispatch({ type: 'ADD_OBSTACLE', obstacle }),
+    [dispatch],
+  );
+  const updateObstacle = useCallback(
+    (obstacleId: string, patch: Partial<Obstacle>) =>
+      dispatch({ type: 'UPDATE_OBSTACLE', obstacleId, patch }),
+    [dispatch],
+  );
+  const deleteObstacle = useCallback(
+    (obstacleId: string) => dispatch({ type: 'DELETE_OBSTACLE', obstacleId }),
+    [dispatch],
+  );
+  const moveObstacleVertex = useCallback(
+    (obstacleId: string, index: number, point: Point) =>
+      dispatch({ type: 'MOVE_OBSTACLE_VERTEX', obstacleId, index, point }),
+    [dispatch],
+  );
+  const insertObstacleVertex = useCallback(
+    (obstacleId: string, afterIndex: number, point: Point) =>
+      dispatch({ type: 'INSERT_OBSTACLE_VERTEX', obstacleId, afterIndex, point }),
+    [dispatch],
+  );
+  const deleteObstacleVertex = useCallback(
+    (obstacleId: string, index: number) =>
+      dispatch({ type: 'DELETE_OBSTACLE_VERTEX', obstacleId, index }),
+    [dispatch],
+  );
+  const addExistingFeature = useCallback(
+    (feature: ExistingFeature) => dispatch({ type: 'ADD_EXISTING_FEATURE', feature }),
+    [dispatch],
+  );
+  const addExistingFeatureAt = useCallback(
+    (point: Point) => {
+      const feature: ExistingFeature = {
+        id: generateId('existing'),
+        name: `Existing Shrub ${latestStateRef.current.site.existingFeatures.length + 1}`,
+        kind: 'shrub',
+        stratum: 'Shrub',
+        center: point,
+        canopyRadiusFt: 2.5,
+        trunkRadiusFt: 0.4,
+        heightFt: 5,
+        transmission: 'Dappled',
+        notes: 'Added manually during Site Review.',
+      };
+      dispatch({ type: 'ADD_EXISTING_FEATURE', feature });
+    },
+    [dispatch],
+  );
+  const updateExistingFeature = useCallback(
+    (featureId: string, patch: Partial<ExistingFeature>) =>
+      dispatch({ type: 'UPDATE_EXISTING_FEATURE', featureId, patch }),
+    [dispatch],
+  );
+  const deleteExistingFeature = useCallback(
+    (featureId: string) => dispatch({ type: 'DELETE_EXISTING_FEATURE', featureId }),
+    [dispatch],
+  );
+
+  const toggleUnits = useCallback(() => dispatch({ type: 'TOGGLE_UNITS' }), [dispatch]);
+  const setUnits = useCallback(
+    (units: UnitSystem) => dispatch({ type: 'SET_UNITS', units }),
+    [dispatch],
+  );
+  const setActiveTab = useCallback(
+    (tab: WorkflowTab) => dispatch({ type: 'SET_ACTIVE_TAB', tab }),
+    [dispatch],
+  );
+  const toggleSnapToGrid = useCallback(() => dispatch({ type: 'TOGGLE_SNAP_TO_GRID' }), [dispatch]);
+  const setCanvasTool = useCallback(
+    (tool: CanvasTool) => dispatch({ type: 'SET_CANVAS_TOOL', tool }),
+    [dispatch],
+  );
+  const togglePanTool = useCallback(() => {
+    dispatch({
+      type: 'SET_CANVAS_TOOL',
+      tool: state.canvasTool === 'pan' ? 'select' : 'pan',
+    });
+  }, [dispatch, state.canvasTool]);
+  const setSiteReviewComplete = useCallback(
+    (complete: boolean) => dispatch({ type: 'SET_SITE_REVIEW_COMPLETE', complete }),
+    [dispatch],
+  );
+  const setFeatureStatus = useCallback(
+    (featureId: string, status: FeatureStatus) =>
+      dispatch({ type: 'SET_FEATURE_STATUS', featureId, status }),
+    [dispatch],
+  );
+  const addSunOverrideStroke = useCallback(
+    (stroke: SunOverrideStroke) => dispatch({ type: 'ADD_SUN_OVERRIDE_STROKE', stroke }),
+    [dispatch],
+  );
+  const clearSunOverrides = useCallback(() => dispatch({ type: 'CLEAR_SUN_OVERRIDES' }), [dispatch]);
+  const setObstacleHeight = useCallback(
+    (obstacleId: string, heightFt: number) =>
+      dispatch({ type: 'SET_OBSTACLE_HEIGHT', obstacleId, heightFt }),
+    [dispatch],
+  );
+  const setFeatureHeight = useCallback(
+    (featureId: string, heightFt: number) =>
+      dispatch({ type: 'SET_FEATURE_HEIGHT', featureId, heightFt }),
+    [dispatch],
+  );
+
+  const selectBed = useCallback(
+    (bedId: string | null) => dispatch({ type: 'SELECT_BED', bedId }),
+    [dispatch],
+  );
+  const addDraftPoint = useCallback(
+    (point: Point) => dispatch({ type: 'ADD_DRAFT_POINT', point }),
+    [dispatch],
+  );
+  const undoDraftPoint = useCallback(() => dispatch({ type: 'UNDO_DRAFT_POINT' }), [dispatch]);
+  const cancelDraft = useCallback(() => dispatch({ type: 'CANCEL_DRAFT' }), [dispatch]);
+  const finishDraft = useCallback(() => dispatch({ type: 'FINISH_DRAFT' }), [dispatch]);
+
+  const updateBed = useCallback(
+    (bedId: string, patch: Partial<GardenBed>) => dispatch({ type: 'UPDATE_BED', bedId, patch }),
+    [dispatch],
+  );
+  const deleteBed = useCallback(
+    (bedId: string) => dispatch({ type: 'DELETE_BED', bedId }),
+    [dispatch],
+  );
+  const moveBedVertex = useCallback(
+    (bedId: string, index: number, point: Point) =>
+      dispatch({ type: 'MOVE_BED_VERTEX', bedId, index, point }),
+    [dispatch],
+  );
+  const toggleBedVertexSmooth = useCallback(
+    (bedId: string, index: number) =>
+      dispatch({ type: 'TOGGLE_BED_VERTEX_SMOOTH', bedId, index }),
+    [dispatch],
+  );
+  const insertBedVertex = useCallback(
+    (bedId: string, afterIndex: number, point: Point) =>
+      dispatch({ type: 'INSERT_BED_VERTEX', bedId, afterIndex, point }),
+    [dispatch],
+  );
+  const deleteBedVertex = useCallback(
+    (bedId: string, index: number) => dispatch({ type: 'DELETE_BED_VERTEX', bedId, index }),
+    [dispatch],
+  );
+  const moveBedCutoutVertex = useCallback(
+    (bedId: string, cutoutIndex: number, vertexIndex: number, point: Point) =>
+      dispatch({ type: 'MOVE_BED_CUTOUT_VERTEX', bedId, cutoutIndex, vertexIndex, point }),
+    [dispatch],
+  );
+  const deleteBedCutout = useCallback(
+    (bedId: string, cutoutIndex: number) =>
+      dispatch({ type: 'DELETE_BED_CUTOUT', bedId, cutoutIndex }),
+    [dispatch],
+  );
+  const applyVisionExtraction = useCallback(
+    (extraction: Partial<VisionExtractionOutput>) =>
+      dispatch({ type: 'APPLY_VISION_EXTRACTION', extraction }),
+    [dispatch],
+  );
+
+  const addCustomSpecies = useCallback(
+    (species: PlantSpecies) => dispatch({ type: 'ADD_CUSTOM_SPECIES', species }),
+    [dispatch],
+  );
+  const selectPlacement = useCallback(
+    (placementId: string | null) => dispatch({ type: 'SELECT_PLACEMENT', placementId }),
+    [dispatch],
+  );
+  const addPlantPlacement = useCallback(
+    (input: Omit<PlantPlacement, 'id'>) => {
+      const id = generateId('plant');
+      dispatch({ type: 'ADD_PLANT_PLACEMENT', placement: { ...input, id } });
+      return id;
+    },
+    [dispatch],
+  );
+  const movePlantPlacement = useCallback(
+    (placementId: string, point: Point) =>
+      dispatch({ type: 'MOVE_PLANT_PLACEMENT', placementId, point }),
+    [dispatch],
+  );
+  const updatePlantPlacement = useCallback(
+    (placementId: string, patch: Partial<PlantPlacement>) =>
+      dispatch({ type: 'UPDATE_PLANT_PLACEMENT', placementId, patch }),
+    [dispatch],
+  );
+  const duplicatePlantPlacement = useCallback(
+    (sourcePlacementId: string) => {
+      const newId = generateId('plant');
+      dispatch({ type: 'DUPLICATE_PLANT_PLACEMENT', sourcePlacementId, newId });
+      return newId;
+    },
+    [dispatch],
+  );
+  const deletePlantPlacement = useCallback(
+    (placementId: string) => dispatch({ type: 'DELETE_PLANT_PLACEMENT', placementId }),
+    [dispatch],
+  );
+  const setClearanceSettings = useCallback(
+    (settings: ClearanceSettings) => dispatch({ type: 'SET_CLEARANCE_SETTINGS', settings }),
+    [dispatch],
+  );
+  const hydrateProject = useCallback((record: PersistedProjectRecord) => {
+    hasUserMutatedRef.current = true;
+    skipNextPersistRef.current = true;
+    rawDispatch({ type: 'HYDRATE_PROJECT', record });
+  }, []);
+
+  return {
+    ...state,
+    isHydrated,
+    activeScenario,
+    selectedBed,
+    allSpecies,
+    selectedPlacement,
+    selectScenario,
+    createScenario,
+    duplicateScenario,
+    renameScenario,
+    deleteScenario,
+    setPropertySurvey,
+    updatePropertySurvey,
+    addSitePhotos,
+    updateSitePhoto,
+    deleteSitePhoto,
+    updateSiteMeta,
+    setNorthAngle,
+    moveCalibrationPoint,
+    setKnownDistance,
+    applyScaleCalibration,
+    moveLotVertex,
+    selectSiteItem,
+    addObstacle,
+    updateObstacle,
+    deleteObstacle,
+    moveObstacleVertex,
+    insertObstacleVertex,
+    deleteObstacleVertex,
+    addExistingFeature,
+    addExistingFeatureAt,
+    updateExistingFeature,
+    deleteExistingFeature,
+    toggleUnits,
+    setUnits,
+    setActiveTab,
+    toggleSnapToGrid,
+    setCanvasTool,
+    togglePanTool,
+    setSiteReviewComplete,
+    setFeatureStatus,
+    addSunOverrideStroke,
+    clearSunOverrides,
+    setObstacleHeight,
+    setFeatureHeight,
+    selectBed,
+    addDraftPoint,
+    undoDraftPoint,
+    cancelDraft,
+    finishDraft,
+    updateBed,
+    deleteBed,
+    moveBedVertex,
+    toggleBedVertexSmooth,
+    insertBedVertex,
+    deleteBedVertex,
+    moveBedCutoutVertex,
+    deleteBedCutout,
+    applyVisionExtraction,
+    addCustomSpecies,
+    selectPlacement,
+    addPlantPlacement,
+    movePlantPlacement,
+    updatePlantPlacement,
+    duplicatePlantPlacement,
+    deletePlantPlacement,
+    setClearanceSettings,
+    hydrateProject,
+  };
+}

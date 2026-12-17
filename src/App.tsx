@@ -1,0 +1,819 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { Check, X } from 'lucide-react';
+import { type CanopyViewMode } from './components/canvas/PlacementsLayer';
+import { SiteCanvas } from './components/canvas/SiteCanvas';
+import { ContextChip } from './components/layout/ContextChip';
+import { LeftRail } from './components/layout/LeftRail';
+import { StatusFooter } from './components/layout/StatusFooter';
+import { CustomPlantModal } from './components/modals/CustomPlantModal';
+import { PlantingPlanModal } from './components/modals/PlantingPlanModal';
+import { BedInspectorPopup } from './components/overlays/BedInspectorPopup';
+import { BottomDock, type SunBedsDockPopover } from './components/overlays/BottomDock';
+import { BuffersPopup } from './components/overlays/BuffersPopup';
+import { ExistingTreesPopup } from './components/overlays/ExistingTreesPopup';
+import { PlantCatalogPopup } from './components/overlays/PlantCatalogPopup';
+import { PlantColorLegend } from './components/overlays/PlantColorLegend';
+import { PlantInspectorPopup } from './components/overlays/PlantInspectorPopup';
+import { PlantSchedulePanel } from './components/overlays/PlantSchedulePanel';
+import { SiteFixtureInspector } from './components/overlays/SiteFixtureInspector';
+import { SitePhotoInspector } from './components/overlays/SitePhotoInspector';
+import { SiteReviewDrawer, type SurveyComparisonMode } from './components/overlays/SiteReviewDrawer';
+import { SunControlsPopup } from './components/overlays/SunControlsPopup';
+import { VisionSettingsModal } from './components/modals/VisionSettingsModal';
+import { buildSpeciesMap } from './data/plantCatalog';
+import { computeSiteBounds } from './engine/geometry';
+import { evaluateScenarioPlacements, findContainingBed } from './engine/placementEngine';
+import { buildPlantSchedule, formatPlantScheduleCsv } from './engine/plantSchedule';
+import { computeSunMap } from './engine/solarEngine';
+import { useAssetUrls } from './hooks/useAssetUrls';
+import { useCanvasViewport } from './hooks/useCanvasViewport';
+import {
+  buildArchiveFileName,
+  exportProjectArchiveBlob,
+  importProjectArchiveFile,
+  triggerBlobDownload,
+} from './services/projectArchive';
+import {
+  loadVisionSettings,
+  saveVisionSettings,
+  type VisionExtractionOutput,
+  type VisionSettings,
+} from './services/visionExtraction';
+import { useProjectState } from './state/useProjectState';
+import type {
+  PlantColorMode,
+  Point,
+  SelectedSiteItem,
+  SunDisplayMode,
+  SunTimeframe,
+  WorkflowTab,
+} from './types/domain';
+
+export function App(): React.ReactElement {
+  const {
+    site,
+    scenarios,
+    activeScenario,
+    selectedBed,
+    selectedBedId,
+    allSpecies,
+    customSpecies,
+    selectedPlacement,
+    selectedPlacementId,
+    clearanceSettings,
+    selectedSiteItem,
+    units,
+    activeTab,
+    siteReviewComplete,
+    snapToGrid,
+    gridStepFt,
+    canvasTool,
+    draftPoints,
+    selectScenario,
+    createScenario,
+    duplicateScenario,
+    renameScenario,
+    deleteScenario,
+    setPropertySurvey,
+    updatePropertySurvey,
+    addSitePhotos,
+    updateSitePhoto,
+    deleteSitePhoto,
+    updateSiteMeta,
+    setNorthAngle,
+    moveCalibrationPoint,
+    setKnownDistance,
+    applyScaleCalibration,
+    moveLotVertex,
+    selectSiteItem,
+    updateObstacle,
+    deleteObstacle,
+    moveObstacleVertex,
+    insertObstacleVertex,
+    deleteObstacleVertex,
+    addExistingFeatureAt,
+    updateExistingFeature,
+    deleteExistingFeature,
+    toggleUnits,
+    setActiveTab,
+    toggleSnapToGrid,
+    setCanvasTool,
+    togglePanTool,
+    setSiteReviewComplete,
+    setFeatureStatus,
+    addSunOverrideStroke,
+    clearSunOverrides,
+    setObstacleHeight,
+    setFeatureHeight,
+    selectBed,
+    addDraftPoint,
+    cancelDraft,
+    finishDraft,
+    updateBed,
+    deleteBed,
+    moveBedVertex,
+    toggleBedVertexSmooth,
+    insertBedVertex,
+    deleteBedVertex,
+    moveBedCutoutVertex,
+    deleteBedCutout,
+    applyVisionExtraction,
+    addCustomSpecies,
+    selectPlacement,
+    addPlantPlacement,
+    movePlantPlacement,
+    updatePlantPlacement,
+    duplicatePlantPlacement,
+    deletePlantPlacement,
+    setClearanceSettings,
+    hydrateProject,
+  } = useProjectState();
+
+  const bounds = useMemo(
+    () => computeSiteBounds(site.lotWidthFt, site.lotHeightFt, site.lotBoundary),
+    [site.lotBoundary, site.lotHeightFt, site.lotWidthFt],
+  );
+  const viewport = useCanvasViewport(bounds);
+  const assetRegistry = useAssetUrls(site);
+
+  const [cursorWorld, setCursorWorld] = useState<Point | null>(null);
+  const [selectedPhotoId, setSelectedPhotoId] = useState<string | null>(null);
+  const [activeVertexIndex, setActiveVertexIndex] = useState<number | null>(null);
+  const [showCalibrationRuler, setShowCalibrationRuler] = useState(true);
+
+  const [showSunMap, setShowSunMap] = useState(true);
+  const [sunDisplayMode, setSunDisplayMode] = useState<SunDisplayMode>('continuous');
+  const [sunTimeframe, setSunTimeframe] = useState<SunTimeframe>('growing-season');
+  const [sunMapOpacity, setSunMapOpacity] = useState(0.62);
+  const [showSlopeZones, setShowSlopeZones] = useState(true);
+  const [activeDockPopover, setActiveDockPopover] = useState<SunBedsDockPopover>('none');
+  const [brushHours, setBrushHours] = useState(6);
+  const [brushRadiusFt, setBrushRadiusFt] = useState(6);
+
+  const [visionSettings, setVisionSettings] = useState<VisionSettings>(() => loadVisionSettings());
+  const [isVisionSettingsOpen, setIsVisionSettingsOpen] = useState(false);
+  const [surveyComparisonMode, setSurveyComparisonMode] =
+    useState<SurveyComparisonMode>('overlay');
+
+  const [showCatalog, setShowCatalog] = useState(false);
+  const [armedSpeciesId, setArmedSpeciesId] = useState<string | null>(null);
+  const [plantColorMode, setPlantColorMode] = useState<PlantColorMode>('stratum');
+  const [canopyViewMode, setCanopyViewMode] = useState<CanopyViewMode>('mature');
+  const [showBuffersPopover, setShowBuffersPopover] = useState(false);
+  const [showScheduleDrawer, setShowScheduleDrawer] = useState(false);
+  const [isPlantingPlanOpen, setIsPlantingPlanOpen] = useState(false);
+  const [isCustomPlantModalOpen, setIsCustomPlantModalOpen] = useState(false);
+  const [archiveError, setArchiveError] = useState<string | null>(null);
+  const [isArchiveBusy, setIsArchiveBusy] = useState(false);
+
+  const sunMapGrid = useMemo(
+    () => computeSunMap(site, activeScenario, sunTimeframe, 1),
+    [activeScenario, site, sunTimeframe],
+  );
+
+  const speciesMap = useMemo(() => buildSpeciesMap(customSpecies), [customSpecies]);
+
+  const diagnosticsById = useMemo(
+    () =>
+      evaluateScenarioPlacements(
+        site,
+        activeScenario,
+        allSpecies,
+        sunMapGrid,
+        clearanceSettings,
+      ),
+    [activeScenario, allSpecies, clearanceSettings, site, sunMapGrid],
+  );
+
+  const totalPlacementWarnings = useMemo(
+    () =>
+      Object.values(diagnosticsById).reduce(
+        (count, diag) => count + diag.violations.filter((v) => v.severity === 'warning').length,
+        0,
+      ),
+    [diagnosticsById],
+  );
+
+  const armedSpecies = armedSpeciesId ? speciesMap.get(armedSpeciesId) ?? null : null;
+
+  const handleSelectBed = (bedId: string | null) => {
+    selectBed(bedId);
+    setActiveVertexIndex(null);
+    if (bedId !== null) {
+      setActiveDockPopover('none');
+    }
+  };
+
+  const handleSelectTab = (tab: WorkflowTab) => {
+    setActiveVertexIndex(null);
+    setActiveDockPopover('none');
+    setShowCatalog(false);
+    setArmedSpeciesId(null);
+    setShowBuffersPopover(false);
+    setShowScheduleDrawer(false);
+    setActiveTab(tab);
+  };
+
+  const handleSaveVisionSettings = (nextSettings: VisionSettings) => {
+    setVisionSettings(nextSettings);
+    saveVisionSettings(nextSettings);
+  };
+
+  const handleApplyVisionExtraction = (extraction: Partial<VisionExtractionOutput>) => {
+    applyVisionExtraction(extraction);
+    setSurveyComparisonMode('overlay');
+  };
+
+  const handleToggleCatalog = () => {
+    setCanvasTool('select');
+    setShowBuffersPopover(false);
+    setShowScheduleDrawer(false);
+    setShowCatalog((prev) => !prev);
+  };
+
+  const handleToggleBuffersPopover = () => {
+    setCanvasTool('select');
+    setShowCatalog(false);
+    setShowScheduleDrawer(false);
+    selectPlacement(null);
+    setShowBuffersPopover((prev) => !prev);
+  };
+
+  const handleToggleScheduleDrawer = () => {
+    setShowScheduleDrawer((prev) => {
+      const next = !prev;
+      if (next) {
+        setShowCatalog(false);
+        setArmedSpeciesId(null);
+        selectPlacement(null);
+        setShowBuffersPopover(false);
+        setActiveDockPopover('none');
+        setCanvasTool('select');
+      }
+      return next;
+    });
+  };
+
+  const handleExportScheduleCsv = () => {
+    const schedule = buildPlantSchedule(site, activeScenario, speciesMap);
+    const csv = formatPlantScheduleCsv(schedule, site, activeScenario, units);
+    const slug = `${site.propertyName}-${activeScenario.name}`
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    triggerBlobDownload(blob, `${slug || 'plant-schedule'}.csv`);
+  };
+
+  const handleExportArchive = async () => {
+    setArchiveError(null);
+    setIsArchiveBusy(true);
+    try {
+      const blob = await exportProjectArchiveBlob({
+        site,
+        scenarios,
+        activeScenarioId: activeScenario.id,
+        customSpecies,
+        settings: {
+          units,
+          activeTab,
+          siteReviewComplete,
+          snapToGrid,
+          gridStepFt,
+          clearanceSettings,
+        },
+      });
+      triggerBlobDownload(blob, buildArchiveFileName(site.propertyName));
+    } catch (err) {
+      setArchiveError(
+        err instanceof Error ? err.message : 'Unable to export .gardenbeaver archive.',
+      );
+    } finally {
+      setIsArchiveBusy(false);
+    }
+  };
+
+  const handleImportArchive = async (file: File) => {
+    setArchiveError(null);
+    setIsArchiveBusy(true);
+    try {
+      const { record } = await importProjectArchiveFile(file);
+      hydrateProject(record);
+      assetRegistry.refreshAssets();
+      setSelectedPhotoId(null);
+      setActiveVertexIndex(null);
+      setActiveDockPopover('none');
+      setShowCatalog(false);
+      setArmedSpeciesId(null);
+      setShowBuffersPopover(false);
+      setShowScheduleDrawer(false);
+      setIsPlantingPlanOpen(false);
+    } catch (err) {
+      setArchiveError(
+        err instanceof Error ? err.message : 'Unable to import .gardenbeaver archive.',
+      );
+    } finally {
+      setIsArchiveBusy(false);
+    }
+  };
+
+  const handlePlaceArmedPlant = (pt: Point) => {
+    if (!armedSpecies) return;
+    const containingBed = findContainingBed(pt, activeScenario.gardenBeds);
+    addPlantPlacement({
+      bedId: containingBed?.id ?? '',
+      speciesId: armedSpecies.id,
+      x: pt.x,
+      y: pt.y,
+    });
+  };
+
+  const handleToggleSunPopover = () => {
+    setCanvasTool('select');
+    handleSelectBed(null);
+    setActiveDockPopover((prev) => (prev === 'sun' ? 'none' : 'sun'));
+  };
+
+  const handleToggleTreesPopover = () => {
+    setCanvasTool('select');
+    handleSelectBed(null);
+    setActiveDockPopover((prev) => (prev === 'trees' ? 'none' : 'trees'));
+  };
+
+  const handleToggleSunBrush = () => {
+    setActiveDockPopover('none');
+    setCanvasTool(canvasTool === 'sun-brush' ? 'select' : 'sun-brush');
+  };
+
+  const handleSetCanvasTool = (tool: typeof canvasTool) => {
+    if (tool === 'draw-bed' || tool === 'draw-cutout' || tool === 'sun-brush') {
+      setActiveDockPopover('none');
+    }
+    setCanvasTool(tool);
+  };
+
+  const handlePaintSunBrush = (pt: Point) => {
+    addSunOverrideStroke({
+      id: `stroke-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      x: pt.x,
+      y: pt.y,
+      radiusFt: brushRadiusFt,
+      hours: brushHours,
+    });
+  };
+
+  const handleSelectPhoto = (photoId: string | null) => {
+    if (photoId) {
+      selectSiteItem(null);
+    }
+    setSelectedPhotoId(photoId);
+  };
+
+  const handleSelectSiteItem = (item: SelectedSiteItem | null) => {
+    if (item) {
+      setSelectedPhotoId(null);
+    }
+    selectSiteItem(item);
+  };
+
+  // Clear photo selection when leaving Site Review or if selected photo is removed
+  useEffect(() => {
+    if (activeTab !== 'site-review') {
+      setSelectedPhotoId(null);
+      return;
+    }
+    if (selectedPhotoId && !site.sitePhotos.some((p) => p.id === selectedPhotoId)) {
+      setSelectedPhotoId(null);
+    }
+  }, [activeTab, selectedPhotoId, site.sitePhotos]);
+
+  const selectedPhotoIndex = useMemo(
+    () => site.sitePhotos.findIndex((p) => p.id === selectedPhotoId),
+    [site.sitePhotos, selectedPhotoId],
+  );
+  const selectedPhoto =
+    selectedPhotoIndex >= 0 ? site.sitePhotos[selectedPhotoIndex] : undefined;
+
+  const surveyAssetUrl = site.propertySurvey
+    ? assetRegistry.urls[site.propertySurvey.assetId]
+    : undefined;
+
+  const selectedPhotoUrl = selectedPhoto?.assetId
+    ? assetRegistry.urls[selectedPhoto.assetId]
+    : undefined;
+
+  const hasSiteReviewChipBar =
+    activeTab === 'site-review' &&
+    (canvasTool === 'draw-obstacle' || canvasTool === 'add-existing');
+
+  return (
+    <>
+      <div className="app-shell">
+      <h1 className="visually-hidden">GardenBeaver — {site.propertyName}</h1>
+
+      <LeftRail
+        activeTab={activeTab}
+        siteReviewComplete={siteReviewComplete}
+        units={units}
+        onSelectTab={handleSelectTab}
+        onToggleUnits={toggleUnits}
+      />
+
+      <div className="workspace-column">
+        <main className="map-workspace" aria-label="Calibrated property canvas workspace">
+          <ContextChip
+            site={site}
+            scenarios={scenarios}
+            activeScenarioId={activeScenario.id}
+            onSelectScenario={(id) => {
+              setActiveVertexIndex(null);
+              selectScenario(id);
+            }}
+            onCreateScenario={(name) => {
+              setActiveVertexIndex(null);
+              createScenario(name);
+            }}
+            onDuplicateScenario={(id) => {
+              setActiveVertexIndex(null);
+              duplicateScenario(id);
+            }}
+            onRenameScenario={renameScenario}
+            onDeleteScenario={(id) => {
+              setActiveVertexIndex(null);
+              deleteScenario(id);
+            }}
+            onExportArchive={handleExportArchive}
+            onImportArchive={handleImportArchive}
+            archiveError={archiveError}
+            isArchiveBusy={isArchiveBusy}
+          />
+
+          <SiteCanvas
+            site={site}
+            activeScenario={activeScenario}
+            activeTab={activeTab}
+            units={units}
+            snapToGrid={snapToGrid}
+            gridStepFt={gridStepFt}
+            canvasTool={canvasTool}
+            viewport={viewport}
+            surveyAssetUrl={surveyAssetUrl}
+            surveyComparisonMode={surveyComparisonMode}
+            showCalibrationRuler={showCalibrationRuler}
+            selectedPhotoId={selectedPhotoId}
+            onSelectPhoto={handleSelectPhoto}
+            onUpdatePhoto={updateSitePhoto}
+            selectedSiteItem={selectedSiteItem}
+            onSelectSiteItem={handleSelectSiteItem}
+            onMoveCalibrationPoint={moveCalibrationPoint}
+            onMoveLotVertex={moveLotVertex}
+            onMoveObstacleVertex={moveObstacleVertex}
+            onInsertObstacleVertex={insertObstacleVertex}
+            onDeleteObstacleVertex={deleteObstacleVertex}
+            onMoveExistingFeature={(id, pt) => updateExistingFeature(id, { center: pt })}
+            onAddExistingFeatureAt={addExistingFeatureAt}
+            selectedBedId={selectedBedId}
+            activeVertexIndex={activeVertexIndex}
+            draftPoints={draftPoints}
+            onCursorMove={setCursorWorld}
+            sunMapGrid={sunMapGrid}
+            showSunMap={showSunMap}
+            sunDisplayMode={sunDisplayMode}
+            sunTimeframe={sunTimeframe}
+            sunMapOpacity={sunMapOpacity}
+            showSlopeZones={showSlopeZones}
+            brushRadiusFt={brushRadiusFt}
+            brushHours={brushHours}
+            onPaintSunBrush={handlePaintSunBrush}
+            onSelectBed={handleSelectBed}
+            onSelectVertex={setActiveVertexIndex}
+            onAddDraftPoint={addDraftPoint}
+            onFinishDraft={finishDraft}
+            onCancelDraft={cancelDraft}
+            onMoveBedVertex={moveBedVertex}
+            onToggleBedVertexSmooth={toggleBedVertexSmooth}
+            onInsertBedVertex={insertBedVertex}
+            onDeleteBedVertex={deleteBedVertex}
+            onMoveBedCutoutVertex={moveBedCutoutVertex}
+            onDeleteBedCutout={deleteBedCutout}
+            speciesMap={speciesMap}
+            diagnosticsById={diagnosticsById}
+            plantColorMode={plantColorMode}
+            canopyViewMode={canopyViewMode}
+            selectedPlacementId={selectedPlacementId}
+            armedSpecies={armedSpecies}
+            onSelectPlacement={(id) => {
+              selectPlacement(id);
+              if (id !== null) {
+                setShowBuffersPopover(false);
+                setShowScheduleDrawer(false);
+              }
+            }}
+            onPlaceArmedPlant={handlePlaceArmedPlant}
+            onMovePlacement={movePlantPlacement}
+            onDisarmSpecies={() => setArmedSpeciesId(null)}
+          />
+
+          {activeTab === 'planting' && !showCatalog && (
+            <div
+              className={
+                totalPlacementWarnings > 0
+                  ? 'floating-status-pill warn'
+                  : 'floating-status-pill ok'
+              }
+              data-hud="status-pill"
+              role="status"
+            >
+              {totalPlacementWarnings === 0 ? (
+                <>
+                  <Check size={13} aria-hidden="true" />
+                  <span>All {activeScenario.plantPlacements.length} placements clear</span>
+                </>
+              ) : (
+                <span>
+                  {totalPlacementWarnings} Clearance{' '}
+                  {totalPlacementWarnings === 1 ? 'Warning' : 'Warnings'}
+                </span>
+              )}
+            </div>
+          )}
+
+          {activeTab === 'planting' && armedSpecies && (
+            <div className="floating-armed-pill" data-hud="armed-pill" role="status">
+              <span className="armed-pill-text">
+                Click bed to place <strong>{armedSpecies.commonName}</strong>
+              </span>
+              <button
+                type="button"
+                className="chip-action-btn primary"
+                onClick={() => setArmedSpeciesId(null)}
+              >
+                <X size={12} aria-hidden="true" />
+                <span>Done</span>
+              </button>
+            </div>
+          )}
+
+          {activeTab === 'site-review' && (
+            <SiteReviewDrawer
+              site={site}
+              units={units}
+              showCalibrationRuler={showCalibrationRuler}
+              hasChipBar={hasSiteReviewChipBar}
+              selectedPhotoId={selectedPhotoId}
+              visionSettings={visionSettings}
+              surveyComparisonMode={surveyComparisonMode}
+              onSelectPhoto={handleSelectPhoto}
+              onSetSurvey={setPropertySurvey}
+              onUpdateSurvey={updatePropertySurvey}
+              onAddPhotos={addSitePhotos}
+              onRegisterAssetBlob={assetRegistry.registerAssetBlob}
+              onToggleCalibrationRuler={setShowCalibrationRuler}
+              onChangeKnownDistance={setKnownDistance}
+              onApplyScaleCalibration={() => applyScaleCalibration()}
+              onSetNorthAngle={setNorthAngle}
+              onUpdateSiteMeta={updateSiteMeta}
+              onOpenVisionSettings={() => setIsVisionSettingsOpen(true)}
+              onApplyExtraction={handleApplyVisionExtraction}
+              onChangeComparisonMode={setSurveyComparisonMode}
+              onDone={() => {
+                setSiteReviewComplete(true);
+                selectSiteItem(null);
+                setSelectedPhotoId(null);
+                setActiveTab('sun-beds');
+              }}
+            />
+          )}
+
+          {activeTab === 'site-review' && selectedPhoto && !selectedSiteItem && (
+            <SitePhotoInspector
+              photo={selectedPhoto}
+              photoIndex={selectedPhotoIndex}
+              photoUrl={selectedPhotoUrl}
+              northAngleDeg={site.northAngleDeg}
+              hasChipBar={hasSiteReviewChipBar}
+              onUpdatePhoto={updateSitePhoto}
+              onDeletePhoto={(photoId) => {
+                deleteSitePhoto(photoId);
+                setSelectedPhotoId(null);
+              }}
+              onClose={() => setSelectedPhotoId(null)}
+            />
+          )}
+
+          {activeTab === 'site-review' && selectedSiteItem && !selectedPhoto && (
+            <SiteFixtureInspector
+              selectedItem={selectedSiteItem}
+              obstacles={site.obstacles}
+              existingFeatures={site.existingFeatures}
+              units={units}
+              hasChipBar={hasSiteReviewChipBar}
+              onUpdateObstacle={updateObstacle}
+              onDeleteObstacle={deleteObstacle}
+              onUpdateExisting={updateExistingFeature}
+              onDeleteExisting={deleteExistingFeature}
+              onClose={() => selectSiteItem(null)}
+            />
+          )}
+
+          {activeTab === 'sun-beds' && activeDockPopover === 'sun' && (
+            <SunControlsPopup
+              showSunMap={showSunMap}
+              displayMode={sunDisplayMode}
+              timeframe={sunTimeframe}
+              opacity={sunMapOpacity}
+              showSlopeZones={showSlopeZones}
+              onToggleSunMap={() => setShowSunMap((v) => !v)}
+              onChangeDisplayMode={setSunDisplayMode}
+              onChangeTimeframe={setSunTimeframe}
+              onChangeOpacity={setSunMapOpacity}
+              onToggleSlopeZones={() => setShowSlopeZones((v) => !v)}
+              onClose={() => setActiveDockPopover('none')}
+            />
+          )}
+
+          {activeTab === 'sun-beds' && activeDockPopover === 'trees' && (
+            <ExistingTreesPopup
+              scenarioName={activeScenario.name}
+              existingFeatures={site.existingFeatures}
+              featureStatuses={activeScenario.featureStatuses}
+              featureHeightOverrides={activeScenario.featureHeightOverrides}
+              obstacles={site.obstacles}
+              obstacleHeightOverrides={activeScenario.obstacleHeightOverrides}
+              units={units}
+              onSetFeatureStatus={setFeatureStatus}
+              onSetFeatureHeight={setFeatureHeight}
+              onSetObstacleHeight={setObstacleHeight}
+              onClose={() => setActiveDockPopover('none')}
+            />
+          )}
+
+          {activeTab === 'sun-beds' && selectedBed && (
+            <BedInspectorPopup
+              bed={selectedBed}
+              units={units}
+              isCutoutActive={canvasTool === 'draw-cutout'}
+              activeVertexIndex={activeVertexIndex}
+              onToggleCutout={() =>
+                handleSetCanvasTool(canvasTool === 'draw-cutout' ? 'select' : 'draw-cutout')
+              }
+              onDeleteCutout={deleteBedCutout}
+              onToggleVertexSmooth={toggleBedVertexSmooth}
+              onDeleteVertex={(bedId, index) => {
+                deleteBedVertex(bedId, index);
+                setActiveVertexIndex(null);
+              }}
+              onUpdateBed={updateBed}
+              onDeleteBed={(bedId) => {
+                deleteBed(bedId);
+                setActiveVertexIndex(null);
+              }}
+              onClose={() => handleSelectBed(null)}
+            />
+          )}
+
+          {activeTab === 'planting' && showCatalog && (
+            <PlantCatalogPopup
+              speciesCatalog={allSpecies}
+              armedSpeciesId={armedSpeciesId}
+              units={units}
+              onArmSpecies={(id) => {
+                setArmedSpeciesId(id);
+                if (id !== null) {
+                  setCanvasTool('select');
+                }
+              }}
+              onOpenCustomModal={() => setIsCustomPlantModalOpen(true)}
+              onClose={() => setShowCatalog(false)}
+            />
+          )}
+
+          {activeTab === 'planting' && selectedPlacement && (() => {
+            const sp = speciesMap.get(selectedPlacement.speciesId);
+            if (!sp) return null;
+            const bed = activeScenario.gardenBeds.find((b) => b.id === selectedPlacement.bedId);
+            return (
+              <PlantInspectorPopup
+                placement={selectedPlacement}
+                species={sp}
+                bed={bed}
+                diagnostics={diagnosticsById[selectedPlacement.id]}
+                units={units}
+                onUpdatePlacement={updatePlantPlacement}
+                onDuplicate={(id) => {
+                  duplicatePlantPlacement(id);
+                }}
+                onDelete={deletePlantPlacement}
+                onClose={() => selectPlacement(null)}
+              />
+            );
+          })()}
+
+          {activeTab === 'planting' && showBuffersPopover && (
+            <BuffersPopup
+              settings={clearanceSettings}
+              units={units}
+              onChange={setClearanceSettings}
+              onClose={() => setShowBuffersPopover(false)}
+            />
+          )}
+
+          {activeTab === 'planting' && !showScheduleDrawer && (
+            <PlantColorLegend
+              colorMode={plantColorMode}
+              onChangeColorMode={setPlantColorMode}
+            />
+          )}
+
+          {activeTab === 'planting' && showScheduleDrawer && (
+            <PlantSchedulePanel
+              site={site}
+              scenario={activeScenario}
+              speciesMap={speciesMap}
+              units={units}
+              onExportCsv={handleExportScheduleCsv}
+              onOpenPlantingPlan={() => setIsPlantingPlanOpen(true)}
+              onClose={() => setShowScheduleDrawer(false)}
+            />
+          )}
+
+          <BottomDock
+            activeTab={activeTab}
+            canvasTool={canvasTool}
+            snapToGrid={snapToGrid}
+            units={units}
+            activeDockPopover={activeDockPopover}
+            showCatalog={showCatalog}
+            canopyViewMode={canopyViewMode}
+            showBuffersPopover={showBuffersPopover}
+            showScheduleDrawer={showScheduleDrawer}
+            brushHours={brushHours}
+            brushRadiusFt={brushRadiusFt}
+            overrideCount={activeScenario.sunOverrides.length}
+            draftPointsCount={draftPoints.length}
+            showCalibrationRuler={showCalibrationRuler}
+            onTogglePan={togglePanTool}
+            onToggleSnap={toggleSnapToGrid}
+            onToggleCalibrationRuler={() => setShowCalibrationRuler((prev) => !prev)}
+            onSetCanvasTool={handleSetCanvasTool}
+            onFinishDraft={finishDraft}
+            onCancelDraft={cancelDraft}
+            onToggleSunPopover={handleToggleSunPopover}
+            onToggleTreesPopover={handleToggleTreesPopover}
+            onToggleSunBrush={handleToggleSunBrush}
+            onToggleCatalog={handleToggleCatalog}
+            onToggleCanopyViewMode={() =>
+              setCanopyViewMode((m) => (m === 'mature' ? 'year-1' : 'mature'))
+            }
+            onToggleBuffersPopover={handleToggleBuffersPopover}
+            onToggleScheduleDrawer={handleToggleScheduleDrawer}
+            onOpenPlantingPlan={() => setIsPlantingPlanOpen(true)}
+            onChangeBrushHours={setBrushHours}
+            onChangeBrushRadius={setBrushRadiusFt}
+            onResetSunOverrides={clearSunOverrides}
+          />
+        </main>
+
+        <StatusFooter
+          activeScenario={activeScenario}
+          units={units}
+          snapToGrid={snapToGrid}
+          cursorWorld={cursorWorld}
+          sunMapGrid={sunMapGrid}
+        />
+      </div>
+      </div>
+
+      <CustomPlantModal
+        isOpen={isCustomPlantModalOpen}
+        visionSettings={visionSettings}
+        onClose={() => setIsCustomPlantModalOpen(false)}
+        onSave={(species) => {
+          addCustomSpecies(species);
+          setArmedSpeciesId(species.id);
+        }}
+      />
+
+      <PlantingPlanModal
+        isOpen={isPlantingPlanOpen}
+        site={site}
+        scenario={activeScenario}
+        speciesMap={speciesMap}
+        units={units}
+        plantColorMode={plantColorMode}
+        onClose={() => setIsPlantingPlanOpen(false)}
+      />
+
+      {(activeTab === 'site-review' || isVisionSettingsOpen) && (
+        <VisionSettingsModal
+          open={isVisionSettingsOpen}
+          settings={visionSettings}
+          onSave={handleSaveVisionSettings}
+          onClose={() => setIsVisionSettingsOpen(false)}
+        />
+      )}
+    </>
+  );
+}
+
+export default App;

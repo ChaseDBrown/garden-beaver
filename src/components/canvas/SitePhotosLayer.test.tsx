@@ -1,0 +1,89 @@
+import { fireEvent, render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import { INITIAL_SITE_BASE } from '../../data/sampleSite';
+import { GridAndSurveyLayer } from './GridAndSurveyLayer';
+import { SitePhotosLayer } from './SitePhotosLayer';
+
+describe('SitePhotosLayer and Property Survey underlay', () => {
+  it('renders numbered Site Photo pins with FOV cones and selects on click', () => {
+    const onSelectPhoto = vi.fn();
+    const onPinPointerDown = vi.fn();
+
+    const { container } = render(
+      <svg viewBox="0 0 80 110">
+        <SitePhotosLayer
+          sitePhotos={INITIAL_SITE_BASE.sitePhotos}
+          selectedPhotoId="photo-2"
+          onSelectPhoto={onSelectPhoto}
+          onPinPointerDown={onPinPointerDown}
+        />
+      </svg>,
+    );
+
+    const layer = container.querySelector('[data-layer="site-photos"]');
+    expect(layer).toBeInTheDocument();
+
+    const pins = container.querySelectorAll('[data-photo-id]');
+    expect(pins).toHaveLength(INITIAL_SITE_BASE.sitePhotos.length);
+
+    const firstPin = screen.getByRole('button', {
+      name: /Site Photo 1: Front Facade & Mature Maple/i,
+    });
+    fireEvent.click(firstPin);
+    expect(onSelectPhoto).toHaveBeenCalledWith('photo-1');
+
+    fireEvent.pointerDown(firstPin, { clientX: 120, clientY: 200, pointerId: 1 });
+    expect(onPinPointerDown).toHaveBeenCalledWith('photo-1', expect.any(Object));
+  });
+
+  it('renders Property Survey underlay only when visible and enabled in Site Review', () => {
+    const survey = {
+      assetId: 'survey-1',
+      fileName: 'plat.png',
+      mimeType: 'image/png',
+      sourceType: 'image' as const,
+      pageCount: 1,
+      selectedPage: 1,
+      widthPx: 1600,
+      heightPx: 2000,
+      opacity: 0.72,
+      visible: true,
+    };
+
+    const { container, rerender } = render(
+      <svg viewBox="0 0 80 110">
+        <GridAndSurveyLayer
+          lotBoundary={INITIAL_SITE_BASE.lotBoundary}
+          lotWidthFt={INITIAL_SITE_BASE.lotWidthFt}
+          lotHeightFt={INITIAL_SITE_BASE.lotHeightFt}
+          viewBox={{ x: -10, y: -10, width: 100, height: 130 }}
+          units="imperial"
+          propertySurvey={survey}
+          surveyAssetUrl="blob:survey-1"
+          showSurveyUnderlay={true}
+        />
+      </svg>,
+    );
+
+    const underlay = container.querySelector('[data-layer="property-survey-underlay"]');
+    expect(underlay).toBeInTheDocument();
+    expect(underlay).toHaveAttribute('href', 'blob:survey-1');
+    expect(underlay).toHaveAttribute('opacity', '0.72');
+
+    rerender(
+      <svg viewBox="0 0 80 110">
+        <GridAndSurveyLayer
+          lotBoundary={INITIAL_SITE_BASE.lotBoundary}
+          lotWidthFt={INITIAL_SITE_BASE.lotWidthFt}
+          lotHeightFt={INITIAL_SITE_BASE.lotHeightFt}
+          viewBox={{ x: -10, y: -10, width: 100, height: 130 }}
+          units="imperial"
+          propertySurvey={{ ...survey, visible: false }}
+          surveyAssetUrl="blob:survey-1"
+          showSurveyUnderlay={true}
+        />
+      </svg>,
+    );
+    expect(container.querySelector('[data-layer="property-survey-underlay"]')).not.toBeInTheDocument();
+  });
+});

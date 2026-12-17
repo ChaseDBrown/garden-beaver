@@ -4,6 +4,7 @@
 - **Architecture decisions**: Read [docs/adr/](docs/adr/) before changing geometry, solar modeling, vision extraction, scenario persistence, or workspace layout.
 - **UX reference**: Branch `prototype/phase-1` archives the validated Phase 1 throwaway prototype (summarized in ADR-0005). Treat it as visual and interaction reference only; build production code cleanly from scratch.
 - **Git object format**: This repository uses SHA-256 Git objects (`--object-format=sha256`).
+- **Protected `main` workflow**: Direct pushes to `main` are forbidden — all code changes must go through a feature branch and pull request (overrides global git rules). Fresh clones should enable the local pre-push guard with `git config core.hooksPath .githooks`.
 
 ## Agent skills
 

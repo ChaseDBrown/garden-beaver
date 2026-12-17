@@ -1,0 +1,11 @@
+#!/usr/bin/env sh
+set -eu
+
+while IFS=' ' read -r local_ref local_sha remote_ref remote_sha || [ -n "${local_ref:-}" ]; do
+  if [ "${remote_ref:-}" = "refs/heads/main" ]; then
+    echo "error: direct pushes to 'main' are disabled; open a pull request from a branch instead." >&2
+    exit 1
+  fi
+done
+
+exit 0

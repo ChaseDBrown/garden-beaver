@@ -1,0 +1,376 @@
+import 'fake-indexeddb/auto';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { describe, expect, it } from 'vitest';
+import { INITIAL_SCENARIOS, INITIAL_SITE_BASE } from '../data/sampleSite';
+import type { PlantSpecies, SiteBase } from '../types/domain';
+import { loadAssetBlob, loadProjectRecord, saveAssetBlob } from './persistence';
+import {
+  exportProjectArchiveBytes,
+  importProjectArchiveBytes,
+} from './projectArchive';
+
+function makeTestDbName(suffix: string): string {
+  return `gb-archive-test-${suffix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
+async function readBlobBytes(blob: Blob): Promise<number[]> {
+  if (typeof blob.arrayBuffer === 'function') {
+    return Array.from(new Uint8Array(await blob.arrayBuffer()));
+  }
+  const buffer = await new Promise<ArrayBuffer>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as ArrayBuffer);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsArrayBuffer(blob);
+  });
+  return Array.from(new Uint8Array(buffer));
+}
+
+describe('.gardenbeaver ZIP Project Archive', () => {
+  it('bundles project.json alongside raw binary Property Survey and Site Photo files in assets/ without base64 bloat', async () => {
+    const sourceDb = makeTestDbName('export');
+    const surveyBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 10, 20, 30, 40]);
+    const pdfBytes = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37]);
+    const photoBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 5, 6]);
+
+    await saveAssetBlob('survey-img-1', new Blob([surveyBytes], { type: 'image/png' }), {
+      dbName: sourceDb,
+    });
+    await saveAssetBlob('survey-pdf-1', new Blob([pdfBytes], { type: 'application/pdf' }), {
+      dbName: sourceDb,
+    });
+    await saveAssetBlob('photo-jpg-1', new Blob([photoBytes], { type: 'image/jpeg' }), {
+      dbName: sourceDb,
+    });
+
+    const site: SiteBase = {
+      ...INITIAL_SITE_BASE,
+      propertyName: '142 Hickory Ridge',
+      propertySurvey: {
+        assetId: 'survey-img-1',
+        pdfAssetId: 'survey-pdf-1',
+        fileName: 'plat.pdf',
+        mimeType: 'image/png',
+        sourceType: 'pdf',
+        pageCount: 2,
+        selectedPage: 1,
+        widthPx: 1600,
+        heightPx: 2000,
+        opacity: 0.72,
+        visible: true,
+      },
+      sitePhotos: [
+        ...INITIAL_SITE_BASE.sitePhotos,
+        {
+          id: 'photo-custom-1',
+          title: 'East Fence Corner',
+          position: { x: 64, y: 30 },
+          headingDeg: 90,
+          fovDeg: 58,
+          exifDetected: true,
+          capturedNote: 'Afternoon shade cast from oak',
+          extractedInsights: ['Dry slope'],
+          assetId: 'photo-jpg-1',
+          fileName: 'east-fence.jpg',
+          mimeType: 'image/jpeg',
+        },
+      ],
+    };
+
+    const archiveBytes = await exportProjectArchiveBytes(
+      {
+        site,
+        scenarios: INITIAL_SCENARIOS,
+        activeScenarioId: INITIAL_SCENARIOS[1]!.id,
+        customSpecies: [],
+        settings: {
+          units: 'metric',
+          activeTab: 'planting',
+          siteReviewComplete: true,
+          snapToGrid: true,
+          gridStepFt: 0.5,
+          clearanceSettings: {
+            foundationBufferFt: 2,
+            hardscapeBufferFt: 0.5,
+            lotLineBufferFt: 1,
+          },
+        },
+      },
+      { dbName: sourceDb },
+    );
+
+    const unzipped = unzipSync(archiveBytes);
+    expect(unzipped['project.json']).toBeDefined();
+
+    const jsonText = strFromU8(unzipped['project.json']!);
+    expect(jsonText).not.toContain('data:image/');
+    expect(jsonText).not.toContain('data:application/pdf');
+    expect(jsonText).not.toContain(';base64,');
+
+    const manifest = JSON.parse(jsonText) as {
+      format: string;
+      schemaVersion: number;
+      assets: Record<string, { path: string; mimeType: string; byteLength: number }>;
+    };
+    expect(manifest.format).toBe('gardenbeaver-archive');
+    expect(manifest.schemaVersion).toBe(1);
+
+    const surveyPath = manifest.assets['survey-img-1']?.path;
+    const pdfPath = manifest.assets['survey-pdf-1']?.path;
+    const photoPath = manifest.assets['photo-jpg-1']?.path;
+    expect(surveyPath).toMatch(/^assets\//);
+    expect(pdfPath).toMatch(/^assets\//);
+    expect(photoPath).toMatch(/^assets\//);
+
+    expect(Array.from(unzipped[surveyPath!]!)).toEqual(Array.from(surveyBytes));
+    expect(Array.from(unzipped[pdfPath!]!)).toEqual(Array.from(pdfBytes));
+    expect(Array.from(unzipped[photoPath!]!)).toEqual(Array.from(photoBytes));
+  });
+
+  it('round-trips a .gardenbeaver ZIP into IndexedDB preserving SiteBase, all DesignScenarios, custom plants, settings, and raw binaries', async () => {
+    const sourceDb = makeTestDbName('rt-src');
+    const targetDb = makeTestDbName('rt-dst');
+
+    // Pre-populate stale asset in target DB to confirm import prunes unreferenced assets
+    await saveAssetBlob('stale-asset-old', new Blob([new Uint8Array([9, 9, 9])]), {
+      dbName: targetDb,
+    });
+
+    const surveyBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 11, 22, 33]);
+    const photoBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe1, 44, 55, 66]);
+    await saveAssetBlob('survey-asset-rt', new Blob([surveyBytes], { type: 'image/png' }), {
+      dbName: sourceDb,
+    });
+    await saveAssetBlob('photo-asset-rt', new Blob([photoBytes], { type: 'image/jpeg' }), {
+      dbName: sourceDb,
+    });
+
+    const customPlant: PlantSpecies = {
+      id: 'custom-pawpaw',
+      code: 'PAW',
+      commonName: 'Native Pawpaw',
+      botanicalName: 'Asimina triloba',
+      stratum: 'Tree',
+      foliage: 'Deciduous',
+      matureWidthFt: 18,
+      yearOneWidthFt: 4,
+      matureHeightFt: 22,
+      sunMinHours: 3,
+      sunMaxHours: 7,
+      zoneMin: 5,
+      zoneMax: 9,
+      moisture: ['Medium', 'Wet'],
+      bloomSeason: 'Spring',
+      bloomColor: '#6E2B3E',
+      foliageColor: '#4F8245',
+      isCustom: true,
+      notes: 'Understory fruiting native tree.',
+    };
+
+    const site: SiteBase = {
+      ...INITIAL_SITE_BASE,
+      propertyName: '904 Cedar Creek',
+      obstacles: INITIAL_SITE_BASE.obstacles.map((obs, idx) =>
+        idx === 0 ? { ...obs, color: '#33443B' } : obs,
+      ),
+      propertySurvey: {
+        assetId: 'survey-asset-rt',
+        fileName: 'cedar-plat.png',
+        mimeType: 'image/png',
+        sourceType: 'image',
+        pageCount: 1,
+        selectedPage: 1,
+        widthPx: 1200,
+        heightPx: 900,
+        opacity: 0.6,
+        visible: true,
+      },
+      sitePhotos: [
+        {
+          id: 'photo-rt-1',
+          title: 'South Entry',
+          position: { x: 40, y: 80 },
+          headingDeg: 18,
+          fovDeg: 56,
+          exifDetected: true,
+          capturedNote: 'Filtered morning sun',
+          extractedInsights: [],
+          assetId: 'photo-asset-rt',
+          fileName: 'south.jpg',
+          mimeType: 'image/jpeg',
+        },
+      ],
+    };
+
+    const archiveBytes = await exportProjectArchiveBytes(
+      {
+        site,
+        scenarios: INITIAL_SCENARIOS,
+        activeScenarioId: INITIAL_SCENARIOS[1]!.id,
+        customSpecies: [customPlant],
+        settings: {
+          units: 'metric',
+          activeTab: 'planting',
+          siteReviewComplete: true,
+          snapToGrid: false,
+          gridStepFt: 0.5,
+          clearanceSettings: {
+            foundationBufferFt: 2.5,
+            hardscapeBufferFt: 1.0,
+            lotLineBufferFt: 0.5,
+          },
+        },
+      },
+      { dbName: sourceDb },
+    );
+
+    const imported = await importProjectArchiveBytes(archiveBytes, { dbName: targetDb });
+    expect(imported.importedAssetIds.sort()).toEqual(['photo-asset-rt', 'survey-asset-rt']);
+
+    const reloadedRecord = await loadProjectRecord({ dbName: targetDb });
+    expect(reloadedRecord).not.toBeNull();
+    expect(reloadedRecord?.site.propertyName).toBe('904 Cedar Creek');
+    expect(reloadedRecord?.site.obstacles[0]?.color).toBe('#33443B');
+    expect(reloadedRecord?.scenarios).toHaveLength(INITIAL_SCENARIOS.length);
+    expect(reloadedRecord?.activeScenarioId).toBe(INITIAL_SCENARIOS[1]!.id);
+    expect(reloadedRecord?.customSpecies).toHaveLength(1);
+    expect(reloadedRecord?.customSpecies?.[0]?.code).toBe('PAW');
+    expect(reloadedRecord?.settings.units).toBe('metric');
+    expect(reloadedRecord?.settings.clearanceSettings?.foundationBufferFt).toBe(2.5);
+
+    const reloadedSurvey = await loadAssetBlob('survey-asset-rt', { dbName: targetDb });
+    const reloadedPhoto = await loadAssetBlob('photo-asset-rt', { dbName: targetDb });
+    expect(reloadedSurvey?.type).toBe('image/png');
+    expect(reloadedPhoto?.type).toBe('image/jpeg');
+    expect(await readBlobBytes(reloadedSurvey!)).toEqual(Array.from(surveyBytes));
+    expect(await readBlobBytes(reloadedPhoto!)).toEqual(Array.from(photoBytes));
+
+    // Stale asset should have been pruned
+    expect(await loadAssetBlob('stale-asset-old', { dbName: targetDb })).toBeNull();
+  });
+
+  it('rejects invalid or missing project.json inside .gardenbeaver archives', async () => {
+    const dbName = makeTestDbName('invalid');
+    const badZip = zipSync({ 'readme.txt': strToU8('not a project') });
+    await expect(importProjectArchiveBytes(badZip, { dbName })).rejects.toThrow(/project\.json/i);
+
+    const wrongFormatZip = zipSync({
+      'project.json': strToU8(JSON.stringify({ format: 'other', schemaVersion: 1 })),
+    });
+    await expect(importProjectArchiveBytes(wrongFormatZip, { dbName })).rejects.toThrow(
+      /invalid.*\.gardenbeaver/i,
+    );
+
+    const malformedManifestZip = zipSync({
+      'project.json': strToU8(
+        JSON.stringify({
+          format: 'gardenbeaver-archive',
+          schemaVersion: 1,
+          site: { propertyName: 'Incomplete Site' },
+          scenarios: [],
+          settings: { units: 'yards' },
+        }),
+      ),
+    });
+    await expect(importProjectArchiveBytes(malformedManifestZip, { dbName })).rejects.toThrow(
+      /invalid.*\.gardenbeaver/i,
+    );
+  });
+
+  it('rejects archives with traversal or non-assets/ asset paths', async () => {
+    const dbName = makeTestDbName('traversal');
+    const baseManifest = {
+      format: 'gardenbeaver-archive',
+      schemaVersion: 1,
+      exportedAt: new Date().toISOString(),
+      site: INITIAL_SITE_BASE,
+      scenarios: INITIAL_SCENARIOS,
+      activeScenarioId: INITIAL_SCENARIOS[0]!.id,
+      customSpecies: [],
+      settings: {
+        units: 'imperial',
+        activeTab: 'sun-beds',
+        siteReviewComplete: true,
+        snapToGrid: true,
+        gridStepFt: 1,
+      },
+    };
+
+    for (const badPath of [
+      '../secret.png',
+      '/etc/passwd',
+      'assets/../project.json',
+      'assets\\evil.png',
+      'other/file.png',
+    ]) {
+      const zip = zipSync({
+        'project.json': strToU8(
+          JSON.stringify({
+            ...baseManifest,
+            assets: {
+              'evil-asset': { path: badPath, mimeType: 'image/png', byteLength: 3 },
+            },
+          }),
+        ),
+        'assets/legit.png': new Uint8Array([1, 2, 3]),
+      });
+      await expect(importProjectArchiveBytes(zip, { dbName })).rejects.toThrow(/unsafe asset path/i);
+    }
+  });
+
+  it('rejects archives exceeding entry count or total decompressed size limits', async () => {
+    const dbName = makeTestDbName('limits');
+
+    const manyEntries: Record<string, Uint8Array> = {};
+    for (let i = 0; i < 501; i += 1) {
+      manyEntries[`assets/f-${i}.bin`] = new Uint8Array([1]);
+    }
+    const tooManyZip = zipSync(manyEntries);
+    await expect(importProjectArchiveBytes(tooManyZip, { dbName })).rejects.toThrow(
+      /entry count/i,
+    );
+
+    const largePayload = new Uint8Array(256 * 1024);
+    const oversizedZip = zipSync({
+      'project.json': [largePayload, { level: 9 }],
+    });
+    await expect(
+      importProjectArchiveBytes(oversizedZip, { dbName, maxUncompressedBytes: 64 * 1024 }),
+    ).rejects.toThrow(/decompressed size/i);
+  });
+
+  it('round-trips scenario-scoped obstacleHeightOverrides and featureHeightOverrides', async () => {
+    const dbName = makeTestDbName('heights');
+    const scenariosWithOverrides = INITIAL_SCENARIOS.map((sc, idx) =>
+      idx === 0
+        ? {
+            ...sc,
+            obstacleHeightOverrides: { 'house-main': 30 },
+            featureHeightOverrides: { 'front-red-maple': 42 },
+          }
+        : sc,
+    );
+
+    const bytes = await exportProjectArchiveBytes(
+      {
+        site: INITIAL_SITE_BASE,
+        scenarios: scenariosWithOverrides,
+        activeScenarioId: scenariosWithOverrides[0]!.id,
+        customSpecies: [],
+        settings: {
+          units: 'imperial',
+          activeTab: 'sun-beds',
+          siteReviewComplete: true,
+          snapToGrid: true,
+          gridStepFt: 1,
+        },
+      },
+      { dbName },
+    );
+
+    const imported = await importProjectArchiveBytes(bytes, { dbName });
+    expect(imported.record.scenarios[0]?.obstacleHeightOverrides).toEqual({ 'house-main': 30 });
+    expect(imported.record.scenarios[0]?.featureHeightOverrides).toEqual({ 'front-red-maple': 42 });
+    expect(imported.record.scenarios[1]?.obstacleHeightOverrides).toBeUndefined();
+  });
+});

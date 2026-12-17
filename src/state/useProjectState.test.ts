@@ -1,0 +1,864 @@
+import 'fake-indexeddb/auto';
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import { INITIAL_SCENARIOS, INITIAL_SITE_BASE } from '../data/sampleSite';
+import { clearProjectDb, loadProjectRecord, saveProjectRecord } from '../services/persistence';
+import type { Obstacle, SitePhoto } from '../types/domain';
+import { createInitialProjectState, projectReducer, useProjectState } from './useProjectState';
+
+describe('sampleSite and useProjectState', () => {
+  it('defines canonical SiteBase and DesignScenarios matching GLOSSARY terminology', () => {
+    expect(INITIAL_SITE_BASE.propertyName).toBe('742 Maplewood Residence');
+    expect(INITIAL_SITE_BASE.obstacles.length).toBeGreaterThanOrEqual(8);
+    expect(INITIAL_SITE_BASE.existingFeatures.length).toBeGreaterThanOrEqual(5);
+    expect(INITIAL_SITE_BASE.slopeZones.map((z) => z.drainage)).toEqual(['Average', 'Wet']);
+    expect(INITIAL_SCENARIOS.length).toBeGreaterThanOrEqual(2);
+    expect(INITIAL_SCENARIOS[1]?.featureStatuses['west-cypress-screen']).toBe('Remove');
+  });
+
+  it('manages workflow mode, scenario switching, units, grid snap, and pan tool cleanly', () => {
+    const dbName = `test-state-basic-${Date.now()}`;
+    const { result } = renderHook(() => useProjectState({ dbName }));
+
+    expect(result.current.units).toBe('imperial');
+    expect(result.current.snapToGrid).toBe(true);
+    expect(result.current.activeTab).toBe('sun-beds');
+    expect(result.current.siteReviewComplete).toBe(true);
+    expect(result.current.canvasTool).toBe('select');
+    expect(result.current.activeScenario.id).toBe(INITIAL_SCENARIOS[0]!.id);
+
+    act(() => {
+      result.current.toggleUnits();
+      result.current.toggleSnapToGrid();
+      result.current.setCanvasTool('pan');
+      result.current.setActiveTab('planting');
+      result.current.selectScenario(INITIAL_SCENARIOS[1]!.id);
+    });
+
+    expect(result.current.units).toBe('metric');
+    expect(result.current.snapToGrid).toBe(false);
+    expect(result.current.canvasTool).toBe('pan');
+    expect(result.current.activeTab).toBe('planting');
+    expect(result.current.activeScenario.id).toBe(INITIAL_SCENARIOS[1]!.id);
+    // SiteBase remains shared and unmodified across scenario switches
+    expect(result.current.site.existingFeatures.length).toBe(INITIAL_SITE_BASE.existingFeatures.length);
+  });
+
+  it('creates, duplicates (deep-cloning beds/placements), renames, and deletes Design Scenarios without duplicating SiteBase', () => {
+    let state = createInitialProjectState();
+    const initialSiteRef = state.site;
+
+    // Seed a bed + placement on scenario 0 to verify deep clone isolation
+    state = {
+      ...state,
+      scenarios: state.scenarios.map((sc, idx) =>
+        idx === 0
+          ? {
+              ...sc,
+              gardenBeds: [
+                {
+                  id: 'bed-a',
+                  name: 'Front Border',
+                  vertices: [
+                    { x: 10, y: 70, smooth: false },
+                    { x: 20, y: 70, smooth: false },
+                    { x: 20, y: 80, smooth: false },
+                  ],
+                  cutouts: [],
+                  mulchType: 'Pine Bark',
+                  mulchDepthInches: 3,
+                  defaultSpacingMode: 'Natural Touch',
+                },
+              ],
+              plantPlacements: [
+                {
+                  id: 'plant-a',
+                  bedId: 'bed-a',
+                  speciesId: 'coneflower',
+                  x: 15,
+                  y: 75,
+                },
+              ],
+            }
+          : sc,
+      ),
+    };
+
+    // Create a new blank Design Scenario
+    state = projectReducer(state, {
+      type: 'CREATE_SCENARIO',
+      name: 'Native Meadow',
+      id: 'sc-meadow',
+    });
+    expect(state.scenarios).toHaveLength(3);
+    expect(state.activeScenarioId).toBe('sc-meadow');
+    expect(state.site).toBe(initialSiteRef);
+    const meadow = state.scenarios.find((s) => s.id === 'sc-meadow')!;
+    expect(meadow.featureStatuses['front-red-maple']).toBe('Keep');
+    expect(meadow.gardenBeds).toEqual([]);
+
+    // Duplicate the first scenario
+    state = projectReducer(state, {
+      type: 'DUPLICATE_SCENARIO',
+      sourceScenarioId: INITIAL_SCENARIOS[0]!.id,
+      id: 'sc-copy',
+    });
+    expect(state.scenarios).toHaveLength(4);
+    expect(state.activeScenarioId).toBe('sc-copy');
+    expect(state.site).toBe(initialSiteRef);
+    const copy = state.scenarios.find((s) => s.id === 'sc-copy')!;
+    expect(copy.name).toBe('Pollinator Front & Shade Ring (Copy)');
+    expect(copy.gardenBeds).toHaveLength(1);
+    expect(copy.gardenBeds[0]!.id).not.toBe('bed-a');
+    expect(copy.plantPlacements).toHaveLength(1);
+    expect(copy.plantPlacements[0]!.bedId).toBe(copy.gardenBeds[0]!.id);
+
+    // Rename active scenario
+    state = projectReducer(state, {
+      type: 'RENAME_SCENARIO',
+      scenarioId: 'sc-copy',
+      name: 'Pollinator Expanded',
+    });
+    expect(state.scenarios.find((s) => s.id === 'sc-copy')?.name).toBe('Pollinator Expanded');
+
+    // Delete scenarios down to the last one, and verify the last scenario cannot be deleted
+    state = projectReducer(state, { type: 'DELETE_SCENARIO', scenarioId: 'sc-copy' });
+    state = projectReducer(state, { type: 'DELETE_SCENARIO', scenarioId: 'sc-meadow' });
+    state = projectReducer(state, {
+      type: 'DELETE_SCENARIO',
+      scenarioId: INITIAL_SCENARIOS[1]!.id,
+    });
+    expect(state.scenarios).toHaveLength(1);
+
+    // Guard against deleting final remaining scenario
+    const afterBlockedDelete = projectReducer(state, {
+      type: 'DELETE_SCENARIO',
+      scenarioId: state.scenarios[0]!.id,
+    });
+    expect(afterBlockedDelete.scenarios).toHaveLength(1);
+  });
+
+  it('updates Property Survey underlay and Site Photo pins/notes on SiteBase', () => {
+    let state = createInitialProjectState();
+
+    state = projectReducer(state, {
+      type: 'SET_PROPERTY_SURVEY',
+      survey: {
+        assetId: 'survey-1',
+        fileName: 'plat.pdf',
+        mimeType: 'image/png',
+        sourceType: 'pdf',
+        pageCount: 3,
+        selectedPage: 1,
+        widthPx: 2000,
+        heightPx: 2400,
+        opacity: 0.6,
+        visible: true,
+      },
+    });
+    expect(state.site.propertySurvey?.visible).toBe(true);
+
+    state = projectReducer(state, {
+      type: 'UPDATE_PROPERTY_SURVEY',
+      patch: { visible: false, opacity: 0.45, selectedPage: 2 },
+    });
+    expect(state.site.propertySurvey?.visible).toBe(false);
+    expect(state.site.propertySurvey?.opacity).toBe(0.45);
+    expect(state.site.propertySurvey?.selectedPage).toBe(2);
+
+    const newPhoto: SitePhoto = {
+      id: 'photo-new',
+      title: 'East Gate',
+      position: { x: 60, y: 30 },
+      headingDeg: 180,
+      fovDeg: 55,
+      exifDetected: false,
+      capturedNote: 'Initial note',
+      extractedInsights: [],
+      assetId: 'asset-photo-new',
+    };
+    state = projectReducer(state, { type: 'ADD_SITE_PHOTOS', photos: [newPhoto] });
+    expect(state.site.sitePhotos.some((p) => p.id === 'photo-new')).toBe(true);
+
+    state = projectReducer(state, {
+      type: 'UPDATE_SITE_PHOTO',
+      photoId: 'photo-new',
+      patch: { position: { x: 64, y: 34 }, capturedNote: 'Updated note' },
+    });
+    const updated = state.site.sitePhotos.find((p) => p.id === 'photo-new')!;
+    expect(updated.position).toEqual({ x: 64, y: 34 });
+    expect(updated.capturedNote).toBe('Updated note');
+
+    state = projectReducer(state, { type: 'DELETE_SITE_PHOTO', photoId: 'photo-new' });
+    expect(state.site.sitePhotos.some((p) => p.id === 'photo-new')).toBe(false);
+  });
+
+  it('auto-saves mutations to IndexedDB and hydrates cleanly across hook remounts', async () => {
+    const dbName = `test-state-persist-${Date.now()}`;
+    await clearProjectDb({ dbName });
+
+    // Pre-seed or mutate via first hook mount
+    const first = renderHook(() => useProjectState({ dbName, persistDebounceMs: 10 }));
+    await waitFor(() => expect(first.result.current.isHydrated).toBe(true));
+
+    act(() => {
+      first.result.current.createScenario('Shade Sanctuary');
+      first.result.current.setUnits('metric');
+    });
+
+    await waitFor(async () => {
+      const saved = await loadProjectRecord({ dbName });
+      expect(saved?.scenarios.some((s) => s.name === 'Shade Sanctuary')).toBe(true);
+      expect(saved?.settings.units).toBe('metric');
+    });
+
+    first.unmount();
+
+    // Second hook mount simulates browser refresh
+    const second = renderHook(() => useProjectState({ dbName, persistDebounceMs: 10 }));
+    await waitFor(() => expect(second.result.current.isHydrated).toBe(true));
+    expect(second.result.current.activeScenario.name).toBe('Shade Sanctuary');
+    expect(second.result.current.units).toBe('metric');
+
+    // Also verify hydrating when a record was already persisted externally
+    await saveProjectRecord(
+      {
+        site: { ...INITIAL_SITE_BASE, propertyName: 'Reloaded Lot' },
+        scenarios: INITIAL_SCENARIOS,
+        activeScenarioId: INITIAL_SCENARIOS[1]!.id,
+        settings: {
+          units: 'imperial',
+          activeTab: 'site-review',
+          siteReviewComplete: false,
+          snapToGrid: true,
+          gridStepFt: 1,
+        },
+      },
+      { dbName },
+    );
+
+    const third = renderHook(() => useProjectState({ dbName, persistDebounceMs: 10 }));
+    await waitFor(() => expect(third.result.current.site.propertyName).toBe('Reloaded Lot'));
+    expect(third.result.current.activeScenario.id).toBe(INITIAL_SCENARIOS[1]!.id);
+    expect(third.result.current.activeTab).toBe('site-review');
+  });
+
+  it('isolates Keep/Remove feature statuses and sunOverrides per Design Scenario while updating SiteBase heights', () => {
+    const dbName = `test-state-sun-${Date.now()}`;
+    const { result } = renderHook(() => useProjectState({ dbName }));
+    const firstScenarioId = INITIAL_SCENARIOS[0]!.id;
+    const secondScenarioId = INITIAL_SCENARIOS[1]!.id;
+
+    expect(result.current.activeScenario.id).toBe(firstScenarioId);
+    expect(result.current.activeScenario.featureStatuses['front-red-maple']).toBe('Keep');
+
+    act(() => {
+      result.current.setFeatureStatus('front-red-maple', 'Remove');
+      result.current.addSunOverrideStroke({
+        id: 'stroke-1',
+        x: 20,
+        y: 80,
+        radiusFt: 6,
+        hours: 8,
+      });
+    });
+
+    expect(result.current.activeScenario.featureStatuses['front-red-maple']).toBe('Remove');
+    expect(result.current.activeScenario.sunOverrides).toHaveLength(1);
+    expect(result.current.site.existingFeatures.find((f) => f.id === 'front-red-maple')).toBeDefined();
+
+    // Switching to second scenario shows independent featureStatuses and sunOverrides
+    act(() => {
+      result.current.selectScenario(secondScenarioId);
+    });
+    expect(result.current.activeScenario.featureStatuses['front-red-maple']).toBe('Keep');
+    expect(result.current.activeScenario.sunOverrides).toHaveLength(0);
+
+    // Clearing overrides on first scenario does not affect others; height sliders store scenario-scoped overrides without mutating SiteBase
+    const baseHouseHeight = result.current.site.obstacles.find((o) => o.id === 'house-main')?.heightFt;
+    const baseMapleHeight = result.current.site.existingFeatures.find((f) => f.id === 'front-red-maple')?.heightFt;
+    act(() => {
+      result.current.selectScenario(firstScenarioId);
+      result.current.clearSunOverrides();
+      result.current.setObstacleHeight('house-main', 30);
+      result.current.setFeatureHeight('front-red-maple', 40);
+    });
+
+    expect(result.current.activeScenario.sunOverrides).toHaveLength(0);
+    expect(result.current.activeScenario.obstacleHeightOverrides?.['house-main']).toBe(30);
+    expect(result.current.activeScenario.featureHeightOverrides?.['front-red-maple']).toBe(40);
+    expect(result.current.site.obstacles.find((o) => o.id === 'house-main')?.heightFt).toBe(baseHouseHeight);
+    expect(result.current.site.existingFeatures.find((f) => f.id === 'front-red-maple')?.heightFt).toBe(baseMapleHeight);
+
+    act(() => {
+      result.current.selectScenario(secondScenarioId);
+    });
+    expect(result.current.activeScenario.obstacleHeightOverrides?.['house-main']).toBeUndefined();
+    expect(result.current.activeScenario.featureHeightOverrides?.['front-red-maple']).toBeUndefined();
+  });
+
+  it('authors new curved Garden Beds, edits metadata, reshapes/toggles/inserts/deletes vertices, and punches cutouts', () => {
+    const dbName = `test-state-beds-${Date.now()}`;
+    const { result } = renderHook(() => useProjectState({ dbName }));
+    const initialCount = result.current.activeScenario.gardenBeds.length;
+
+    // 1. Draw a new 4-point Garden Bed
+    act(() => {
+      result.current.setCanvasTool('draw-bed');
+      result.current.addDraftPoint({ x: 10, y: 10 });
+      result.current.addDraftPoint({ x: 24, y: 10 });
+      result.current.addDraftPoint({ x: 24, y: 20 });
+      result.current.addDraftPoint({ x: 10, y: 20 });
+      result.current.finishDraft();
+    });
+
+    expect(result.current.canvasTool).toBe('select');
+    expect(result.current.draftPoints).toEqual([]);
+    expect(result.current.activeScenario.gardenBeds.length).toBe(initialCount + 1);
+    const createdId = result.current.selectedBedId;
+    expect(createdId).toBeTruthy();
+
+    const createdBed = result.current.activeScenario.gardenBeds.find((b) => b.id === createdId)!;
+    expect(createdBed.vertices).toHaveLength(4);
+    expect(createdBed.vertices.every((v) => v.smooth)).toBe(true);
+    expect(createdBed.defaultSpacingMode).toBe('Natural Touch');
+    expect(createdBed.mulchDepthInches).toBe(3);
+
+    // 2. Update bed metadata
+    act(() => {
+      result.current.updateBed(createdId!, {
+        name: 'East Pollinator Border',
+        defaultSpacingMode: 'Massing Drift',
+        moistureOverride: 'Dry',
+        mulchType: 'Pine Straw',
+        mulchDepthInches: 4.5,
+      });
+    });
+
+    const updatedBed = result.current.activeScenario.gardenBeds.find((b) => b.id === createdId)!;
+    expect(updatedBed.name).toBe('East Pollinator Border');
+    expect(updatedBed.defaultSpacingMode).toBe('Massing Drift');
+    expect(updatedBed.moistureOverride).toBe('Dry');
+    expect(updatedBed.mulchType).toBe('Pine Straw');
+    expect(updatedBed.mulchDepthInches).toBe(4.5);
+
+    // 3. Move vertex, toggle smooth/sharp, insert midpoint vertex, delete vertex (guards >= 3)
+    act(() => {
+      result.current.moveBedVertex(createdId!, 1, { x: 26, y: 12 });
+      result.current.toggleBedVertexSmooth(createdId!, 1);
+      result.current.insertBedVertex(createdId!, 1, { x: 25, y: 16 });
+    });
+
+    let editedBed = result.current.activeScenario.gardenBeds.find((b) => b.id === createdId)!;
+    expect(editedBed.vertices).toHaveLength(5);
+    expect(editedBed.vertices[1]).toEqual({ x: 26, y: 12, smooth: false });
+    expect(editedBed.vertices[2]).toEqual({ x: 25, y: 16, smooth: true });
+
+    act(() => {
+      result.current.deleteBedVertex(createdId!, 2);
+      result.current.deleteBedVertex(createdId!, 2);
+      // Should refuse deleting below 3 vertices
+      result.current.deleteBedVertex(createdId!, 0);
+    });
+    editedBed = result.current.activeScenario.gardenBeds.find((b) => b.id === createdId)!;
+    expect(editedBed.vertices).toHaveLength(3);
+
+    // 4. Punch an interior cutout, reshape a cutout vertex, then remove cutout
+    act(() => {
+      result.current.setCanvasTool('draw-cutout');
+      result.current.addDraftPoint({ x: 14, y: 13 });
+      result.current.addDraftPoint({ x: 18, y: 13 });
+      result.current.addDraftPoint({ x: 18, y: 17 });
+      result.current.addDraftPoint({ x: 14, y: 17 });
+      result.current.finishDraft();
+    });
+
+    expect(result.current.canvasTool).toBe('select');
+    editedBed = result.current.activeScenario.gardenBeds.find((b) => b.id === createdId)!;
+    expect(editedBed.cutouts).toHaveLength(1);
+
+    act(() => {
+      result.current.moveBedCutoutVertex(createdId!, 0, 1, { x: 19, y: 13 });
+    });
+    editedBed = result.current.activeScenario.gardenBeds.find((b) => b.id === createdId)!;
+    expect(editedBed.cutouts[0]?.[1]).toEqual({ x: 19, y: 13 });
+
+    act(() => {
+      result.current.deleteBedCutout(createdId!, 0);
+    });
+    editedBed = result.current.activeScenario.gardenBeds.find((b) => b.id === createdId)!;
+    expect(editedBed.cutouts).toHaveLength(0);
+
+    // 5. Tab switch clears selection & draft; deleteBed removes the bed
+    act(() => {
+      result.current.setCanvasTool('draw-bed');
+      result.current.addDraftPoint({ x: 2, y: 2 });
+      result.current.setActiveTab('planting');
+    });
+    expect(result.current.selectedBedId).toBeNull();
+    expect(result.current.draftPoints).toEqual([]);
+    expect(result.current.canvasTool).toBe('select');
+
+    act(() => {
+      result.current.setActiveTab('sun-beds');
+      result.current.selectBed(createdId!);
+      result.current.deleteBed(createdId!);
+    });
+    expect(result.current.selectedBedId).toBeNull();
+    expect(result.current.activeScenario.gardenBeds.some((b) => b.id === createdId)).toBe(false);
+  });
+
+  it('manages Plant Placements, Custom Plant Species, and Clearance Settings with persistence', async () => {
+    const dbName = `test-state-plants-${Date.now()}`;
+    await clearProjectDb({ dbName });
+    const { result, unmount } = renderHook(() => useProjectState({ dbName, persistDebounceMs: 10 }));
+    await waitFor(() => expect(result.current.isHydrated).toBe(true));
+
+    const firstBed = result.current.activeScenario.gardenBeds[0]!;
+    const secondBed = result.current.activeScenario.gardenBeds[1]!;
+
+    // Add custom PlantSpecies
+    act(() => {
+      result.current.addCustomSpecies({
+        id: 'custom-pawpaw',
+        code: 'PAW',
+        commonName: 'Native Pawpaw',
+        botanicalName: 'Asimina triloba',
+        stratum: 'Tree',
+        foliage: 'Deciduous',
+        matureWidthFt: 18,
+        yearOneWidthFt: 4,
+        matureHeightFt: 24,
+        sunMinHours: 3,
+        sunMaxHours: 7,
+        zoneMin: 5,
+        zoneMax: 9,
+        moisture: ['Medium', 'Wet'],
+        bloomSeason: 'Spring',
+        bloomColor: '#6E2B3E',
+        foliageColor: '#487A40',
+        isCustom: true,
+        notes: 'Custom understory tree.',
+      });
+    });
+
+    expect(result.current.customSpecies).toHaveLength(1);
+
+    // Add, move, update, duplicate, and delete PlantPlacement
+    let createdPlacementId = '';
+    act(() => {
+      createdPlacementId = result.current.addPlantPlacement({
+        bedId: firstBed.id,
+        speciesId: 'coneflower',
+        x: 48,
+        y: 72,
+      });
+    });
+
+    expect(result.current.selectedPlacementId).toBe(createdPlacementId);
+    expect(
+      result.current.activeScenario.plantPlacements.some((p) => p.id === createdPlacementId),
+    ).toBe(true);
+
+    // Move inside secondBed -> updates bedId automatically; move outside all beds -> clears bedId to ''
+    act(() => {
+      result.current.movePlantPlacement(createdPlacementId, { x: 14, y: 80 });
+    });
+    expect(
+      result.current.activeScenario.plantPlacements.find((p) => p.id === createdPlacementId)?.bedId,
+    ).toBe(secondBed.id);
+
+    act(() => {
+      result.current.movePlantPlacement(createdPlacementId, { x: 40, y: 100 });
+    });
+    expect(
+      result.current.activeScenario.plantPlacements.find((p) => p.id === createdPlacementId)?.bedId,
+    ).toBe('');
+
+    // Update SpacingMode & Duplicate
+    let dupId = '';
+    act(() => {
+      result.current.updatePlantPlacement(createdPlacementId, { spacingMode: 'Strict' });
+      dupId = result.current.duplicatePlantPlacement(createdPlacementId) ?? '';
+    });
+
+    expect(dupId).toBeTruthy();
+    expect(dupId).not.toBe(createdPlacementId);
+    expect(result.current.selectedPlacementId).toBe(dupId);
+
+    // Update ClearanceSettings
+    act(() => {
+      result.current.setClearanceSettings({
+        foundationBufferFt: 2.0,
+        hardscapeBufferFt: 0.5,
+        lotLineBufferFt: 1.0,
+      });
+    });
+
+    await waitFor(async () => {
+      const saved = await loadProjectRecord({ dbName });
+      expect(saved?.customSpecies).toHaveLength(1);
+      expect(saved?.settings.clearanceSettings?.foundationBufferFt).toBe(2.0);
+    });
+
+    // Delete duplicate and verify persistence hydration on remount
+    act(() => {
+      result.current.deletePlantPlacement(dupId);
+    });
+    expect(
+      result.current.activeScenario.plantPlacements.some((p) => p.id === dupId),
+    ).toBe(false);
+
+    unmount();
+
+    const remount = renderHook(() => useProjectState({ dbName, persistDebounceMs: 10 }));
+    await waitFor(() => expect(remount.result.current.isHydrated).toBe(true));
+    expect(remount.result.current.customSpecies).toHaveLength(1);
+    expect(remount.result.current.clearanceSettings).toEqual({
+      foundationBufferFt: 2.0,
+      hardscapeBufferFt: 0.5,
+      lotLineBufferFt: 1.0,
+    });
+  });
+
+  it('mutates SiteBase calibration, compass North (updating EXIF photo pins), location/USDA zone, lot corners, Obstacles, and Existing Features with vertex invariants', () => {
+    let state = createInitialProjectState();
+    state = projectReducer(state, { type: 'SET_ACTIVE_TAB', tab: 'site-review' });
+
+    // 1. Site metadata & USDA zone
+    state = projectReducer(state, {
+      type: 'UPDATE_SITE_META',
+      patch: {
+        propertyName: '108 Oak Ridge',
+        address: '108 Oak Ridge Rd, Durham, NC',
+        latitude: 36.0,
+        longitude: -78.9,
+        usdaZone: 7,
+        usdaSubzone: 'b',
+      },
+    });
+    expect(state.site.propertyName).toBe('108 Oak Ridge');
+    expect(state.site.usdaZone).toBe(7);
+    expect(state.site.usdaSubzone).toBe('b');
+
+    // 2. Compass North rotation rotates EXIF-detected photo pins while keeping manual pins fixed on screen
+    const exifPhoto: SitePhoto = {
+      id: 'photo-exif',
+      title: 'North Facing',
+      position: { x: 20, y: 20 },
+      headingDeg: 18,
+      exifHeadingDeg: 0,
+      fovDeg: 55,
+      exifDetected: true,
+      capturedNote: '',
+      extractedInsights: [],
+    };
+    const manualPhoto: SitePhoto = {
+      id: 'photo-manual',
+      title: 'Manual Facing',
+      position: { x: 30, y: 30 },
+      headingDeg: 90,
+      fovDeg: 55,
+      exifDetected: false,
+      capturedNote: '',
+      extractedInsights: [],
+    };
+    state = projectReducer(state, { type: 'ADD_SITE_PHOTOS', photos: [exifPhoto, manualPhoto] });
+    state = projectReducer(state, { type: 'SET_NORTH_ANGLE', northAngleDeg: 45 });
+    expect(state.site.northAngleDeg).toBe(45);
+    expect(state.site.sitePhotos.find((p) => p.id === 'photo-exif')?.headingDeg).toBe(45);
+    expect(state.site.sitePhotos.find((p) => p.id === 'photo-manual')?.headingDeg).toBe(90);
+
+    // 3. Scale calibration ruler + Apply Scale rescales SiteBase coordinates
+    state = projectReducer(state, {
+      type: 'MOVE_CALIBRATION_POINT',
+      which: 'p1',
+      point: { x: 0, y: 0 },
+    });
+    state = projectReducer(state, {
+      type: 'MOVE_CALIBRATION_POINT',
+      which: 'p2',
+      point: { x: 40, y: 0 },
+    });
+    state = projectReducer(state, { type: 'SET_KNOWN_DISTANCE', knownDistanceFt: 80 });
+    expect(state.site.calibration.knownDistanceFt).toBe(80);
+    const prevLotWidth = state.site.lotWidthFt;
+    state = projectReducer(state, { type: 'APPLY_SCALE_CALIBRATION' });
+    expect(state.site.lotWidthFt).toBeCloseTo(prevLotWidth * 2, 5);
+    expect(state.site.calibration.p2.x).toBeCloseTo(80, 5);
+
+    // 4. Lot boundary corner dragging
+    state = projectReducer(state, {
+      type: 'MOVE_LOT_VERTEX',
+      index: 1,
+      point: { x: 155, y: 8 },
+    });
+    expect(state.site.lotBoundary[1]).toEqual({ x: 155, y: 8 });
+
+    // 5. Obstacle polygon vertex editing (move, insert, delete with >= 3 floor) & draft creation
+    state = projectReducer(state, { type: 'SET_CANVAS_TOOL', tool: 'draw-obstacle' });
+    state = projectReducer(state, { type: 'ADD_DRAFT_POINT', point: { x: 10, y: 10 } });
+    state = projectReducer(state, { type: 'ADD_DRAFT_POINT', point: { x: 20, y: 10 } });
+    state = projectReducer(state, { type: 'ADD_DRAFT_POINT', point: { x: 20, y: 20 } });
+    state = projectReducer(state, { type: 'FINISH_DRAFT' });
+
+    expect(state.canvasTool).toBe('select');
+    const createdObs = state.site.obstacles[state.site.obstacles.length - 1] as Obstacle;
+    expect(createdObs.points).toHaveLength(3);
+    expect(state.selectedSiteItem).toEqual({ kind: 'obstacle', id: createdObs.id });
+
+    // Refuses deleting below 3 vertices
+    state = projectReducer(state, {
+      type: 'DELETE_OBSTACLE_VERTEX',
+      obstacleId: createdObs.id,
+      index: 0,
+    });
+    expect(state.site.obstacles.find((o) => o.id === createdObs.id)?.points).toHaveLength(3);
+
+    // Insert vertex -> move -> delete back to 3
+    state = projectReducer(state, {
+      type: 'INSERT_OBSTACLE_VERTEX',
+      obstacleId: createdObs.id,
+      afterIndex: 0,
+      point: { x: 15, y: 10 },
+    });
+    expect(state.site.obstacles.find((o) => o.id === createdObs.id)?.points).toHaveLength(4);
+
+    state = projectReducer(state, {
+      type: 'MOVE_OBSTACLE_VERTEX',
+      obstacleId: createdObs.id,
+      index: 1,
+      point: { x: 16, y: 12 },
+    });
+    expect(state.site.obstacles.find((o) => o.id === createdObs.id)?.points[1]).toEqual({
+      x: 16,
+      y: 12,
+    });
+
+    state = projectReducer(state, {
+      type: 'DELETE_OBSTACLE_VERTEX',
+      obstacleId: createdObs.id,
+      index: 1,
+    });
+    expect(state.site.obstacles.find((o) => o.id === createdObs.id)?.points).toHaveLength(3);
+
+    state = projectReducer(state, {
+      type: 'UPDATE_OBSTACLE',
+      obstacleId: createdObs.id,
+      patch: { color: '#545E5A', heightFt: 14, castsShadow: true },
+    });
+    expect(state.site.obstacles.find((o) => o.id === createdObs.id)?.color).toBe('#545E5A');
+
+    // Delete obstacle clears selection
+    state = projectReducer(state, { type: 'DELETE_OBSTACLE', obstacleId: createdObs.id });
+    expect(state.site.obstacles.some((o) => o.id === createdObs.id)).toBe(false);
+    expect(state.selectedSiteItem).toBeNull();
+
+    // 6. ExistingFeature add, update, delete across scenarios
+    state = projectReducer(state, {
+      type: 'ADD_EXISTING_FEATURE',
+      feature: {
+        id: 'ex-new-oak',
+        name: 'Volunteer Oak',
+        kind: 'tree',
+        stratum: 'Tree',
+        center: { x: 40, y: 40 },
+        canopyRadiusFt: 8,
+        trunkRadiusFt: 0.8,
+        heightFt: 22,
+        transmission: 'Dappled',
+        notes: 'Added in Site Review',
+      },
+    });
+    expect(state.site.existingFeatures.some((f) => f.id === 'ex-new-oak')).toBe(true);
+    expect(state.scenarios.every((sc) => sc.featureStatuses['ex-new-oak'] === 'Keep')).toBe(true);
+    expect(state.selectedSiteItem).toEqual({ kind: 'existing', id: 'ex-new-oak' });
+
+    state = projectReducer(state, {
+      type: 'UPDATE_EXISTING_FEATURE',
+      featureId: 'ex-new-oak',
+      patch: { center: { x: 44, y: 42 }, transmission: 'Full Shade', color: '#376148' },
+    });
+    const updatedFeat = state.site.existingFeatures.find((f) => f.id === 'ex-new-oak')!;
+    expect(updatedFeat.center).toEqual({ x: 44, y: 42 });
+    expect(updatedFeat.transmission).toBe('Full Shade');
+    expect(updatedFeat.color).toBe('#376148');
+
+    // Leaving Site Review clears selectedSiteItem
+    state = projectReducer(state, { type: 'SET_ACTIVE_TAB', tab: 'sun-beds' });
+    expect(state.selectedSiteItem).toBeNull();
+
+    state = projectReducer(state, { type: 'DELETE_EXISTING_FEATURE', featureId: 'ex-new-oak' });
+    expect(state.site.existingFeatures.some((f) => f.id === 'ex-new-oak')).toBe(false);
+    expect(state.scenarios.every((sc) => sc.featureStatuses['ex-new-oak'] === undefined)).toBe(true);
+  });
+
+  it('applies vision extraction to SiteBase while preserving Property Survey, Site Photos, and syncing scenario featureStatuses', () => {
+    let state = createInitialProjectState();
+    state = projectReducer(state, {
+      type: 'SET_PROPERTY_SURVEY',
+      survey: {
+        assetId: 'survey-img-1',
+        fileName: 'plat.png',
+        mimeType: 'image/png',
+        sourceType: 'image',
+        pageCount: 1,
+        selectedPage: 1,
+        widthPx: 1200,
+        heightPx: 1600,
+        opacity: 0.7,
+        visible: true,
+      },
+    });
+
+    state = projectReducer(state, {
+      type: 'APPLY_VISION_EXTRACTION',
+      extraction: {
+        propertyName: '900 Pine Hollow',
+        address: '900 Pine Hollow Rd, Apex, NC',
+        latitude: 35.73,
+        longitude: -78.85,
+        lotWidthFt: 90,
+        lotHeightFt: 120,
+        northAngleDeg: 12,
+        calibration: {
+          p1: { x: 5, y: 110 },
+          p2: { x: 85, y: 110 },
+          knownDistanceFt: 80,
+        },
+        lotBoundary: [
+          { x: 5, y: 5 },
+          { x: 85, y: 5 },
+          { x: 85, y: 115 },
+          { x: 5, y: 115 },
+        ],
+        obstacles: [
+          {
+            name: 'Extracted Residence',
+            kind: 'house',
+            points: [
+              { x: 20, y: 35 },
+              { x: 60, y: 35 },
+              { x: 60, y: 70 },
+              { x: 20, y: 70 },
+            ],
+            heightFt: 22,
+          },
+        ],
+        existingFeatures: [
+          {
+            id: 'ext-oak-1',
+            name: 'White Oak',
+            kind: 'tree',
+            stratum: 'Tree',
+            center: { x: 14, y: 90 },
+            canopyRadiusFt: 15,
+            trunkRadiusFt: 1.5,
+            heightFt: 38,
+            transmission: 'Dappled',
+            sourcePhotoId: 'photo-1',
+          },
+        ],
+        slopeZones: [
+          {
+            name: 'South Lawn Slope',
+            points: [
+              { x: 5, y: 75 },
+              { x: 85, y: 75 },
+              { x: 85, y: 115 },
+              { x: 5, y: 115 },
+            ],
+            steepness: 'Gentle',
+            drainage: 'Dry',
+            flowAngleDeg: 180,
+          },
+        ],
+      },
+    });
+
+    expect(state.site.propertyName).toBe('900 Pine Hollow');
+    expect(state.site.northAngleDeg).toBe(12);
+    expect(state.site.lotWidthFt).toBe(90);
+    expect(state.site.propertySurvey?.assetId).toBe('survey-img-1');
+    expect(state.site.sitePhotos.length).toBeGreaterThan(0);
+    expect(state.site.obstacles).toHaveLength(1);
+    expect(state.site.obstacles[0]!.castsShadow).toBe(true);
+    expect(state.site.obstacles[0]!.isFoundation).toBe(true);
+    expect(state.site.existingFeatures).toHaveLength(1);
+    expect(state.site.slopeZones).toHaveLength(1);
+    expect(state.site.slopeZones[0]!.drainage).toBe('Dry');
+    expect(state.scenarios.every((sc) => sc.featureStatuses['ext-oak-1'] === 'Keep')).toBe(true);
+    const linkedPhoto = state.site.sitePhotos.find((p) => p.id === 'photo-1');
+    expect(linkedPhoto?.extractedInsights.some((s) => s.includes('White Oak'))).toBe(true);
+  });
+
+  it('clears bedId to empty string when dragging a placement outside all beds and preserves it on DELETE_BED', () => {
+    let state = createInitialProjectState();
+    const active = state.scenarios.find((s) => s.id === state.activeScenarioId)!;
+    const targetBed = active.gardenBeds[0]!;
+    const v0 = targetBed.vertices[0]!;
+
+    state = projectReducer(state, {
+      type: 'ADD_PLANT_PLACEMENT',
+      placement: {
+        id: 'pl-move-test',
+        bedId: targetBed.id,
+        speciesId: 'coneflower',
+        x: v0.x,
+        y: v0.y,
+      },
+    });
+    state = projectReducer(state, {
+      type: 'ADD_PLANT_PLACEMENT',
+      placement: {
+        id: 'pl-outside-test',
+        bedId: '',
+        speciesId: 'coneflower',
+        x: 78,
+        y: 108,
+      },
+    });
+
+    // Drag outside all beds -> bedId becomes ''
+    state = projectReducer(state, {
+      type: 'MOVE_PLANT_PLACEMENT',
+      placementId: 'pl-move-test',
+      point: { x: 79, y: 109 },
+    });
+    const moved = state.scenarios
+      .find((s) => s.id === state.activeScenarioId)!
+      .plantPlacements.find((p) => p.id === 'pl-move-test')!;
+    expect(moved.bedId).toBe('');
+
+    // Deleting the bed does NOT delete outside-bed placements
+    state = projectReducer(state, { type: 'DELETE_BED', bedId: targetBed.id });
+    const remainingIds = state.scenarios
+      .find((s) => s.id === state.activeScenarioId)!
+      .plantPlacements.map((p) => p.id);
+    expect(remainingIds).toContain('pl-move-test');
+    expect(remainingIds).toContain('pl-outside-test');
+  });
+
+  it('resets sun-brush and tab-specific drawing tools to select when leaving their tab while keeping pan', () => {
+    let state = createInitialProjectState();
+    state = projectReducer(state, { type: 'SET_ACTIVE_TAB', tab: 'sun-beds' });
+    state = projectReducer(state, { type: 'SET_CANVAS_TOOL', tool: 'sun-brush' });
+    expect(state.canvasTool).toBe('sun-brush');
+
+    state = projectReducer(state, { type: 'SET_ACTIVE_TAB', tab: 'planting' });
+    expect(state.canvasTool).toBe('select');
+
+    state = projectReducer(state, { type: 'SET_ACTIVE_TAB', tab: 'sun-beds' });
+    state = projectReducer(state, { type: 'SET_CANVAS_TOOL', tool: 'draw-bed' });
+    state = projectReducer(state, { type: 'SET_ACTIVE_TAB', tab: 'site-review' });
+    expect(state.canvasTool).toBe('select');
+
+    state = projectReducer(state, { type: 'SET_CANVAS_TOOL', tool: 'draw-obstacle' });
+    state = projectReducer(state, { type: 'SET_ACTIVE_TAB', tab: 'sun-beds' });
+    expect(state.canvasTool).toBe('select');
+
+    state = projectReducer(state, { type: 'SET_CANVAS_TOOL', tool: 'pan' });
+    state = projectReducer(state, { type: 'SET_ACTIVE_TAB', tab: 'planting' });
+    expect(state.canvasTool).toBe('pan');
+  });
+});

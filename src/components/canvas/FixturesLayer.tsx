@@ -1,0 +1,364 @@
+import React from 'react';
+import { pointsToAttr, polygonCentroid } from '../../engine/geometry';
+import {
+  BOTANICAL_ATLAS_THEME,
+  getObstacleFill,
+  getReadableInkForFill,
+} from '../../theme/botanicalAtlas';
+import type {
+  CanvasTool,
+  ExistingFeature,
+  FeatureStatus,
+  Obstacle,
+  Point,
+  SelectedSiteItem,
+  WorkflowTab,
+} from '../../types/domain';
+
+export interface FixturesLayerProps {
+  lotBoundary: readonly Point[];
+  obstacles: readonly Obstacle[];
+  existingFeatures: readonly ExistingFeature[];
+  featureStatuses: Readonly<Record<string, FeatureStatus>>;
+  activeTab: WorkflowTab;
+  canvasTool?: CanvasTool;
+  selectedSiteItem?: SelectedSiteItem | null;
+  onSelectSiteItem?: (item: SelectedSiteItem | null) => void;
+  onStartObstacleVertexDrag?: (obstacleId: string, index: number, e: React.PointerEvent) => void;
+  onInsertObstacleVertex?: (obstacleId: string, afterIndex: number, pt: Point) => void;
+  onDeleteObstacleVertex?: (obstacleId: string, index: number) => void;
+  onStartExistingFeatureDrag?: (featureId: string, e: React.PointerEvent) => void;
+  onStartLotVertexDrag?: (index: number, e: React.PointerEvent) => void;
+}
+
+export const FixturesLayer: React.FC<FixturesLayerProps> = ({
+  lotBoundary,
+  obstacles,
+  existingFeatures,
+  featureStatuses,
+  activeTab,
+  canvasTool = 'select',
+  selectedSiteItem = null,
+  onSelectSiteItem,
+  onStartObstacleVertexDrag,
+  onInsertObstacleVertex,
+  onDeleteObstacleVertex,
+  onStartExistingFeatureDrag,
+  onStartLotVertexDrag,
+}) => {
+  const { canvas } = BOTANICAL_ATLAS_THEME;
+  const isSiteReview = activeTab === 'site-review';
+  const fixturesInteractive = isSiteReview && canvasTool === 'select';
+
+  return (
+    <g data-layer="site-fixtures">
+      <defs>
+        <pattern
+          id="house-roof-hatch"
+          width="2.4"
+          height="2.4"
+          patternUnits="userSpaceOnUse"
+          patternTransform="rotate(35)"
+        >
+          <line
+            x1="0"
+            y1="0"
+            x2="0"
+            y2="2.4"
+            stroke={canvas.structureStroke}
+            strokeOpacity={0.14}
+            strokeWidth={0.28}
+          />
+        </pattern>
+        <pattern
+          id="fixed-canopy-hatch"
+          width="2.2"
+          height="2.2"
+          patternUnits="userSpaceOnUse"
+          patternTransform="rotate(-45)"
+        >
+          <line
+            x1="0"
+            y1="0"
+            x2="0"
+            y2="2.2"
+            stroke={canvas.fixedTreeStroke}
+            strokeOpacity={0.28}
+            strokeWidth={0.22}
+          />
+        </pattern>
+      </defs>
+
+      {/* Lot Boundary + Draggable Corners in Site Review */}
+      {lotBoundary.length >= 3 && (
+        <g data-layer="lot-boundary">
+          <polygon
+            points={pointsToAttr(lotBoundary)}
+            fill="none"
+            stroke={canvas.lotStroke}
+            strokeWidth={0.4}
+            strokeDasharray="2.8 1.2 0.5 1.2"
+            pointerEvents="none"
+          />
+          {fixturesInteractive &&
+            lotBoundary.map((pt, idx) => (
+              <rect
+                key={`lot-corner-${idx}`}
+                x={pt.x - 1.1}
+                y={pt.y - 1.1}
+                width={2.2}
+                height={2.2}
+                rx={0.3}
+                fill="#F7F5EE"
+                stroke={canvas.lotStroke}
+                strokeWidth={0.35}
+                style={{ cursor: 'move' }}
+                role="button"
+                tabIndex={0}
+                aria-label={`Lot corner ${idx + 1}`}
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  onStartLotVertexDrag?.(idx, e);
+                }}
+              />
+            ))}
+        </g>
+      )}
+
+      {/* Architectural Obstacles (House, Porch, Hardscape, Fences) */}
+      <g
+        data-layer="obstacles"
+        data-interactive={fixturesInteractive ? 'true' : 'false'}
+        pointerEvents={fixturesInteractive ? 'auto' : 'none'}
+      >
+        {obstacles.map((obs) => {
+          const centroid = polygonCentroid(obs.points);
+          const fill = getObstacleFill(obs);
+          const showLabel = obs.kind !== 'fence';
+          const isSelected =
+            isSiteReview &&
+            selectedSiteItem?.kind === 'obstacle' &&
+            selectedSiteItem.id === obs.id;
+          const labelFill = obs.color ? getReadableInkForFill(obs.color) : canvas.structureText;
+          const labelHalo = obs.color ? obs.color : canvas.labelHalo;
+
+          return (
+            <g
+              key={obs.id}
+              data-obstacle-id={obs.id}
+              style={{ cursor: fixturesInteractive ? 'pointer' : undefined }}
+              onPointerDown={(e) => {
+                if (!fixturesInteractive) return;
+                e.stopPropagation();
+                onSelectSiteItem?.({ kind: 'obstacle', id: obs.id });
+              }}
+            >
+              <polygon
+                points={pointsToAttr(obs.points)}
+                fill={fill}
+                stroke={isSelected ? 'var(--accent)' : canvas.structureStroke}
+                strokeWidth={isSelected ? 0.55 : obs.kind === 'fence' ? 0.22 : 0.34}
+              />
+              {obs.kind === 'house' && (
+                <polygon
+                  points={pointsToAttr(obs.points)}
+                  fill="url(#house-roof-hatch)"
+                  pointerEvents="none"
+                />
+              )}
+              {showLabel && (
+                <text
+                  x={centroid.x}
+                  y={centroid.y}
+                  textAnchor="middle"
+                  dominantBaseline="central"
+                  fill={labelFill}
+                  fontSize={obs.kind === 'house' ? 1.8 : 1.35}
+                  fontWeight={600}
+                  paintOrder="stroke"
+                  stroke={labelHalo}
+                  strokeWidth={0.35}
+                  pointerEvents="none"
+                >
+                  {obs.name}
+                </text>
+              )}
+
+              {isSelected && fixturesInteractive && (
+                <g data-layer="obstacle-handles">
+                  {obs.points.map((pt, idx) => {
+                    const next = obs.points[(idx + 1) % obs.points.length]!;
+                    const mx = (pt.x + next.x) / 2;
+                    const my = (pt.y + next.y) / 2;
+                    return (
+                      <React.Fragment key={`${obs.id}-v-${idx}`}>
+                        <g
+                          transform={`translate(${mx}, ${my})`}
+                          style={{ cursor: 'copy' }}
+                          role="button"
+                          tabIndex={0}
+                          aria-label={`Insert obstacle vertex on edge ${idx + 1}`}
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onInsertObstacleVertex?.(obs.id, idx, { x: mx, y: my });
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              onInsertObstacleVertex?.(obs.id, idx, { x: mx, y: my });
+                            }
+                          }}
+                        >
+                          <circle
+                            r={0.95}
+                            fill="#F7F5EE"
+                            stroke="#B85D3B"
+                            strokeWidth={0.22}
+                            opacity={0.94}
+                          />
+                          <line x1={-0.42} y1={0} x2={0.42} y2={0} stroke="#B85D3B" strokeWidth={0.22} />
+                          <line x1={0} y1={-0.42} x2={0} y2={0.42} stroke="#B85D3B" strokeWidth={0.22} />
+                        </g>
+
+                        <circle
+                          cx={pt.x}
+                          cy={pt.y}
+                          r={1.15}
+                          fill="#B85D3B"
+                          stroke="#F7F5EE"
+                          strokeWidth={0.32}
+                          style={{ cursor: 'move' }}
+                          role="button"
+                          tabIndex={0}
+                          aria-label={`Obstacle vertex ${idx + 1}`}
+                          onPointerDown={(e) => {
+                            e.stopPropagation();
+                            onStartObstacleVertexDrag?.(obs.id, idx, e);
+                          }}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            onDeleteObstacleVertex?.(obs.id, idx);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Delete' || e.key === 'Backspace') {
+                              e.preventDefault();
+                              onDeleteObstacleVertex?.(obs.id, idx);
+                            }
+                          }}
+                        />
+                      </React.Fragment>
+                    );
+                  })}
+                </g>
+              )}
+            </g>
+          );
+        })}
+      </g>
+
+      {/* Existing Features: muted monochrome Fixed wireframes, unlocked only in Site Review */}
+      <g
+        data-layer="existing-features"
+        data-interactive={fixturesInteractive ? 'true' : 'false'}
+        pointerEvents={fixturesInteractive ? 'auto' : 'none'}
+      >
+        {existingFeatures.map((feat) => {
+          const status = featureStatuses[feat.id] ?? 'Keep';
+          const isRemoved = status === 'Remove';
+          const isSelected =
+            isSiteReview &&
+            selectedSiteItem?.kind === 'existing' &&
+            selectedSiteItem.id === feat.id;
+          const strokeColor = isSelected
+            ? 'var(--accent)'
+            : (feat.color ?? canvas.fixedTreeStroke);
+          const labelColor = isSelected
+            ? 'var(--accent)'
+            : (feat.color ?? canvas.fixedTreeText);
+          const labelSuffix = isRemoved
+            ? 'Removed'
+            : isSiteReview
+              ? 'Editable'
+              : 'Fixed';
+
+          return (
+            <g
+              key={feat.id}
+              data-feature-id={feat.id}
+              data-fixed={fixturesInteractive ? 'false' : 'true'}
+              opacity={isRemoved && !isSiteReview ? 0.36 : 0.88}
+              style={{ cursor: fixturesInteractive ? 'grab' : undefined }}
+              onPointerDown={(e) => {
+                if (!fixturesInteractive) return;
+                e.stopPropagation();
+                onSelectSiteItem?.({ kind: 'existing', id: feat.id });
+                onStartExistingFeatureDrag?.(feat.id, e);
+              }}
+            >
+              {/* Canopy wireframe */}
+              <circle
+                cx={feat.center.x}
+                cy={feat.center.y}
+                r={feat.canopyRadiusFt}
+                fill={feat.color ? feat.color : 'url(#fixed-canopy-hatch)'}
+                fillOpacity={feat.color ? 0.14 : 1}
+                stroke={strokeColor}
+                strokeWidth={isSelected ? 0.5 : 0.28}
+                strokeDasharray={
+                  isSelected
+                    ? undefined
+                    : isRemoved || feat.transmission === 'Dappled'
+                      ? '1.2 0.8'
+                      : undefined
+                }
+              />
+
+              {/* Trunk circle & crosshair */}
+              <circle
+                cx={feat.center.x}
+                cy={feat.center.y}
+                r={Math.max(0.35, feat.trunkRadiusFt)}
+                fill={isSelected ? 'var(--accent)' : canvas.backdrop}
+                stroke={isSelected ? '#FFFFFF' : strokeColor}
+                strokeWidth={0.26}
+              />
+              <line
+                x1={feat.center.x - 0.8}
+                y1={feat.center.y}
+                x2={feat.center.x + 0.8}
+                y2={feat.center.y}
+                stroke={isSelected ? '#FFFFFF' : strokeColor}
+                strokeWidth={0.18}
+              />
+              <line
+                x1={feat.center.x}
+                y1={feat.center.y - 0.8}
+                x2={feat.center.x}
+                y2={feat.center.y + 0.8}
+                stroke={isSelected ? '#FFFFFF' : strokeColor}
+                strokeWidth={0.18}
+              />
+
+              <text
+                x={feat.center.x}
+                y={feat.center.y + feat.canopyRadiusFt + 1.65}
+                textAnchor="middle"
+                fill={labelColor}
+                fontSize={1.3}
+                fontWeight={isSelected ? 700 : 600}
+                paintOrder="stroke"
+                stroke={canvas.labelHalo}
+                strokeWidth={0.35}
+                pointerEvents="none"
+              >
+                {feat.name} · {labelSuffix}
+              </text>
+            </g>
+          );
+        })}
+      </g>
+    </g>
+  );
+};
