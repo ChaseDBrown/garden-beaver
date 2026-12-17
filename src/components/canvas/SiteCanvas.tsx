@@ -6,6 +6,7 @@ import type {
   DesignScenario,
   Point,
   SiteBase,
+  SitePhoto,
   UnitSystem,
   WorkflowTab,
 } from '../../types/domain';
@@ -14,6 +15,7 @@ import { BedHandlesLayer, BedsLayer } from './BedsLayer';
 import { CompassRose, ZoomHud } from './CanvasHud';
 import { FixturesLayer } from './FixturesLayer';
 import { GridAndSurveyLayer } from './GridAndSurveyLayer';
+import { SitePhotosLayer } from './SitePhotosLayer';
 
 export interface SiteCanvasProps {
   site: SiteBase;
@@ -24,6 +26,10 @@ export interface SiteCanvasProps {
   gridStepFt: number;
   canvasTool: CanvasTool;
   viewport: CanvasViewportController;
+  surveyAssetUrl?: string;
+  selectedPhotoId?: string | null;
+  onSelectPhoto?: (photoId: string | null) => void;
+  onUpdatePhoto?: (photoId: string, patch: Partial<SitePhoto>) => void;
   selectedBedId: string | null;
   activeVertexIndex: number | null;
   draftPoints: readonly Point[];
@@ -48,6 +54,7 @@ export interface SiteCanvasProps {
 
 type DragState =
   | { type: 'pan'; lastClientX: number; lastClientY: number }
+  | { type: 'photo-pin'; photoId: string }
   | {
       type: 'bed-vertex';
       bedId: string;
@@ -72,6 +79,10 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
   gridStepFt,
   canvasTool,
   viewport,
+  surveyAssetUrl,
+  selectedPhotoId = null,
+  onSelectPhoto,
+  onUpdatePhoto,
   selectedBedId,
   activeVertexIndex,
   draftPoints,
@@ -108,6 +119,11 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [canvasTool, onCancelDraft]);
 
+  const clampToLot = (pt: Point): Point => ({
+    x: Math.round(Math.max(0, Math.min(site.lotWidthFt, pt.x)) * 10) / 10,
+    y: Math.round(Math.max(0, Math.min(site.lotHeightFt, pt.y)) * 10) / 10,
+  });
+
   const handleWheel = (e: React.WheelEvent<SVGSVGElement>) => {
     e.preventDefault();
     const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
@@ -137,7 +153,20 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
     if (activeTab === 'sun-beds' && canvasTool === 'select') {
       onSelectBed(null);
       onSelectVertex(null);
+      return;
     }
+
+    if (activeTab === 'site-review' && e.target === e.currentTarget) {
+      onSelectPhoto?.(null);
+    }
+  };
+
+  const handlePinPointerDown = (photoId: string, e: React.PointerEvent<SVGGElement>) => {
+    if (canvasTool === 'pan' || e.button === 1 || e.shiftKey) return;
+    e.stopPropagation();
+    svgRef.current?.setPointerCapture?.(e.pointerId);
+    setDrag({ type: 'photo-pin', photoId });
+    onSelectPhoto?.(photoId);
   };
 
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
@@ -155,7 +184,9 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
     setHoverWorld(snapped);
     onCursorMove(snapped);
 
-    if (drag?.type === 'bed-vertex') {
+    if (drag?.type === 'photo-pin' && onUpdatePhoto) {
+      onUpdatePhoto(drag.photoId, { position: clampToLot(snapped) });
+    } else if (drag?.type === 'bed-vertex') {
       const moved =
         drag.moved ||
         Math.hypot(e.clientX - drag.startClientX, e.clientY - drag.startClientY) > 2;
@@ -247,6 +278,9 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
           lotHeightFt={site.lotHeightFt}
           viewBox={viewport.viewBox}
           units={units}
+          propertySurvey={site.propertySurvey}
+          surveyAssetUrl={surveyAssetUrl}
+          showSurveyUnderlay={activeTab === 'site-review'}
         />
 
         <BedsLayer
@@ -268,6 +302,15 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
           featureStatuses={activeScenario.featureStatuses}
           activeTab={activeTab}
         />
+
+        {activeTab === 'site-review' && (
+          <SitePhotosLayer
+            sitePhotos={site.sitePhotos}
+            selectedPhotoId={selectedPhotoId}
+            onSelectPhoto={(photoId) => onSelectPhoto?.(photoId)}
+            onPinPointerDown={handlePinPointerDown}
+          />
+        )}
 
         <BedHandlesLayer
           selectedBed={selectedBed}

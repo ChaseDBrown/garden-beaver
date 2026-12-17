@@ -1,8 +1,13 @@
-import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { beforeEach, describe, expect, it } from 'vitest';
 import App from './App';
+import { clearProjectDb } from './services/persistence';
 
 describe('GardenBeaver App Shell and Calibrated Site Canvas', () => {
+  beforeEach(async () => {
+    await clearProjectDb();
+  });
+
   it('renders the Left Vertical Rail workspace with canonical data-hud landmarks and Site Base fixtures', () => {
     const { container } = render(<App />);
 
@@ -78,9 +83,47 @@ describe('GardenBeaver App Shell and Calibrated Site Canvas', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Site/i }));
     expect(existingLayer).toHaveAttribute('data-interactive', 'true');
+    expect(container.querySelector('[data-hud="site-review-drawer"]')).toBeInTheDocument();
+    expect(container.querySelector('[data-layer="site-photos"]')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Plants/i }));
     expect(existingLayer).toHaveAttribute('data-interactive', 'false');
+    expect(container.querySelector('[data-hud="site-review-drawer"]')).not.toBeInTheDocument();
+  });
+
+  it('opens Site Photo preview on pin click, edits site notes, and manages Design Scenarios via ContextChip', async () => {
+    const { container } = render(<App />);
+
+    // Enter Site Review and click a Site Photo pin
+    fireEvent.click(screen.getByRole('button', { name: /Site/i }));
+
+    const photoPin = screen.getByRole('button', {
+      name: /Site Photo 1: Front Facade & Mature Maple/i,
+    });
+    fireEvent.click(photoPin);
+
+    const inspector = container.querySelector('[data-hud="inspector-popup"]') as HTMLElement;
+    expect(inspector).toBeInTheDocument();
+    expect(within(inspector).getByText(/EXIF Compass Detected/i)).toBeInTheDocument();
+
+    const notesInput = screen.getByLabelText(/Site notes/i);
+    fireEvent.change(notesInput, { target: { value: 'Checked morning sunlight angle' } });
+    expect(notesInput).toHaveValue('Checked morning sunlight angle');
+
+    // Create & duplicate a Design Scenario in ContextChip
+    fireEvent.click(screen.getByRole('button', { name: /Manage Design Scenarios/i }));
+    fireEvent.change(screen.getByLabelText(/New Design Scenario name/i), {
+      target: { value: 'Front Shade Plan' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /^Create$/i }));
+
+    await waitFor(() =>
+      expect(screen.getByLabelText('Active Design Scenario')).toHaveTextContent('Front Shade Plan'),
+    );
+
+    // SiteBase property name and edited Site Photo note remain intact across scenarios
+    expect(screen.getByText('742 Maplewood Residence')).toBeInTheDocument();
+    expect(screen.getByLabelText(/Site notes/i)).toHaveValue('Checked morning sunlight angle');
   });
 
   it('authors a new curved Garden Bed, reshapes/toggles/inserts/deletes vertices, punches a cutout, and updates Bed Inspector live', () => {

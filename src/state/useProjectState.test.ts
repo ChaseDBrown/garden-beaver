@@ -1,7 +1,10 @@
-import { act, renderHook } from '@testing-library/react';
+import 'fake-indexeddb/auto';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { INITIAL_SCENARIOS, INITIAL_SITE_BASE } from '../data/sampleSite';
-import { useProjectState } from './useProjectState';
+import { clearProjectDb, loadProjectRecord, saveProjectRecord } from '../services/persistence';
+import type { SitePhoto } from '../types/domain';
+import { createInitialProjectState, projectReducer, useProjectState } from './useProjectState';
 
 describe('sampleSite and useProjectState', () => {
   it('defines canonical SiteBase and DesignScenarios matching GLOSSARY terminology', () => {
@@ -14,7 +17,8 @@ describe('sampleSite and useProjectState', () => {
   });
 
   it('manages workflow mode, scenario switching, units, grid snap, and pan tool cleanly', () => {
-    const { result } = renderHook(() => useProjectState());
+    const dbName = `test-state-basic-${Date.now()}`;
+    const { result } = renderHook(() => useProjectState({ dbName }));
 
     expect(result.current.units).toBe('imperial');
     expect(result.current.snapToGrid).toBe(true);
@@ -40,8 +44,208 @@ describe('sampleSite and useProjectState', () => {
     expect(result.current.site.existingFeatures.length).toBe(INITIAL_SITE_BASE.existingFeatures.length);
   });
 
+  it('creates, duplicates (deep-cloning beds/placements), renames, and deletes Design Scenarios without duplicating SiteBase', () => {
+    let state = createInitialProjectState();
+    const initialSiteRef = state.site;
+
+    // Seed a bed + placement on scenario 0 to verify deep clone isolation
+    state = {
+      ...state,
+      scenarios: state.scenarios.map((sc, idx) =>
+        idx === 0
+          ? {
+              ...sc,
+              gardenBeds: [
+                {
+                  id: 'bed-a',
+                  name: 'Front Border',
+                  vertices: [
+                    { x: 10, y: 70, smooth: false },
+                    { x: 20, y: 70, smooth: false },
+                    { x: 20, y: 80, smooth: false },
+                  ],
+                  cutouts: [],
+                  mulchType: 'Pine Bark',
+                  mulchDepthInches: 3,
+                  defaultSpacingMode: 'Natural Touch',
+                },
+              ],
+              plantPlacements: [
+                {
+                  id: 'plant-a',
+                  bedId: 'bed-a',
+                  speciesId: 'coneflower',
+                  x: 15,
+                  y: 75,
+                },
+              ],
+            }
+          : sc,
+      ),
+    };
+
+    // Create a new blank Design Scenario
+    state = projectReducer(state, {
+      type: 'CREATE_SCENARIO',
+      name: 'Native Meadow',
+      id: 'sc-meadow',
+    });
+    expect(state.scenarios).toHaveLength(3);
+    expect(state.activeScenarioId).toBe('sc-meadow');
+    expect(state.site).toBe(initialSiteRef);
+    const meadow = state.scenarios.find((s) => s.id === 'sc-meadow')!;
+    expect(meadow.featureStatuses['front-red-maple']).toBe('Keep');
+    expect(meadow.gardenBeds).toEqual([]);
+
+    // Duplicate the first scenario
+    state = projectReducer(state, {
+      type: 'DUPLICATE_SCENARIO',
+      sourceScenarioId: INITIAL_SCENARIOS[0]!.id,
+      id: 'sc-copy',
+    });
+    expect(state.scenarios).toHaveLength(4);
+    expect(state.activeScenarioId).toBe('sc-copy');
+    expect(state.site).toBe(initialSiteRef);
+    const copy = state.scenarios.find((s) => s.id === 'sc-copy')!;
+    expect(copy.name).toBe('Pollinator Front & Shade Ring (Copy)');
+    expect(copy.gardenBeds).toHaveLength(1);
+    expect(copy.gardenBeds[0]!.id).not.toBe('bed-a');
+    expect(copy.plantPlacements).toHaveLength(1);
+    expect(copy.plantPlacements[0]!.bedId).toBe(copy.gardenBeds[0]!.id);
+
+    // Rename active scenario
+    state = projectReducer(state, {
+      type: 'RENAME_SCENARIO',
+      scenarioId: 'sc-copy',
+      name: 'Pollinator Expanded',
+    });
+    expect(state.scenarios.find((s) => s.id === 'sc-copy')?.name).toBe('Pollinator Expanded');
+
+    // Delete scenarios down to the last one, and verify the last scenario cannot be deleted
+    state = projectReducer(state, { type: 'DELETE_SCENARIO', scenarioId: 'sc-copy' });
+    state = projectReducer(state, { type: 'DELETE_SCENARIO', scenarioId: 'sc-meadow' });
+    state = projectReducer(state, {
+      type: 'DELETE_SCENARIO',
+      scenarioId: INITIAL_SCENARIOS[1]!.id,
+    });
+    expect(state.scenarios).toHaveLength(1);
+
+    // Guard against deleting final remaining scenario
+    const afterBlockedDelete = projectReducer(state, {
+      type: 'DELETE_SCENARIO',
+      scenarioId: state.scenarios[0]!.id,
+    });
+    expect(afterBlockedDelete.scenarios).toHaveLength(1);
+  });
+
+  it('updates Property Survey underlay and Site Photo pins/notes on SiteBase', () => {
+    let state = createInitialProjectState();
+
+    state = projectReducer(state, {
+      type: 'SET_PROPERTY_SURVEY',
+      survey: {
+        assetId: 'survey-1',
+        fileName: 'plat.pdf',
+        mimeType: 'image/png',
+        sourceType: 'pdf',
+        pageCount: 3,
+        selectedPage: 1,
+        widthPx: 2000,
+        heightPx: 2400,
+        opacity: 0.6,
+        visible: true,
+      },
+    });
+    expect(state.site.propertySurvey?.visible).toBe(true);
+
+    state = projectReducer(state, {
+      type: 'UPDATE_PROPERTY_SURVEY',
+      patch: { visible: false, opacity: 0.45, selectedPage: 2 },
+    });
+    expect(state.site.propertySurvey?.visible).toBe(false);
+    expect(state.site.propertySurvey?.opacity).toBe(0.45);
+    expect(state.site.propertySurvey?.selectedPage).toBe(2);
+
+    const newPhoto: SitePhoto = {
+      id: 'photo-new',
+      title: 'East Gate',
+      position: { x: 60, y: 30 },
+      headingDeg: 180,
+      fovDeg: 55,
+      exifDetected: false,
+      capturedNote: 'Initial note',
+      extractedInsights: [],
+      assetId: 'asset-photo-new',
+    };
+    state = projectReducer(state, { type: 'ADD_SITE_PHOTOS', photos: [newPhoto] });
+    expect(state.site.sitePhotos.some((p) => p.id === 'photo-new')).toBe(true);
+
+    state = projectReducer(state, {
+      type: 'UPDATE_SITE_PHOTO',
+      photoId: 'photo-new',
+      patch: { position: { x: 64, y: 34 }, capturedNote: 'Updated note' },
+    });
+    const updated = state.site.sitePhotos.find((p) => p.id === 'photo-new')!;
+    expect(updated.position).toEqual({ x: 64, y: 34 });
+    expect(updated.capturedNote).toBe('Updated note');
+
+    state = projectReducer(state, { type: 'DELETE_SITE_PHOTO', photoId: 'photo-new' });
+    expect(state.site.sitePhotos.some((p) => p.id === 'photo-new')).toBe(false);
+  });
+
+  it('auto-saves mutations to IndexedDB and hydrates cleanly across hook remounts', async () => {
+    const dbName = `test-state-persist-${Date.now()}`;
+    await clearProjectDb({ dbName });
+
+    // Pre-seed or mutate via first hook mount
+    const first = renderHook(() => useProjectState({ dbName, persistDebounceMs: 10 }));
+    await waitFor(() => expect(first.result.current.isHydrated).toBe(true));
+
+    act(() => {
+      first.result.current.createScenario('Shade Sanctuary');
+      first.result.current.setUnits('metric');
+    });
+
+    await waitFor(async () => {
+      const saved = await loadProjectRecord({ dbName });
+      expect(saved?.scenarios.some((s) => s.name === 'Shade Sanctuary')).toBe(true);
+      expect(saved?.settings.units).toBe('metric');
+    });
+
+    first.unmount();
+
+    // Second hook mount simulates browser refresh
+    const second = renderHook(() => useProjectState({ dbName, persistDebounceMs: 10 }));
+    await waitFor(() => expect(second.result.current.isHydrated).toBe(true));
+    expect(second.result.current.activeScenario.name).toBe('Shade Sanctuary');
+    expect(second.result.current.units).toBe('metric');
+
+    // Also verify hydrating when a record was already persisted externally
+    await saveProjectRecord(
+      {
+        site: { ...INITIAL_SITE_BASE, propertyName: 'Reloaded Lot' },
+        scenarios: INITIAL_SCENARIOS,
+        activeScenarioId: INITIAL_SCENARIOS[1]!.id,
+        settings: {
+          units: 'imperial',
+          activeTab: 'site-review',
+          siteReviewComplete: false,
+          snapToGrid: true,
+          gridStepFt: 1,
+        },
+      },
+      { dbName },
+    );
+
+    const third = renderHook(() => useProjectState({ dbName, persistDebounceMs: 10 }));
+    await waitFor(() => expect(third.result.current.site.propertyName).toBe('Reloaded Lot'));
+    expect(third.result.current.activeScenario.id).toBe(INITIAL_SCENARIOS[1]!.id);
+    expect(third.result.current.activeTab).toBe('site-review');
+  });
+
   it('authors new curved Garden Beds, edits metadata, reshapes/toggles/inserts/deletes vertices, and punches cutouts', () => {
-    const { result } = renderHook(() => useProjectState());
+    const dbName = `test-state-beds-${Date.now()}`;
+    const { result } = renderHook(() => useProjectState({ dbName }));
     const initialCount = result.current.activeScenario.gardenBeds.length;
 
     // 1. Draw a new 4-point Garden Bed
