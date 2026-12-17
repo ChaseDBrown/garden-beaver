@@ -21,8 +21,8 @@
     accent-color: var(--accent);
   }
 
-  :where(button, select, input, textarea, aside, nav, main, footer, div, span, svg) {
-    box-sizing: border-box;
+  :where(*, *::before, *::after) {
+    box-sizing: inherit;
   }
 
   :where(button, select, input, textarea) {
@@ -1085,11 +1085,12 @@ dialog::backdrop {
   bottom: 14px;
   left: 50%;
   transform: translateX(-50%);
+  inline-size: max-content;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  max-inline-size: calc(100% - 310px);
+  max-inline-size: calc(100% - 332px);
   z-index: 22;
 }
 
@@ -1915,8 +1916,19 @@ dialog::backdrop {
     display: none;
   }
 
+  .floating-dock {
+    gap: 2px;
+    padding: 3px 5px;
+  }
+
   .dock-btn {
-    padding: 5px 8px;
+    gap: 4px;
+    padding: 4px 7px;
+    font-size: 0.6875rem;
+  }
+
+  .dock-sep {
+    margin-inline: 1px;
   }
 }
 
@@ -2071,6 +2083,7 @@ dialog::backdrop {
 .catalog-popup {
   position: absolute;
   inline-size: min(316px, calc(100% - 28px));
+  max-block-size: calc(100% - 220px);
   overflow: hidden;
 }
 
@@ -2453,21 +2466,21 @@ dialog.gb-dialog::backdrop {
 /* Strict 1024x768 HUD No-Overlap Contract */
 @media (max-width: 1200px) {
   .floating-legend {
-    bottom: 70px;
+    bottom: 64px;
   }
 
   .catalog-popup {
-    max-block-size: calc(100% - 245px);
+    max-block-size: calc(100% - 280px);
   }
 }
 
 @container (width < 1140px) {
   .floating-legend {
-    bottom: 70px;
+    bottom: 64px;
   }
 
   .catalog-popup {
-    max-block-size: calc(100% - 245px);
+    max-block-size: calc(100% - 280px);
   }
 }
 
