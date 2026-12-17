@@ -1,0 +1,9 @@
+# GardenBeaver Coding Standards
+
+Review-time judgement calls and domain invariants not covered by ESLint or TypeScript.
+
+- **Companion proxy security (`vite-plugin-vision-proxy.ts`)**: Restrict `local-openai` upstream targets to loopback hosts (`localhost`, `127.0.0.1`, `::1`, `[::1]`) unless explicitly overridden via environment variable (`GARDENBEAVER_ALLOW_REMOTE_LOCAL_VLM=1`), and reject oversized JSON request bodies with HTTP `413` without buffering.
+- **Archive import safety (`src/services/projectArchive.ts`)**: Enforce entry-count and uncompressed-byte caps on `.gardenbeaver` ZIP imports, verify every asset path starts with `assets/` with `Object.hasOwn` and no traversal segments, and validate `project.json` manifests with Zod.
+- **Site Base immutability**: Mutate `SiteBase` only inside **Site Review**. Scenario-level what-if adjustments (such as `Keep`/`Remove` states and height overrides in **Sun & Beds**) live on `DesignScenario`.
+- **Unassigned plant placements**: Store `''` for `PlantPlacement.bedId` when placed or dragged outside all **Garden Beds**, and preserve outside-bed placements when deleting a bed.
+- **Shared constants & contracts**: Define `localStorage` keys exclusively in `src/constants/storageKeys.ts` and keep sun-band cutoffs aligned with `src/engine/solarEngine.ts` (`<3h`, `3–4h`, `4–6h`, `6+h`).
