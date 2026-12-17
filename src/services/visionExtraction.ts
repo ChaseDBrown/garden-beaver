@@ -124,6 +124,12 @@ export const VISION_SETTINGS_STORAGE_KEY = 'gardenbeaver.visionSettings.v1';
 
 const inMemorySettingsFallback = new Map<string, string>();
 
+export const DEFAULT_BYOK_MODELS: Record<ByokProvider, string> = {
+  gemini: 'gemini-2.5-flash',
+  openai: 'gpt-4.1-mini',
+  anthropic: 'claude-sonnet-4-20250514',
+};
+
 export function getDefaultVisionSettings(): VisionSettings {
   return {
     mode: 'offline-fixture',
@@ -135,11 +141,7 @@ export function getDefaultVisionSettings(): VisionSettings {
       openai: '',
       anthropic: '',
     },
-    byokModels: {
-      gemini: 'gemini-2.5-flash',
-      openai: 'gpt-4.1-mini',
-      anthropic: 'claude-sonnet-4-20250514',
-    },
+    byokModels: { ...DEFAULT_BYOK_MODELS },
   };
 }
 

@@ -1,4 +1,5 @@
 import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from 'fflate';
+import { z } from 'zod';
 import type { DesignScenario, PlantSpecies, SiteBase } from '../types/domain';
 import {
   collectReferencedAssetIds,
@@ -14,6 +15,8 @@ import {
 
 export const ARCHIVE_FORMAT_ID = 'gardenbeaver-archive' as const;
 export const ARCHIVE_SCHEMA_VERSION = 1 as const;
+export const MAX_ARCHIVE_ENTRIES = 500;
+export const MAX_ARCHIVE_UNCOMPRESSED_BYTES = 256 * 1024 * 1024;
 
 export interface ArchiveAssetManifestEntry {
   path: string;
@@ -45,6 +48,8 @@ export interface ExportArchiveOptions {
 
 export interface ImportArchiveOptions {
   dbName?: string;
+  maxEntries?: number;
+  maxUncompressedBytes?: number;
 }
 
 export interface ImportedProjectArchive {
@@ -157,40 +162,249 @@ export async function exportProjectArchiveBlob(
   return new Blob([buffer], { type: 'application/zip' });
 }
 
+const PointSchema = z.object({
+  x: z.number().finite(),
+  y: z.number().finite(),
+});
+
+const BedVertexSchema = z.object({
+  x: z.number().finite(),
+  y: z.number().finite(),
+  smooth: z.boolean(),
+});
+
+const ObstacleSchema = z.object({
+  id: z.string().min(1),
+  name: z.string(),
+  kind: z.enum(['house', 'porch', 'hardscape', 'fence']),
+  points: z.array(PointSchema).min(3),
+  heightFt: z.number().finite().min(0),
+  castsShadow: z.boolean(),
+  isFoundation: z.boolean().optional(),
+  isHardscape: z.boolean().optional(),
+  color: z.string().optional(),
+});
+
+const ExistingFeatureSchema = z.object({
+  id: z.string().min(1),
+  name: z.string(),
+  kind: z.enum(['tree', 'shrub', 'perennial', 'existing-bed']),
+  stratum: z.enum(['Groundcover', 'Perennial', 'Shrub', 'Tree']),
+  center: PointSchema,
+  canopyRadiusFt: z.number().finite().min(0),
+  trunkRadiusFt: z.number().finite().min(0),
+  heightFt: z.number().finite().min(0),
+  transmission: z.enum(['Full Shade', 'Dappled']),
+  sourcePhotoId: z.string().optional(),
+  color: z.string().optional(),
+  notes: z.string(),
+});
+
+const SlopeZoneSchema = z.object({
+  id: z.string().min(1),
+  name: z.string(),
+  points: z.array(PointSchema).min(3),
+  steepness: z.enum(['Flat', 'Gentle', 'Moderate', 'Steep']),
+  drainage: z.enum(['Dry', 'Average', 'Wet']),
+  flowAngleDeg: z.number().finite(),
+  notes: z.string(),
+});
+
+const PropertySurveySchema = z.object({
+  assetId: z.string().min(1),
+  pdfAssetId: z.string().min(1).optional(),
+  fileName: z.string(),
+  mimeType: z.string(),
+  sourceType: z.enum(['image', 'pdf']),
+  pageCount: z.number().int().min(1),
+  selectedPage: z.number().int().min(1),
+  widthPx: z.number().finite().positive(),
+  heightPx: z.number().finite().positive(),
+  opacity: z.number().finite().min(0).max(1),
+  visible: z.boolean(),
+});
+
+const SitePhotoSchema = z.object({
+  id: z.string().min(1),
+  title: z.string(),
+  position: PointSchema,
+  headingDeg: z.number().finite(),
+  fovDeg: z.number().finite(),
+  exifDetected: z.boolean(),
+  capturedNote: z.string(),
+  extractedInsights: z.array(z.string()),
+  sceneKey: z.string().optional(),
+  assetId: z.string().optional(),
+  fileName: z.string().optional(),
+  mimeType: z.string().optional(),
+  exifLatitude: z.number().finite().optional(),
+  exifLongitude: z.number().finite().optional(),
+  exifHeadingDeg: z.number().finite().optional(),
+  takenAt: z.string().optional(),
+});
+
+const ScaleCalibrationSchema = z.object({
+  p1: PointSchema,
+  p2: PointSchema,
+  knownDistanceFt: z.number().finite().positive(),
+});
+
+const SiteBaseSchema = z.object({
+  propertyName: z.string(),
+  address: z.string(),
+  latitude: z.number().finite().min(-90).max(90),
+  longitude: z.number().finite().min(-180).max(180),
+  usdaZone: z.number().int().min(1).max(13),
+  usdaSubzone: z.enum(['a', 'b']),
+  lotWidthFt: z.number().finite().positive(),
+  lotHeightFt: z.number().finite().positive(),
+  northAngleDeg: z.number().finite(),
+  calibration: ScaleCalibrationSchema,
+  lotBoundary: z.array(PointSchema).min(3),
+  obstacles: z.array(ObstacleSchema),
+  existingFeatures: z.array(ExistingFeatureSchema),
+  slopeZones: z.array(SlopeZoneSchema),
+  sitePhotos: z.array(SitePhotoSchema),
+  propertySurvey: PropertySurveySchema.optional(),
+});
+
+const GardenBedSchema = z.object({
+  id: z.string().min(1),
+  name: z.string(),
+  vertices: z.array(BedVertexSchema).min(3),
+  cutouts: z.array(z.array(PointSchema).min(3)),
+  mulchType: z.string(),
+  mulchDepthInches: z.number().finite().min(0),
+  moistureOverride: z.enum(['Dry', 'Medium', 'Wet']).optional(),
+  defaultSpacingMode: z.enum(['Strict', 'Natural Touch', 'Massing Drift']),
+});
+
+const PlantPlacementSchema = z.object({
+  id: z.string().min(1),
+  bedId: z.string(),
+  speciesId: z.string().min(1),
+  x: z.number().finite(),
+  y: z.number().finite(),
+  spacingMode: z.enum(['Strict', 'Natural Touch', 'Massing Drift']).optional(),
+});
+
+const SunOverrideStrokeSchema = z.object({
+  id: z.string().min(1),
+  x: z.number().finite(),
+  y: z.number().finite(),
+  radiusFt: z.number().finite().min(0),
+  hours: z.number().finite().min(0).max(24),
+});
+
+const DesignScenarioSchema = z.object({
+  id: z.string().min(1),
+  name: z.string(),
+  description: z.string(),
+  featureStatuses: z.record(z.string(), z.enum(['Keep', 'Remove'])),
+  gardenBeds: z.array(GardenBedSchema),
+  plantPlacements: z.array(PlantPlacementSchema),
+  sunOverrides: z.array(SunOverrideStrokeSchema),
+  obstacleHeightOverrides: z.record(z.string(), z.number().finite().min(0)).optional(),
+  featureHeightOverrides: z.record(z.string(), z.number().finite().min(0)).optional(),
+});
+
+const PlantSpeciesSchema = z.object({
+  id: z.string().min(1),
+  code: z.string().min(1),
+  commonName: z.string().min(1),
+  botanicalName: z.string(),
+  stratum: z.enum(['Groundcover', 'Perennial', 'Shrub', 'Tree']),
+  foliage: z.enum(['Evergreen', 'Deciduous']),
+  matureWidthFt: z.number().finite().positive(),
+  yearOneWidthFt: z.number().finite().positive(),
+  matureHeightFt: z.number().finite().positive(),
+  sunMinHours: z.number().finite().min(0).max(24),
+  sunMaxHours: z.number().finite().min(0).max(24),
+  zoneMin: z.number().int().min(1).max(13),
+  zoneMax: z.number().int().min(1).max(13),
+  moisture: z.array(z.enum(['Dry', 'Medium', 'Wet'])).min(1),
+  bloomSeason: z.string(),
+  bloomColor: z.string(),
+  foliageColor: z.string(),
+  isCustom: z.boolean().optional(),
+  notes: z.string(),
+});
+
+const ClearanceSettingsSchema = z.object({
+  foundationBufferFt: z.number().finite().min(0),
+  hardscapeBufferFt: z.number().finite().min(0),
+  lotLineBufferFt: z.number().finite().min(0),
+});
+
+const PersistedProjectSettingsSchema = z.object({
+  units: z.enum(['imperial', 'metric']),
+  activeTab: z.enum(['site-review', 'sun-beds', 'planting']),
+  siteReviewComplete: z.boolean(),
+  snapToGrid: z.boolean(),
+  gridStepFt: z.number().finite().positive(),
+  clearanceSettings: ClearanceSettingsSchema.optional(),
+});
+
+const ArchiveAssetManifestEntrySchema = z.object({
+  path: z.string().min(1),
+  mimeType: z.string(),
+  byteLength: z.number().finite().min(0),
+});
+
+const ProjectArchiveManifestSchema = z.object({
+  format: z.literal(ARCHIVE_FORMAT_ID),
+  schemaVersion: z.literal(ARCHIVE_SCHEMA_VERSION),
+  exportedAt: z.string().optional(),
+  site: SiteBaseSchema,
+  scenarios: z.array(DesignScenarioSchema).min(1),
+  activeScenarioId: z.string().optional(),
+  customSpecies: z.array(PlantSpeciesSchema).optional(),
+  settings: PersistedProjectSettingsSchema,
+  assets: z.record(z.string(), ArchiveAssetManifestEntrySchema).optional(),
+});
+
+function isSafeArchiveAssetPath(assetPath: string): boolean {
+  if (!assetPath || assetPath.startsWith('/') || assetPath.includes('\\')) {
+    return false;
+  }
+  if (!assetPath.startsWith('assets/')) {
+    return false;
+  }
+  if (assetPath.includes('..')) {
+    return false;
+  }
+  const segments = assetPath.split('/');
+  if (segments.some((seg) => !seg || seg === '.' || seg === '..' || seg === '__proto__' || seg === 'constructor' || seg === 'prototype')) {
+    return false;
+  }
+  return true;
+}
+
 function validateArchiveManifest(parsed: unknown): ProjectArchiveManifest {
-  if (!parsed || typeof parsed !== 'object') {
-    throw new Error('Invalid .gardenbeaver archive: project.json is not an object.');
+  const result = ProjectArchiveManifestSchema.safeParse(parsed);
+  if (!result.success) {
+    const issue = result.error.issues[0];
+    const path = issue && issue.path.length > 0 ? `${issue.path.join('.')}: ` : '';
+    throw new Error(
+      `Invalid .gardenbeaver archive: ${path}${issue?.message ?? 'project.json failed schema validation.'}`,
+    );
   }
-  const candidate = parsed as Partial<ProjectArchiveManifest>;
-  if (
-    candidate.format !== ARCHIVE_FORMAT_ID ||
-    candidate.schemaVersion !== ARCHIVE_SCHEMA_VERSION
-  ) {
-    throw new Error('Invalid .gardenbeaver archive: unsupported format or schema version.');
-  }
-  if (!candidate.site || typeof candidate.site !== 'object') {
-    throw new Error('Invalid .gardenbeaver archive: missing SiteBase data.');
-  }
-  if (!Array.isArray(candidate.scenarios) || candidate.scenarios.length === 0) {
-    throw new Error('Invalid .gardenbeaver archive: at least one Design Scenario is required.');
-  }
-  if (!candidate.settings || typeof candidate.settings !== 'object') {
-    throw new Error('Invalid .gardenbeaver archive: missing project settings.');
-  }
+  const data = result.data;
+  const activeScenarioId =
+    data.activeScenarioId && data.scenarios.some((sc) => sc.id === data.activeScenarioId)
+      ? data.activeScenarioId
+      : data.scenarios[0]!.id;
+
   return {
     format: ARCHIVE_FORMAT_ID,
     schemaVersion: ARCHIVE_SCHEMA_VERSION,
-    exportedAt: typeof candidate.exportedAt === 'string' ? candidate.exportedAt : new Date().toISOString(),
-    site: candidate.site,
-    scenarios: candidate.scenarios,
-    activeScenarioId:
-      typeof candidate.activeScenarioId === 'string' &&
-      candidate.scenarios.some((sc) => sc.id === candidate.activeScenarioId)
-        ? candidate.activeScenarioId
-        : candidate.scenarios[0]!.id,
-    customSpecies: Array.isArray(candidate.customSpecies) ? candidate.customSpecies : [],
-    settings: candidate.settings,
-    assets: candidate.assets && typeof candidate.assets === 'object' ? candidate.assets : {},
+    exportedAt: data.exportedAt ?? new Date().toISOString(),
+    site: data.site,
+    scenarios: data.scenarios,
+    activeScenarioId,
+    customSpecies: data.customSpecies ?? [],
+    settings: data.settings,
+    assets: data.assets ?? {},
   };
 }
 
@@ -203,10 +417,35 @@ export async function importProjectArchiveBytes(
   options: ImportArchiveOptions = {},
 ): Promise<ImportedProjectArchive> {
   const dbName = options.dbName ?? DEFAULT_DB_NAME;
+  const maxEntries = options.maxEntries ?? MAX_ARCHIVE_ENTRIES;
+  const maxUncompressedBytes = options.maxUncompressedBytes ?? MAX_ARCHIVE_UNCOMPRESSED_BYTES;
 
+  let entryCount = 0;
+  let declaredTotalBytes = 0;
   let entries: Record<string, Uint8Array>;
   try {
-    entries = unzipSync(archiveBytes);
+    entries = unzipSync(archiveBytes, {
+      filter(file) {
+        entryCount += 1;
+        if (entryCount > maxEntries) {
+          throw new Error(
+            `Archive exceeds maximum allowed entry count (${maxEntries}).`,
+          );
+        }
+        if (file.originalSize > maxUncompressedBytes) {
+          throw new Error(
+            `Archive entry "${file.name}" exceeds maximum allowed decompressed size (${maxUncompressedBytes} bytes).`,
+          );
+        }
+        declaredTotalBytes += file.originalSize;
+        if (declaredTotalBytes > maxUncompressedBytes) {
+          throw new Error(
+            `Archive exceeds maximum allowed total decompressed size (${maxUncompressedBytes} bytes).`,
+          );
+        }
+        return true;
+      },
+    });
   } catch (err) {
     throw new Error(
       err instanceof Error
@@ -215,7 +454,20 @@ export async function importProjectArchiveBytes(
     );
   }
 
-  const projectJsonBytes = entries['project.json'];
+  let actualTotalBytes = 0;
+  for (const [name, bytes] of Object.entries(entries)) {
+    if (!Object.hasOwn(entries, name)) continue;
+    actualTotalBytes += bytes.byteLength;
+    if (actualTotalBytes > maxUncompressedBytes) {
+      throw new Error(
+        `Unable to read .gardenbeaver ZIP archive: Archive exceeds maximum allowed total decompressed size (${maxUncompressedBytes} bytes).`,
+      );
+    }
+  }
+
+  const projectJsonBytes = Object.hasOwn(entries, 'project.json')
+    ? entries['project.json']
+    : undefined;
   if (!projectJsonBytes) {
     throw new Error('Invalid .gardenbeaver archive: missing project.json.');
   }
@@ -231,7 +483,13 @@ export async function importProjectArchiveBytes(
   const importedAssetIds: string[] = [];
 
   for (const [assetId, meta] of Object.entries(manifest.assets)) {
-    if (!meta?.path) continue;
+    if (!Object.hasOwn(manifest.assets, assetId)) continue;
+    if (!isSafeArchiveAssetPath(meta.path)) {
+      throw new Error(
+        `Invalid .gardenbeaver archive: unsafe asset path "${meta.path}" for asset "${assetId}".`,
+      );
+    }
+    if (!Object.hasOwn(entries, meta.path)) continue;
     const rawBytes = entries[meta.path];
     if (!rawBytes) continue;
     const buffer = rawBytes.buffer.slice(

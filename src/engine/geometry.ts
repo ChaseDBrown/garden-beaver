@@ -229,7 +229,7 @@ export function raySegmentIntersect(origin: Point, dir: Point, a: Point, b: Poin
   return null;
 }
 
-export function rayPolygonMaxDistance(
+export function rayPolygonMinDistance(
   origin: Point,
   dir: Point,
   polygon: readonly Point[],
@@ -273,4 +273,9 @@ export function computeSiteBounds(
     width: maxX - minX,
     height: maxY - minY,
   };
+}
+
+/** Formats an array of 2D world points into an SVG polygon/polyline `points` attribute string. */
+export function pointsToAttr(points: readonly Point[]): string {
+  return points.map((p) => `${p.x},${p.y}`).join(' ');
 }

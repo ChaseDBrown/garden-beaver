@@ -4,6 +4,7 @@ import { STRATUM_ORDER } from '../../data/plantCatalog';
 import {
   bedToSvgPath,
   computeSiteBounds,
+  pointsToAttr,
   polygonCentroid,
   sampleBedOutline,
 } from '../../engine/geometry';
@@ -13,13 +14,15 @@ import {
   renderPlantingPlanPngBlob,
 } from '../../services/plantingPlanExport';
 import { triggerBlobDownload } from '../../services/projectArchive';
-import { BOTANICAL_ATLAS_THEME, getReadableInkForFill } from '../../theme/botanicalAtlas';
+import {
+  BOTANICAL_ATLAS_THEME,
+  getObstacleFill,
+  getReadableInkForFill,
+} from '../../theme/botanicalAtlas';
 import type {
   DesignScenario,
-  Obstacle,
   PlantColorMode,
   PlantSpecies,
-  Point,
   SiteBase,
   UnitSystem,
 } from '../../types/domain';
@@ -37,25 +40,6 @@ export interface PlantingPlanModalProps {
   onClose: () => void;
   onDownloadPng?: (svg: SVGSVGElement) => void | Promise<void>;
   onPrint?: () => void;
-}
-
-function pointsToAttr(points: readonly Point[]): string {
-  return points.map((p) => `${p.x},${p.y}`).join(' ');
-}
-
-function getObstacleFill(obs: Obstacle): string {
-  if (obs.color) return obs.color;
-  const { canvas } = BOTANICAL_ATLAS_THEME;
-  switch (obs.kind) {
-    case 'house':
-      return canvas.houseFill;
-    case 'porch':
-      return canvas.porchFill;
-    case 'hardscape':
-      return canvas.hardscapeFill;
-    case 'fence':
-      return canvas.fenceFill;
-  }
 }
 
 export const PlantingPlanModal: React.FC<PlantingPlanModalProps> = ({

@@ -77,23 +77,92 @@ describe('Planting Plan Export Helpers', () => {
 
     try {
       const speciesMap = buildSpeciesMap();
-      const pngBlob = await renderPlantingPlanPngBlob(svg, {
-        site: INITIAL_SITE_BASE,
-        scenario: INITIAL_SCENARIOS[0]!,
-        speciesMap,
-        units: 'imperial',
-        targetWidthPx: 1600,
-      });
+      const createdCanvases: HTMLCanvasElement[] = [];
+      const origCreateElement = document.createElement.bind(document);
+      const createElementSpy = vi.spyOn(document, 'createElement').mockImplementation(((
+        tagName: string,
+        options?: ElementCreationOptions,
+      ) => {
+        const el = origCreateElement(tagName, options);
+        if (tagName.toLowerCase() === 'canvas') {
+          createdCanvases.push(el as HTMLCanvasElement);
+        }
+        return el;
+      }) as typeof document.createElement);
 
-      expect(pngBlob.type).toBe('image/png');
-      expect(pngBlob.size).toBe(4);
-      expect(drawImage).toHaveBeenCalledTimes(1);
-      expect(fillText).toHaveBeenCalledWith(
-        expect.stringContaining('742 Maplewood Residence'),
-        48,
-        82,
-      );
-      expect(revokeObjectURLMock).toHaveBeenCalledWith('blob:mock-svg-url');
+      try {
+        const baseScenario = INITIAL_SCENARIOS[0]!;
+        const pngBlob = await renderPlantingPlanPngBlob(svg, {
+          site: INITIAL_SITE_BASE,
+          scenario: baseScenario,
+          speciesMap,
+          units: 'imperial',
+          targetWidthPx: 1600,
+        });
+
+        expect(pngBlob.type).toBe('image/png');
+        expect(pngBlob.size).toBe(4);
+        expect(drawImage).toHaveBeenCalledTimes(1);
+        expect(fillText).toHaveBeenCalledWith(
+          expect.stringContaining('742 Maplewood Residence'),
+          48,
+          82,
+        );
+        expect(revokeObjectURLMock).toHaveBeenCalledWith('blob:mock-svg-url');
+
+        // Verify ALL rows (> 6 species) are rendered in an embedded table without truncation
+        fillText.mockClear();
+        const allSpecies = Array.from(speciesMap.values()).slice(0, 10);
+        const bedId = baseScenario.gardenBeds[0]!.id;
+        const removedFeature = INITIAL_SITE_BASE.existingFeatures[0]!;
+        const manyScenario = {
+          ...baseScenario,
+          featureStatuses: {
+            ...baseScenario.featureStatuses,
+            [removedFeature.id]: 'Remove' as const,
+          },
+          plantPlacements: allSpecies.map((sp, i) => ({
+            id: `pl-many-${i}`,
+            bedId,
+            speciesId: sp.id,
+            x: 10 + i * 2,
+            y: 20,
+          })),
+        };
+
+        await renderPlantingPlanPngBlob(svg, {
+          site: INITIAL_SITE_BASE,
+          scenario: manyScenario,
+          speciesMap,
+          units: 'metric',
+          targetWidthPx: 1600,
+        });
+
+        const renderedTexts = fillText.mock.calls.map((c) => String(c[0]));
+        for (const header of ['Code', 'Plant', 'Stratum', 'Qty', 'Spread', 'Sun', 'Beds']) {
+          expect(renderedTexts).toContain(header);
+        }
+        for (const sp of allSpecies) {
+          expect(renderedTexts.some((t) => t.includes(sp.commonName))).toBe(true);
+        }
+        expect(renderedTexts.some((t) => t.includes('m³'))).toBe(true);
+        expect(renderedTexts.some((t) => t.includes(removedFeature.name))).toBe(true);
+
+        // Canvas height grows when more rows are added vs empty scenario
+        fillText.mockClear();
+        await renderPlantingPlanPngBlob(svg, {
+          site: INITIAL_SITE_BASE,
+          scenario: { ...baseScenario, plantPlacements: [] },
+          speciesMap,
+          units: 'imperial',
+          targetWidthPx: 1600,
+        });
+        const manyCanvas = createdCanvases[1]!;
+        const emptyCanvas = createdCanvases[2]!;
+        expect(manyCanvas.height).toBeGreaterThan(emptyCanvas.height + 200);
+      } finally {
+        createElementSpy.mockRestore();
+      }
     } finally {
       globalThis.Image = originalImage;
       getContextSpy.mockRestore();

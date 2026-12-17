@@ -142,7 +142,7 @@ export const PlantCatalogPopup: React.FC<PlantCatalogPopupProps> = ({
               <div
                 key={sp.id}
                 role="listitem"
-                className={isArmed ? 'catalog-item armed' : 'catalog-item'}
+                className={isArmed ? 'catalog-entry armed' : 'catalog-entry'}
               >
                 <span
                   className="catalog-code-badge mono-val"
@@ -155,12 +155,12 @@ export const PlantCatalogPopup: React.FC<PlantCatalogPopupProps> = ({
                   {sp.code}
                 </span>
 
-                <div className="catalog-item-body">
-                  <div className="catalog-item-title">
+                <div className="catalog-entry-body">
+                  <div className="catalog-entry-title">
                     {sp.commonName}
                     {sp.isCustom && <span className="custom-tag">Custom</span>}
                   </div>
-                  <div className="catalog-item-sub">
+                  <div className="catalog-entry-sub">
                     {sp.stratum} · W {formatLength(sp.matureWidthFt, units, 1)} ·{' '}
                     {sp.sunMinHours}–{sp.sunMaxHours}h · Z{sp.zoneMin}–{sp.zoneMax}
                   </div>

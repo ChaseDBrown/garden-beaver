@@ -39,10 +39,20 @@ describe('plantColors', () => {
 
   it('classifies species into the four horticultural Sun requirement bands by midpoint sun hours', () => {
     expect(SUN_NEED_COLORS).toHaveLength(4);
-    expect(getSunRequirementBand(makeSpecies({ sunMinHours: 1, sunMaxHours: 3 })).key).toBe('shade');
-    expect(getSunRequirementBand(makeSpecies({ sunMinHours: 3, sunMaxHours: 5 })).key).toBe('part-shade');
-    expect(getSunRequirementBand(makeSpecies({ sunMinHours: 4, sunMaxHours: 7 })).key).toBe('part-sun');
-    expect(getSunRequirementBand(makeSpecies({ sunMinHours: 6, sunMaxHours: 8 })).key).toBe('full-sun');
+    expect(SUN_NEED_COLORS.map((b) => b.label)).toEqual([
+      'Full Shade (<3h)',
+      'Part Shade (3–4h)',
+      'Part Sun (4–6h)',
+      'Full Sun (6+h)',
+    ]);
+    expect(getSunRequirementBand(makeSpecies({ sunMinHours: 1, sunMaxHours: 3 })).key).toBe('shade'); // mid 2.0
+    expect(getSunRequirementBand(makeSpecies({ sunMinHours: 2.5, sunMaxHours: 3.3 })).key).toBe('shade'); // mid 2.9
+    expect(getSunRequirementBand(makeSpecies({ sunMinHours: 2, sunMaxHours: 4 })).key).toBe('part-shade'); // mid 3.0
+    expect(getSunRequirementBand(makeSpecies({ sunMinHours: 3, sunMaxHours: 4.5 })).key).toBe('part-shade'); // mid 3.75
+    expect(getSunRequirementBand(makeSpecies({ sunMinHours: 3, sunMaxHours: 5 })).key).toBe('part-sun'); // mid 4.0
+    expect(getSunRequirementBand(makeSpecies({ sunMinHours: 4, sunMaxHours: 7 })).key).toBe('part-sun'); // mid 5.5
+    expect(getSunRequirementBand(makeSpecies({ sunMinHours: 5, sunMaxHours: 7 })).key).toBe('full-sun'); // mid 6.0
+    expect(getSunRequirementBand(makeSpecies({ sunMinHours: 6, sunMaxHours: 8 })).key).toBe('full-sun'); // mid 7.0
   });
 
   it('returns stratum, bloom, or sun colors with readable ink contrast', () => {

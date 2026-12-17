@@ -1,6 +1,10 @@
 import React from 'react';
-import { polygonCentroid } from '../../engine/geometry';
-import { BOTANICAL_ATLAS_THEME, getReadableInkForFill } from '../../theme/botanicalAtlas';
+import { pointsToAttr, polygonCentroid } from '../../engine/geometry';
+import {
+  BOTANICAL_ATLAS_THEME,
+  getObstacleFill,
+  getReadableInkForFill,
+} from '../../theme/botanicalAtlas';
 import type {
   CanvasTool,
   ExistingFeature,
@@ -25,25 +29,6 @@ export interface FixturesLayerProps {
   onDeleteObstacleVertex?: (obstacleId: string, index: number) => void;
   onStartExistingFeatureDrag?: (featureId: string, e: React.PointerEvent) => void;
   onStartLotVertexDrag?: (index: number, e: React.PointerEvent) => void;
-}
-
-function pointsToAttr(points: readonly Point[]): string {
-  return points.map((p) => `${p.x},${p.y}`).join(' ');
-}
-
-function getObstacleFill(obstacle: Obstacle): string {
-  if (obstacle.color) return obstacle.color;
-  const { canvas } = BOTANICAL_ATLAS_THEME;
-  switch (obstacle.kind) {
-    case 'house':
-      return canvas.houseFill;
-    case 'porch':
-      return canvas.porchFill;
-    case 'hardscape':
-      return canvas.hardscapeFill;
-    case 'fence':
-      return canvas.fenceFill;
-  }
 }
 
 export const FixturesLayer: React.FC<FixturesLayerProps> = ({

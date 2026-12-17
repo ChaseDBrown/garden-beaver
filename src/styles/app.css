@@ -2154,7 +2154,7 @@ dialog::backdrop {
   padding-inline-end: 2px;
 }
 
-.catalog-item {
+.catalog-entry {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -2164,7 +2164,7 @@ dialog::backdrop {
   border: 1px solid var(--border);
 }
 
-.catalog-item.armed {
+.catalog-entry.armed {
   background: var(--accent-soft);
   border-color: var(--accent);
 }
@@ -2181,12 +2181,12 @@ dialog::backdrop {
   flex-shrink: 0;
 }
 
-.catalog-item-body {
+.catalog-entry-body {
   flex: 1;
   min-inline-size: 0;
 }
 
-.catalog-item-title {
+.catalog-entry-title {
   display: flex;
   align-items: center;
   gap: 5px;
@@ -2207,7 +2207,7 @@ dialog::backdrop {
   font-weight: 700;
 }
 
-.catalog-item-sub {
+.catalog-entry-sub {
   font-size: 0.6875rem;
   color: var(--ink-muted);
   overflow: hidden;

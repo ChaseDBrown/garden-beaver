@@ -2,10 +2,12 @@ import React, { useEffect, useId, useState } from 'react';
 import { Sparkles, X } from 'lucide-react';
 import { useLightDismissDialog } from '../../hooks/useLightDismissDialog';
 import { lookupPlantSpeciesSpecs, type PlantSpeciesDraft } from '../../services/plantLookup';
+import type { VisionSettings } from '../../services/visionExtraction';
 import type { FoliageType, MoistureLevel, PlantSpecies, VerticalStratum } from '../../types/domain';
 
 export interface CustomPlantModalProps {
   isOpen: boolean;
+  visionSettings?: VisionSettings;
   onClose: () => void;
   onSave: (species: PlantSpecies) => void;
 }
@@ -34,6 +36,7 @@ const MOISTURE_OPTIONS: readonly MoistureLevel[] = ['Dry', 'Medium', 'Wet'];
 
 export const CustomPlantModal: React.FC<CustomPlantModalProps> = ({
   isOpen,
+  visionSettings,
   onClose,
   onSave,
 }) => {
@@ -65,7 +68,7 @@ export const CustomPlantModal: React.FC<CustomPlantModalProps> = ({
     setError(null);
     setIsLookingUp(true);
     try {
-      const result = await lookupPlantSpeciesSpecs(draft.commonName);
+      const result = await lookupPlantSpeciesSpecs(draft.commonName, { visionSettings });
       setDraft(result.draft);
       if (result.warning) {
         setLookupStatus(result.warning);

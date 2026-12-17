@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   extractTextFromProviderResponse,
   formatProviderExtractRequest,
+  formatProviderPlantLookupRequest,
   formatProviderTestRequest,
   normalizeOpenAiEndpoint,
 } from './visionProviders';
@@ -127,5 +128,17 @@ describe('visionProviders adapter request and response formatting', () => {
     });
     expect(anthropicTest.url).toBe('https://api.anthropic.com/v1/models');
     expect(anthropicTest.headers['x-api-key']).toBe('sk-ant-789');
+
+    // Plant lookup prompt includes 3-letter code field
+    const lookupReq = formatProviderPlantLookupRequest({
+      provider: {
+        mode: 'local-openai',
+        endpointUrl: 'http://127.0.0.1:8080/v1',
+        model: 'Qwen4-35B-A3B-GGUF',
+      },
+      query: 'Native Pawpaw',
+    });
+    const lookupBody = lookupReq.body as { messages: Array<{ content: string }> };
+    expect(lookupBody.messages[0]?.content).toMatch(/\bcode\b/i);
   });
 });

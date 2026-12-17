@@ -275,7 +275,7 @@ export function evaluateScenarioPlacements(
   for (const pl of scenario.plantPlacements) {
     const species = speciesById.get(pl.speciesId);
     if (!species) continue;
-    const bed = bedById.get(pl.bedId);
+    const bed = pl.bedId ? bedById.get(pl.bedId) : undefined;
     result[pl.id] = evaluateSinglePlacement(
       pl,
       species,

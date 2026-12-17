@@ -274,7 +274,9 @@ describe('sampleSite and useProjectState', () => {
     expect(result.current.activeScenario.featureStatuses['front-red-maple']).toBe('Keep');
     expect(result.current.activeScenario.sunOverrides).toHaveLength(0);
 
-    // Clearing overrides on first scenario does not affect others; height sliders update SiteBase
+    // Clearing overrides on first scenario does not affect others; height sliders store scenario-scoped overrides without mutating SiteBase
+    const baseHouseHeight = result.current.site.obstacles.find((o) => o.id === 'house-main')?.heightFt;
+    const baseMapleHeight = result.current.site.existingFeatures.find((f) => f.id === 'front-red-maple')?.heightFt;
     act(() => {
       result.current.selectScenario(firstScenarioId);
       result.current.clearSunOverrides();
@@ -283,8 +285,16 @@ describe('sampleSite and useProjectState', () => {
     });
 
     expect(result.current.activeScenario.sunOverrides).toHaveLength(0);
-    expect(result.current.site.obstacles.find((o) => o.id === 'house-main')?.heightFt).toBe(30);
-    expect(result.current.site.existingFeatures.find((f) => f.id === 'front-red-maple')?.heightFt).toBe(40);
+    expect(result.current.activeScenario.obstacleHeightOverrides?.['house-main']).toBe(30);
+    expect(result.current.activeScenario.featureHeightOverrides?.['front-red-maple']).toBe(40);
+    expect(result.current.site.obstacles.find((o) => o.id === 'house-main')?.heightFt).toBe(baseHouseHeight);
+    expect(result.current.site.existingFeatures.find((f) => f.id === 'front-red-maple')?.heightFt).toBe(baseMapleHeight);
+
+    act(() => {
+      result.current.selectScenario(secondScenarioId);
+    });
+    expect(result.current.activeScenario.obstacleHeightOverrides?.['house-main']).toBeUndefined();
+    expect(result.current.activeScenario.featureHeightOverrides?.['front-red-maple']).toBeUndefined();
   });
 
   it('authors new curved Garden Beds, edits metadata, reshapes/toggles/inserts/deletes vertices, and punches cutouts', () => {
@@ -450,7 +460,7 @@ describe('sampleSite and useProjectState', () => {
       result.current.activeScenario.plantPlacements.some((p) => p.id === createdPlacementId),
     ).toBe(true);
 
-    // Move inside secondBed -> updates bedId automatically; move outside all beds -> retains bedId for out-of-bed warning
+    // Move inside secondBed -> updates bedId automatically; move outside all beds -> clears bedId to ''
     act(() => {
       result.current.movePlantPlacement(createdPlacementId, { x: 14, y: 80 });
     });
@@ -463,7 +473,7 @@ describe('sampleSite and useProjectState', () => {
     });
     expect(
       result.current.activeScenario.plantPlacements.find((p) => p.id === createdPlacementId)?.bedId,
-    ).toBe(secondBed.id);
+    ).toBe('');
 
     // Update SpacingMode & Duplicate
     let dupId = '';
@@ -780,5 +790,75 @@ describe('sampleSite and useProjectState', () => {
     expect(state.scenarios.every((sc) => sc.featureStatuses['ext-oak-1'] === 'Keep')).toBe(true);
     const linkedPhoto = state.site.sitePhotos.find((p) => p.id === 'photo-1');
     expect(linkedPhoto?.extractedInsights.some((s) => s.includes('White Oak'))).toBe(true);
+  });
+
+  it('clears bedId to empty string when dragging a placement outside all beds and preserves it on DELETE_BED', () => {
+    let state = createInitialProjectState();
+    const active = state.scenarios.find((s) => s.id === state.activeScenarioId)!;
+    const targetBed = active.gardenBeds[0]!;
+    const v0 = targetBed.vertices[0]!;
+
+    state = projectReducer(state, {
+      type: 'ADD_PLANT_PLACEMENT',
+      placement: {
+        id: 'pl-move-test',
+        bedId: targetBed.id,
+        speciesId: 'coneflower',
+        x: v0.x,
+        y: v0.y,
+      },
+    });
+    state = projectReducer(state, {
+      type: 'ADD_PLANT_PLACEMENT',
+      placement: {
+        id: 'pl-outside-test',
+        bedId: '',
+        speciesId: 'coneflower',
+        x: 78,
+        y: 108,
+      },
+    });
+
+    // Drag outside all beds -> bedId becomes ''
+    state = projectReducer(state, {
+      type: 'MOVE_PLANT_PLACEMENT',
+      placementId: 'pl-move-test',
+      point: { x: 79, y: 109 },
+    });
+    const moved = state.scenarios
+      .find((s) => s.id === state.activeScenarioId)!
+      .plantPlacements.find((p) => p.id === 'pl-move-test')!;
+    expect(moved.bedId).toBe('');
+
+    // Deleting the bed does NOT delete outside-bed placements
+    state = projectReducer(state, { type: 'DELETE_BED', bedId: targetBed.id });
+    const remainingIds = state.scenarios
+      .find((s) => s.id === state.activeScenarioId)!
+      .plantPlacements.map((p) => p.id);
+    expect(remainingIds).toContain('pl-move-test');
+    expect(remainingIds).toContain('pl-outside-test');
+  });
+
+  it('resets sun-brush and tab-specific drawing tools to select when leaving their tab while keeping pan', () => {
+    let state = createInitialProjectState();
+    state = projectReducer(state, { type: 'SET_ACTIVE_TAB', tab: 'sun-beds' });
+    state = projectReducer(state, { type: 'SET_CANVAS_TOOL', tool: 'sun-brush' });
+    expect(state.canvasTool).toBe('sun-brush');
+
+    state = projectReducer(state, { type: 'SET_ACTIVE_TAB', tab: 'planting' });
+    expect(state.canvasTool).toBe('select');
+
+    state = projectReducer(state, { type: 'SET_ACTIVE_TAB', tab: 'sun-beds' });
+    state = projectReducer(state, { type: 'SET_CANVAS_TOOL', tool: 'draw-bed' });
+    state = projectReducer(state, { type: 'SET_ACTIVE_TAB', tab: 'site-review' });
+    expect(state.canvasTool).toBe('select');
+
+    state = projectReducer(state, { type: 'SET_CANVAS_TOOL', tool: 'draw-obstacle' });
+    state = projectReducer(state, { type: 'SET_ACTIVE_TAB', tab: 'sun-beds' });
+    expect(state.canvasTool).toBe('select');
+
+    state = projectReducer(state, { type: 'SET_CANVAS_TOOL', tool: 'pan' });
+    state = projectReducer(state, { type: 'SET_ACTIVE_TAB', tab: 'planting' });
+    expect(state.canvasTool).toBe('pan');
   });
 });

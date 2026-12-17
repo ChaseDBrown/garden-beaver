@@ -260,5 +260,117 @@ describe('.gardenbeaver ZIP Project Archive', () => {
     await expect(importProjectArchiveBytes(wrongFormatZip, { dbName })).rejects.toThrow(
       /invalid.*\.gardenbeaver/i,
     );
+
+    const malformedManifestZip = zipSync({
+      'project.json': strToU8(
+        JSON.stringify({
+          format: 'gardenbeaver-archive',
+          schemaVersion: 1,
+          site: { propertyName: 'Incomplete Site' },
+          scenarios: [],
+          settings: { units: 'yards' },
+        }),
+      ),
+    });
+    await expect(importProjectArchiveBytes(malformedManifestZip, { dbName })).rejects.toThrow(
+      /invalid.*\.gardenbeaver/i,
+    );
+  });
+
+  it('rejects archives with traversal or non-assets/ asset paths', async () => {
+    const dbName = makeTestDbName('traversal');
+    const baseManifest = {
+      format: 'gardenbeaver-archive',
+      schemaVersion: 1,
+      exportedAt: new Date().toISOString(),
+      site: INITIAL_SITE_BASE,
+      scenarios: INITIAL_SCENARIOS,
+      activeScenarioId: INITIAL_SCENARIOS[0]!.id,
+      customSpecies: [],
+      settings: {
+        units: 'imperial',
+        activeTab: 'sun-beds',
+        siteReviewComplete: true,
+        snapToGrid: true,
+        gridStepFt: 1,
+      },
+    };
+
+    for (const badPath of [
+      '../secret.png',
+      '/etc/passwd',
+      'assets/../project.json',
+      'assets\\evil.png',
+      'other/file.png',
+    ]) {
+      const zip = zipSync({
+        'project.json': strToU8(
+          JSON.stringify({
+            ...baseManifest,
+            assets: {
+              'evil-asset': { path: badPath, mimeType: 'image/png', byteLength: 3 },
+            },
+          }),
+        ),
+        'assets/legit.png': new Uint8Array([1, 2, 3]),
+      });
+      await expect(importProjectArchiveBytes(zip, { dbName })).rejects.toThrow(/unsafe asset path/i);
+    }
+  });
+
+  it('rejects archives exceeding entry count or total decompressed size limits', async () => {
+    const dbName = makeTestDbName('limits');
+
+    const manyEntries: Record<string, Uint8Array> = {};
+    for (let i = 0; i < 501; i += 1) {
+      manyEntries[`assets/f-${i}.bin`] = new Uint8Array([1]);
+    }
+    const tooManyZip = zipSync(manyEntries);
+    await expect(importProjectArchiveBytes(tooManyZip, { dbName })).rejects.toThrow(
+      /entry count/i,
+    );
+
+    const largePayload = new Uint8Array(256 * 1024);
+    const oversizedZip = zipSync({
+      'project.json': [largePayload, { level: 9 }],
+    });
+    await expect(
+      importProjectArchiveBytes(oversizedZip, { dbName, maxUncompressedBytes: 64 * 1024 }),
+    ).rejects.toThrow(/decompressed size/i);
+  });
+
+  it('round-trips scenario-scoped obstacleHeightOverrides and featureHeightOverrides', async () => {
+    const dbName = makeTestDbName('heights');
+    const scenariosWithOverrides = INITIAL_SCENARIOS.map((sc, idx) =>
+      idx === 0
+        ? {
+            ...sc,
+            obstacleHeightOverrides: { 'house-main': 30 },
+            featureHeightOverrides: { 'front-red-maple': 42 },
+          }
+        : sc,
+    );
+
+    const bytes = await exportProjectArchiveBytes(
+      {
+        site: INITIAL_SITE_BASE,
+        scenarios: scenariosWithOverrides,
+        activeScenarioId: scenariosWithOverrides[0]!.id,
+        customSpecies: [],
+        settings: {
+          units: 'imperial',
+          activeTab: 'sun-beds',
+          siteReviewComplete: true,
+          snapToGrid: true,
+          gridStepFt: 1,
+        },
+      },
+      { dbName },
+    );
+
+    const imported = await importProjectArchiveBytes(bytes, { dbName });
+    expect(imported.record.scenarios[0]?.obstacleHeightOverrides).toEqual({ 'house-main': 30 });
+    expect(imported.record.scenarios[0]?.featureHeightOverrides).toEqual({ 'front-red-maple': 42 });
+    expect(imported.record.scenarios[1]?.obstacleHeightOverrides).toBeUndefined();
   });
 });

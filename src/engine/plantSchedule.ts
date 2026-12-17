@@ -65,7 +65,9 @@ export function buildPlantSchedule(
     if (!species) continue;
     totalPlants += 1;
 
-    const bedName = bedNameById.get(placement.bedId) ?? 'Outside Bed';
+    const bedName = placement.bedId
+      ? (bedNameById.get(placement.bedId) ?? 'Outside Bed')
+      : 'Outside Bed';
     const existing = grouped.get(species.id);
     if (existing) {
       existing.quantity += 1;

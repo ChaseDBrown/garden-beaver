@@ -1,13 +1,16 @@
 import { STARTER_PLANT_CATALOG } from '../data/plantCatalog';
 import type { FoliageType, MoistureLevel, PlantSpecies, VerticalStratum } from '../types/domain';
+import {
+  loadVisionSettings,
+  toProviderTargetConfig,
+  type VisionSettings,
+} from './visionExtraction';
 
-export type PlantLookupProvider = 'auto' | 'local-openai' | 'openai' | 'offline';
+export type PlantLookupProvider = 'auto' | 'local-openai' | 'byok' | 'offline';
 
 export interface PlantLookupOptions {
   provider?: PlantLookupProvider;
-  endpoint?: string;
-  apiKey?: string;
-  model?: string;
+  visionSettings?: VisionSettings;
   fetchFn?: typeof fetch;
 }
 
@@ -211,28 +214,63 @@ function sanitizeDraft(raw: Record<string, unknown>, fallback: PlantSpeciesDraft
   };
 }
 
-function readStoredEndpointConfig(): Pick<PlantLookupOptions, 'endpoint' | 'apiKey' | 'model'> {
-  if (typeof window === 'undefined' || typeof window.localStorage?.getItem !== 'function') {
-    return {};
-  }
-  try {
-    const raw = window.localStorage.getItem('gardenbeaver.visionConfig');
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
+interface PlantLookupProxyResponse {
+  ok?: boolean;
+  provider?: string;
+  model?: string;
+  rawText?: string;
+  error?: string | { message?: string };
+}
+
+function buildFallbackResult(
+  trimmedQuery: string,
+  heuristic: PlantSpeciesDraft,
+  reasonPrefix: string,
+): PlantLookupResult {
+  const catalogHit = findCatalogMatch(trimmedQuery);
+  if (catalogHit) {
+    const { id: _id, isCustom: _c, ...rest } = catalogHit;
+    void _id;
+    void _c;
     return {
-      endpoint: typeof parsed.endpoint === 'string' ? parsed.endpoint : undefined,
-      apiKey: typeof parsed.apiKey === 'string' ? parsed.apiKey : undefined,
-      model: typeof parsed.model === 'string' ? parsed.model : undefined,
+      source: 'catalog-match',
+      draft: rest,
+      warning: `${reasonPrefix}; loaded matching offline catalog template.`,
     };
-  } catch {
-    return {};
   }
+  return {
+    source: 'offline-heuristic',
+    draft: heuristic,
+    warning: `${reasonPrefix}; populated deterministic offline estimate.`,
+  };
+}
+
+function parseRawLookupJson(rawText: string): Record<string, unknown> {
+  const trimmed = rawText.trim();
+  const fenceMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenceMatch?.[1] ? fenceMatch[1].trim() : trimmed;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(candidate);
+  } catch {
+    const firstBrace = candidate.indexOf('{');
+    const lastBrace = candidate.lastIndexOf('}');
+    if (firstBrace >= 0 && lastBrace > firstBrace) {
+      parsed = JSON.parse(candidate.slice(firstBrace, lastBrace + 1));
+    } else {
+      throw new Error('Response did not contain a valid JSON object.');
+    }
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Response JSON must be an object.');
+  }
+  return parsed as Record<string, unknown>;
 }
 
 /**
  * Looks up horticultural specifications for a custom Plant Species.
- * Supports local OpenAI-compatible or BYOK endpoints when configured,
- * falling back cleanly to starter catalog matches and offline heuristics.
+ * Routes configured local OpenAI-compatible or BYOK providers through `/api/vision/plant-lookup`,
+ * falling back cleanly to starter catalog matches and offline heuristics with a warning.
  */
 export async function lookupPlantSpeciesSpecs(
   query: string,
@@ -241,86 +279,58 @@ export async function lookupPlantSpeciesSpecs(
   const trimmed = query.trim();
   const heuristic = inferOfflineHeuristic(trimmed);
 
-  const stored = readStoredEndpointConfig();
-  const provider = options.provider ?? 'auto';
-  const endpoint = options.endpoint ?? stored.endpoint;
-  const apiKey = options.apiKey ?? stored.apiKey;
-  const model = options.model ?? stored.model ?? 'gpt-4o-mini';
+  const requestedProvider = options.provider ?? 'auto';
   const fetchFn = options.fetchFn ?? globalThis.fetch;
 
-  if (provider !== 'offline' && endpoint && typeof fetchFn === 'function') {
+  if (requestedProvider === 'offline' || typeof fetchFn !== 'function') {
+    return buildFallbackResult(trimmed, heuristic, 'Using offline lookup');
+  }
+
+  const settings = options.visionSettings ?? loadVisionSettings();
+  if (settings.mode !== 'local-openai' && settings.mode !== 'byok') {
+    return buildFallbackResult(trimmed, heuristic, 'AI provider not configured (offline mode)');
+  }
+
+  const provider = toProviderTargetConfig(settings);
+  try {
+    const response = await fetchFn('/api/vision/plant-lookup', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ provider, query: trimmed }),
+    });
+
+    let json: PlantLookupProxyResponse | null = null;
     try {
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (apiKey) {
-        headers.Authorization = `Bearer ${apiKey}`;
-      }
-
-      const response = await fetchFn(endpoint, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          model,
-          temperature: 0.2,
-          messages: [
-            {
-              role: 'system',
-              content:
-                'Return ONLY valid JSON for a North American suburban PlantSpecies with keys: commonName, botanicalName, code (3 uppercase letters), stratum (Groundcover|Perennial|Shrub|Tree), foliage (Evergreen|Deciduous), matureWidthFt, yearOneWidthFt, matureHeightFt, sunMinHours, sunMaxHours, zoneMin, zoneMax, moisture (array of Dry|Medium|Wet), bloomSeason, bloomColor (hex), foliageColor (hex), notes.',
-            },
-            {
-              role: 'user',
-              content: `Provide horticultural specifications for: ${trimmed}`,
-            },
-          ],
-        }),
-      });
-
-      if (response.ok) {
-        const json = (await response.json()) as {
-          choices?: Array<{ message?: { content?: string } }>;
-        };
-        const content = json.choices?.[0]?.message?.content ?? '';
-        const cleaned = content.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
-        const parsed = JSON.parse(cleaned) as Record<string, unknown>;
-        return {
-          source: 'ai-provider',
-          draft: sanitizeDraft(parsed, heuristic),
-        };
-      }
+      json = (await response.json()) as PlantLookupProxyResponse;
     } catch {
-      // Fall through cleanly to offline match / heuristic
-      const catalogHit = findCatalogMatch(trimmed);
-      if (catalogHit) {
-        const { id: _id, isCustom: _c, ...rest } = catalogHit;
-        void _id;
-        void _c;
-        return {
-          source: 'catalog-match',
-          draft: rest,
-          warning: 'AI endpoint unreachable; loaded matching offline catalog template.',
-        };
-      }
-      return {
-        source: 'offline-heuristic',
-        draft: heuristic,
-        warning: 'AI endpoint unreachable; populated deterministic offline estimate.',
-      };
+      json = null;
     }
-  }
 
-  const catalogHit = findCatalogMatch(trimmed);
-  if (catalogHit) {
-    const { id: _id, isCustom: _c, ...rest } = catalogHit;
-    void _id;
-    void _c;
-    return {
-      source: 'catalog-match',
-      draft: rest,
+    const extractError = () => {
+      if (typeof json?.error === 'string' && json.error.trim()) return json.error.trim();
+      if (json?.error && typeof json.error === 'object' && typeof json.error.message === 'string' && json.error.message.trim()) {
+        return json.error.message.trim();
+      }
+      return null;
     };
-  }
 
-  return {
-    source: 'offline-heuristic',
-    draft: heuristic,
-  };
+    if (!response.ok) {
+      const detail = extractError() ?? `HTTP ${response.status}`;
+      return buildFallbackResult(trimmed, heuristic, `AI plant lookup failed (${detail})`);
+    }
+
+    if (!json?.ok || typeof json.rawText !== 'string') {
+      const detail = extractError() ?? 'Invalid proxy response';
+      return buildFallbackResult(trimmed, heuristic, `AI plant lookup failed (${detail})`);
+    }
+
+    const parsed = parseRawLookupJson(json.rawText);
+    return {
+      source: 'ai-provider',
+      draft: sanitizeDraft(parsed, heuristic),
+    };
+  } catch (err) {
+    const detail = err instanceof Error && err.message ? `: ${err.message}` : '';
+    return buildFallbackResult(trimmed, heuristic, `AI plant lookup unreachable${detail}`);
+  }
 }

@@ -23,24 +23,24 @@ export const SUN_NEED_COLORS: readonly SunNeedColorBand[] = [
   {
     key: 'shade',
     band: 'Full Shade',
-    label: 'Shade (<3h)',
-    short: 'Shade <3h',
+    label: 'Full Shade (<3h)',
+    short: 'Full Shade <3h',
     fill: '#3E588F',
     stroke: '#25375E',
   },
   {
     key: 'part-shade',
     band: 'Part Shade',
-    label: 'Part Shade (3–4.5h)',
-    short: 'Pt Shade 3–4.5h',
+    label: 'Part Shade (3–4h)',
+    short: 'Pt Shade 3–4h',
     fill: '#37828D',
     stroke: '#20545C',
   },
   {
     key: 'part-sun',
     band: 'Part Sun',
-    label: 'Part Sun (4.5–6h)',
-    short: 'Pt Sun 4.5–6h',
+    label: 'Part Sun (4–6h)',
+    short: 'Pt Sun 4–6h',
     fill: '#D4922A',
     stroke: '#8A5B12',
   },
@@ -57,9 +57,9 @@ export const SUN_NEED_COLORS: readonly SunNeedColorBand[] = [
 /** Classifies a PlantSpecies into one of the four horticultural sun requirement bands. */
 export function getSunRequirementBand(species: PlantSpecies): SunNeedColorBand {
   const mid = (species.sunMinHours + species.sunMaxHours) / 2;
-  if (mid < 3.2) return SUN_NEED_COLORS[0]!;
-  if (mid < 4.8) return SUN_NEED_COLORS[1]!;
-  if (mid < 6.5) return SUN_NEED_COLORS[2]!;
+  if (mid < 3) return SUN_NEED_COLORS[0]!;
+  if (mid < 4) return SUN_NEED_COLORS[1]!;
+  if (mid < 6) return SUN_NEED_COLORS[2]!;
   return SUN_NEED_COLORS[3]!;
 }
 

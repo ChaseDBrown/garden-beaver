@@ -1,4 +1,5 @@
 import React from 'react';
+import { pointsToAttr } from '../../engine/geometry';
 import { BOTANICAL_ATLAS_THEME } from '../../theme/botanicalAtlas';
 import type { Point, PropertySurvey, UnitSystem } from '../../types/domain';
 import type { ViewBox } from '../../engine/viewport';
@@ -13,10 +14,6 @@ export interface GridAndSurveyLayerProps {
   propertySurvey?: PropertySurvey;
   surveyAssetUrl?: string;
   showSurveyUnderlay?: boolean;
-}
-
-function pointsToAttr(points: readonly Point[]): string {
-  return points.map((p) => `${p.x},${p.y}`).join(' ');
 }
 
 export const GridAndSurveyLayer: React.FC<GridAndSurveyLayerProps> = ({

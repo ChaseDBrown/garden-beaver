@@ -117,4 +117,44 @@ describe('PlantSchedulePanel', () => {
     fireEvent.click(within(drawer).getByRole('button', { name: /Close Plant Schedule/i }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it('formats per-bed mulch depth using formatMulchDepth in metric mode', () => {
+    const speciesMap = buildSpeciesMap();
+    const scenario: DesignScenario = {
+      id: 'sc-metric',
+      name: 'Metric Plan',
+      description: '',
+      featureStatuses: {},
+      gardenBeds: [
+        {
+          id: 'bed-m1',
+          name: 'Metric Bed',
+          vertices: [
+            { x: 0, y: 0, smooth: false },
+            { x: 10, y: 0, smooth: false },
+            { x: 10, y: 10, smooth: false },
+            { x: 0, y: 10, smooth: false },
+          ],
+          cutouts: [],
+          mulchType: 'Pine Bark',
+          mulchDepthInches: 3,
+          defaultSpacingMode: 'Natural Touch',
+        },
+      ],
+      sunOverrides: [],
+      plantPlacements: [],
+    };
+
+    const { container } = render(
+      <PlantSchedulePanel
+        site={INITIAL_SITE_BASE}
+        scenario={scenario}
+        speciesMap={speciesMap}
+        units="metric"
+      />,
+    );
+
+    expect(container).toHaveTextContent('7.6 cm');
+    expect(container).not.toHaveTextContent('3"');
+  });
 });

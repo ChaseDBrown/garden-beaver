@@ -305,7 +305,7 @@ export function formatProviderPlantLookupRequest(
     throw new Error('Offline fixture provider runs locally without an upstream HTTP request.');
   }
   const systemPrompt =
-    'You are a horticultural database assistant. Return ONLY valid JSON with fields: commonName, botanicalName, stratum ("Groundcover"|"Perennial"|"Shrub"|"Tree"), foliage ("Evergreen"|"Deciduous"), matureWidthFt, yearOneWidthFt, matureHeightFt, sunMinHours, sunMaxHours, zoneMin, zoneMax, moisture (array of "Dry"|"Medium"|"Wet"), bloomSeason, bloomColor (hex), foliageColor (hex), notes.';
+    'You are a horticultural database assistant. Return ONLY valid JSON with fields: commonName, botanicalName, code (3 uppercase letters), stratum ("Groundcover"|"Perennial"|"Shrub"|"Tree"), foliage ("Evergreen"|"Deciduous"), matureWidthFt, yearOneWidthFt, matureHeightFt, sunMinHours, sunMaxHours, zoneMin, zoneMax, moisture (array of "Dry"|"Medium"|"Wet"), bloomSeason, bloomColor (hex), foliageColor (hex), notes.';
   const userPrompt = `Look up North American landscape Plant Species attributes for: "${payload.query.trim()}"`;
   return formatMultimodalRequest(payload.provider, systemPrompt, userPrompt, []);
 }

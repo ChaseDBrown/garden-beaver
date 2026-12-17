@@ -12,7 +12,9 @@ export interface ExistingTreesPopupProps {
   scenarioName: string;
   existingFeatures: readonly ExistingFeature[];
   featureStatuses: Readonly<Record<string, FeatureStatus>>;
+  featureHeightOverrides?: Readonly<Record<string, number>>;
   obstacles: readonly Obstacle[];
+  obstacleHeightOverrides?: Readonly<Record<string, number>>;
   units: UnitSystem;
   onSetFeatureStatus: (featureId: string, status: FeatureStatus) => void;
   onSetFeatureHeight: (featureId: string, heightFt: number) => void;
@@ -24,7 +26,9 @@ export const ExistingTreesPopup: React.FC<ExistingTreesPopupProps> = ({
   scenarioName,
   existingFeatures,
   featureStatuses,
+  featureHeightOverrides,
   obstacles,
+  obstacleHeightOverrides,
   units,
   onSetFeatureStatus,
   onSetFeatureHeight,
@@ -63,6 +67,14 @@ export const ExistingTreesPopup: React.FC<ExistingTreesPopupProps> = ({
           {existingFeatures.map((feat) => {
             const status = featureStatuses[feat.id] ?? 'Keep';
             const isKept = status === 'Keep';
+            const effectiveHeightFt = featureHeightOverrides?.[feat.id] ?? feat.heightFt;
+            const heightDecimals = Number.isInteger(effectiveHeightFt) ? 0 : 1;
+            const hasHeightSlider =
+              isKept &&
+              (feat.stratum === 'Tree' || feat.stratum === 'Shrub') &&
+              feat.heightFt > 0 &&
+              feat.canopyRadiusFt > 0;
+            const isShrub = feat.stratum === 'Shrub';
             return (
               <div
                 key={feat.id}
@@ -73,7 +85,7 @@ export const ExistingTreesPopup: React.FC<ExistingTreesPopupProps> = ({
                   <div className="feature-meta">
                     <div className="feature-name">{feat.name}</div>
                     <div className="feature-sub">
-                      {feat.stratum} · {feat.transmission} · {formatLength(feat.heightFt, units, 0)}
+                      {feat.stratum} · {feat.transmission} · {formatLength(effectiveHeightFt, units, heightDecimals)}
                     </div>
                   </div>
                   <div className="keep-remove-group" role="group" aria-label={`${feat.name} status`}>
@@ -96,21 +108,21 @@ export const ExistingTreesPopup: React.FC<ExistingTreesPopupProps> = ({
                   </div>
                 </div>
 
-                {isKept && feat.stratum === 'Tree' && (
+                {hasHeightSlider && (
                   <div className="slider-field">
                     <div className="slider-label-row">
                       <label htmlFor={`feat-h-${feat.id}`}>{feat.name} height</label>
                       <span className="slider-value mono-val">
-                        {formatLength(feat.heightFt, units, 0)}
+                        {formatLength(effectiveHeightFt, units, heightDecimals)}
                       </span>
                     </div>
                     <input
                       id={`feat-h-${feat.id}`}
                       type="range"
-                      min={8}
-                      max={50}
-                      step={1}
-                      value={feat.heightFt}
+                      min={isShrub ? 1 : 8}
+                      max={isShrub ? 20 : 50}
+                      step={isShrub ? 0.5 : 1}
+                      value={effectiveHeightFt}
                       onChange={(e) => onSetFeatureHeight(feat.id, Number(e.target.value))}
                     />
                   </div>
@@ -126,13 +138,14 @@ export const ExistingTreesPopup: React.FC<ExistingTreesPopupProps> = ({
             <div className="feature-toggle-list">
               {shadowObstacles.map((obs) => {
                 const maxH = obs.kind === 'fence' ? 12 : 36;
+                const effectiveHeightFt = obstacleHeightOverrides?.[obs.id] ?? obs.heightFt;
                 return (
                   <div key={obs.id} className="feature-toggle-row">
                     <div className="slider-field">
                       <div className="slider-label-row">
                         <label htmlFor={`obs-h-${obs.id}`}>{obs.name} height</label>
                         <span className="slider-value mono-val">
-                          {formatLength(obs.heightFt, units, 0)}
+                          {formatLength(effectiveHeightFt, units, 0)}
                         </span>
                       </div>
                       <input
@@ -141,7 +154,7 @@ export const ExistingTreesPopup: React.FC<ExistingTreesPopupProps> = ({
                         min={2}
                         max={maxH}
                         step={1}
-                        value={obs.heightFt}
+                        value={effectiveHeightFt}
                         onChange={(e) => onSetObstacleHeight(obs.id, Number(e.target.value))}
                       />
                     </div>
