@@ -1,0 +1,42 @@
+:root {
+  --font-serif: 'Fraunces', Georgia, serif;
+  --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+  --bg-canvas: #efece2;
+  --bg-surface: #f7f5ee;
+  --bg-elevated: #ffffff;
+  --bg-subtle: #ece8dc;
+  --border: #d5cfc0;
+  --border-strong: #b8b19f;
+  --ink-primary: #1c3429;
+  --ink-secondary: #4a5950;
+  --ink-muted: #6c776f;
+  --accent: #b85d3b;
+  --accent-hover: #9f4d2e;
+  --accent-soft: #f5e5dd;
+  --forest: #1b7a43;
+  --forest-soft: #daf3e3;
+  --floating-bg: rgba(255, 255, 255, 0.96);
+  --floating-surface: rgba(247, 245, 238, 0.94);
+  --warn-bg: #ffeae6;
+  --warn-border: #d44527;
+  --warn-ink: #9e260e;
+  --info-bg: #e6f3fc;
+  --info-border: #1a65b0;
+  --info-ink: #11477d;
+  --ok-bg: #e2f6ea;
+  --ok-border: #1b7a43;
+  --ok-ink: #10542c;
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --shadow-hud: 0 6px 20px rgba(28, 52, 41, 0.1), 0 1px 3px rgba(28, 52, 41, 0.08);
+  --target-size: 24px;
+}
+
+@media (pointer: coarse) {
+  :root {
+    --target-size: 44px;
+  }
+}
