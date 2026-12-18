@@ -88,7 +88,7 @@ describe('VisionSettingsModal', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('offers Gemini presets (including gemini-3.5-flash-lite and gemini-4-hydrogen) and custom model ID entry', () => {
+  it('offers Gemini presets (gemini-3.5-flash-lite, gemini-3.8-flash, and default gemini-4-hydrogen) and custom model ID entry', () => {
     const onSave = vi.fn();
     const onClose = vi.fn();
 
@@ -102,23 +102,33 @@ describe('VisionSettingsModal', () => {
     );
 
     const modelSelect = screen.getByLabelText(/^Model Name$/i) as HTMLSelectElement;
-    expect(modelSelect.value).toBe('gemini-3.5-flash-lite');
-
-    // Switch to Gemini 4 Hydrogen preset
-    fireEvent.change(modelSelect, { target: { value: 'gemini-4-hydrogen' } });
     expect(modelSelect.value).toBe('gemini-4-hydrogen');
+
+    const presetValues = Array.from(modelSelect.options).map((opt) => opt.value);
+    expect(presetValues).toEqual([
+      'gemini-3.5-flash-lite',
+      'gemini-3.8-flash',
+      'gemini-4-hydrogen',
+      '__custom__',
+    ]);
+    expect(presetValues).not.toContain('gemini-3.1-flash-lite');
+    expect(presetValues).not.toContain('gemini-3.6-flash');
+
+    // Switch to Gemini 3.8 Flash preset
+    fireEvent.change(modelSelect, { target: { value: 'gemini-3.8-flash' } });
+    expect(modelSelect.value).toBe('gemini-3.8-flash');
 
     // Switch to Custom model ID
     fireEvent.change(modelSelect, { target: { value: '__custom__' } });
     const customInput = screen.getByLabelText(/Custom Model ID/i);
-    fireEvent.change(customInput, { target: { value: 'gemini-3.8-flash' } });
+    fireEvent.change(customInput, { target: { value: 'gemini-4-custom' } });
 
     fireEvent.click(screen.getByRole('button', { name: /Save Settings/i }));
     expect(onSave).toHaveBeenCalledWith(
       expect.objectContaining({
         mode: 'byok',
         byokProvider: 'gemini',
-        byokModels: expect.objectContaining({ gemini: 'gemini-3.8-flash' }),
+        byokModels: expect.objectContaining({ gemini: 'gemini-4-custom' }),
       }),
     );
   });

@@ -6,6 +6,51 @@ const RAD_TO_DEG = 180 / Math.PI;
 const FEET_PER_DEG_LAT = 364_000;
 const DEFAULT_FOV_DEG = 56;
 
+export const DEFAULT_BLANK_LATITUDE = 39.83;
+export const DEFAULT_BLANK_LONGITUDE = -98.58;
+
+export function isDefaultBlankCoordinates(latitude: number, longitude: number): boolean {
+  return (
+    Math.abs(latitude - DEFAULT_BLANK_LATITUDE) < 0.01 &&
+    Math.abs(longitude - DEFAULT_BLANK_LONGITUDE) < 0.01
+  );
+}
+
+/**
+ * Computes the median latitude and longitude across photos containing valid EXIF GPS tags.
+ */
+export function computeMedianGps(
+  photos: ReadonlyArray<{ exifLatitude?: number; exifLongitude?: number }>,
+): { latitude: number; longitude: number } | null {
+  const lats: number[] = [];
+  const lons: number[] = [];
+  for (const photo of photos) {
+    if (
+      typeof photo.exifLatitude === 'number' &&
+      Number.isFinite(photo.exifLatitude) &&
+      typeof photo.exifLongitude === 'number' &&
+      Number.isFinite(photo.exifLongitude)
+    ) {
+      lats.push(photo.exifLatitude);
+      lons.push(photo.exifLongitude);
+    }
+  }
+  if (lats.length === 0 || lons.length === 0) return null;
+
+  lats.sort((a, b) => a - b);
+  lons.sort((a, b) => a - b);
+  const mid = Math.floor(lats.length / 2);
+  const medianLat =
+    lats.length % 2 === 1 ? lats[mid]! : (lats[mid - 1]! + lats[mid]!) / 2;
+  const medianLon =
+    lons.length % 2 === 1 ? lons[mid]! : (lons[mid - 1]! + lons[mid]!) / 2;
+
+  return {
+    latitude: Math.round(medianLat * 1_000_000) / 1_000_000,
+    longitude: Math.round(medianLon * 1_000_000) / 1_000_000,
+  };
+}
+
 export interface ParsedPhotoExif {
   exifDetected: boolean;
   latitude?: number;

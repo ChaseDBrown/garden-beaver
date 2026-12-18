@@ -21,6 +21,7 @@ import {
 } from '../../engine/calibration';
 import { DEFAULT_DB_NAME, loadAssetBlob } from '../../services/persistence';
 import {
+  getSurveyPdfPageDimensions,
   processSurveyUpload,
   renderSurveyPdfPage,
   type RenderedSurveyPage,
@@ -28,11 +29,19 @@ import {
 import {
   formatVisionProviderSummary,
   getDefaultVisionSettings,
+  runSitePhotoAnalysis,
   runVisionExtraction,
+  type SitePhotoAnalysisOutput,
   type VisionExtractionOutput,
   type VisionSettings,
 } from '../../services/visionExtraction';
-import type { PropertySurvey, SiteBase, SitePhoto, UnitSystem } from '../../types/domain';
+import type {
+  ExtractionRunMetadata,
+  PropertySurvey,
+  SiteBase,
+  SitePhoto,
+  UnitSystem,
+} from '../../types/domain';
 import {
   compassHeadingToScreenHeading,
   estimateFovFromFocalLength35mm,
@@ -76,8 +85,10 @@ export interface SiteReviewDrawerProps {
   ) => void;
   onOpenVisionSettings?: () => void;
   onApplyExtraction?: (extraction: Partial<VisionExtractionOutput>) => void;
+  onApplyPhotoAnalysis?: (analysis: SitePhotoAnalysisOutput) => void;
   onChangeComparisonMode?: (mode: SurveyComparisonMode) => void;
   runExtraction?: typeof runVisionExtraction;
+  runPhotoAnalysis?: typeof runSitePhotoAnalysis;
   onDone: () => void;
 }
 
@@ -116,13 +127,16 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
   onUpdateSiteMeta,
   onOpenVisionSettings,
   onApplyExtraction,
+  onApplyPhotoAnalysis,
   onChangeComparisonMode,
   runExtraction = runVisionExtraction,
+  runPhotoAnalysis = runSitePhotoAnalysis,
   onDone,
 }) => {
   const surveyInputId = useId();
   const photoInputId = useId();
   const autoCropId = useId();
+  const refineAlignmentId = useId();
   const pageSelectId = useId();
   const opacitySliderId = useId();
   const underlayToggleId = useId();
@@ -143,8 +157,15 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
     headline: string;
     details?: string;
   } | null>(null);
+  const [photoAnalysisSummary, setPhotoAnalysisSummary] = useState<{
+    kind: 'ok';
+    headline: string;
+    details?: string;
+  } | null>(null);
   const [isExtracting, setIsExtracting] = useState(false);
+  const [isAnalyzingPhotos, setIsAnalyzingPhotos] = useState(false);
   const [autoCropSurvey, setAutoCropSurvey] = useState(true);
+  const [refineAlignment, setRefineAlignment] = useState(true);
   const [isSelectingPhotos, setIsSelectingPhotos] = useState(false);
   const [checkedPhotoIds, setCheckedPhotoIds] = useState<Set<string>>(() => new Set());
   const [confirmBatchDelete, setConfirmBatchDelete] = useState(false);
@@ -186,6 +207,9 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
         selectedPage: processed.selectedPage,
         widthPx: processed.widthPx,
         heightPx: processed.heightPx,
+        ...(processed.pdfRenderScale !== undefined
+          ? { pdfRenderScale: processed.pdfRenderScale }
+          : {}),
         opacity: survey?.opacity ?? 0.68,
         visible: true,
       });
@@ -224,6 +248,7 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
         selectedPage: rendered.pageNumber,
         widthPx: rendered.widthPx,
         heightPx: rendered.heightPx,
+        pdfRenderScale: rendered.renderScale,
         croppedAssetId: undefined,
         croppedWidthPx: undefined,
         croppedHeightPx: undefined,
@@ -231,6 +256,7 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
         underlayOffsetYFt: undefined,
         underlayWidthFt: undefined,
         underlayHeightFt: undefined,
+        lastExtraction: undefined,
       });
     } catch (err) {
       setErrorMessage(
@@ -347,21 +373,37 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
         surveyBlob = await loadAssetBlob(survey.assetId, { dbName }).catch(() => null);
       }
 
-      const photoBlobs: Record<string, Blob> = {};
-      for (const photo of site.sitePhotos) {
-        if (!photo.assetId) continue;
-        const blob = await loadAssetBlob(photo.assetId, { dbName }).catch(() => null);
-        if (blob) {
-          photoBlobs[photo.assetId] = blob;
+      let pdfBlob: Blob | null = null;
+      if (survey?.sourceType === 'pdf' && survey.pdfAssetId) {
+        pdfBlob = await loadAssetBlob(survey.pdfAssetId, { dbName }).catch(() => null);
+      }
+
+      let effectivePdfRenderScale = survey?.pdfRenderScale;
+      if (
+        survey?.sourceType === 'pdf' &&
+        !effectivePdfRenderScale &&
+        pdfBlob
+      ) {
+        try {
+          const dims = await getSurveyPdfPageDimensions(pdfBlob, survey.selectedPage);
+          if (dims.widthPt > 0) {
+            effectivePdfRenderScale = Math.round((survey.widthPx / dims.widthPt) * 100) / 100;
+            onUpdateSurvey({ pdfRenderScale: effectivePdfRenderScale });
+          }
+        } catch {
+          // Fall back cleanly if legacy PDF base size cannot be read
         }
       }
 
+      const isLocalVlm = activeVisionSettings.mode === 'local-openai';
       const outcome = await runExtraction({
         settings: activeVisionSettings,
         site,
         surveyBlob,
-        photoBlobs,
+        pdfBlob,
         autoCropSurvey,
+        refineAlignment: isLocalVlm ? refineAlignment : false,
+        pdfRenderScale: effectivePdfRenderScale,
         onProgress: setBusyMessage,
       });
 
@@ -370,9 +412,19 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
         return;
       }
 
-      if (survey && outcome.underlayUpdate) {
+      const runMetadata: ExtractionRunMetadata = {
+        provider: outcome.provider ?? activeVisionSettings.mode,
+        model: outcome.model ?? '',
+        ...(outcome.extractionMethod ? { method: outcome.extractionMethod } : {}),
+        ...(outcome.cadSnapped ? { cadSnapped: true } : {}),
+        ...(outcome.scaleSource ? { scaleSource: outcome.scaleSource } : {}),
+        ...(outcome.scaleText ? { scaleText: outcome.scaleText } : {}),
+        extractedAt: new Date().toISOString(),
+      };
+
+      if (survey) {
         const uu = outcome.underlayUpdate;
-        if (uu.croppedBlob) {
+        if (uu?.croppedBlob) {
           const croppedAssetId = makeAssetId('survey-crop');
           await onRegisterAssetBlob(croppedAssetId, uu.croppedBlob);
           onUpdateSurvey({
@@ -383,8 +435,9 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
             underlayOffsetYFt: uu.underlayOffsetYFt,
             underlayWidthFt: uu.underlayWidthFt,
             underlayHeightFt: uu.underlayHeightFt,
+            lastExtraction: runMetadata,
           });
-        } else if (uu.clearCrop) {
+        } else if (uu?.clearCrop) {
           onUpdateSurvey({
             croppedAssetId: undefined,
             croppedWidthPx: undefined,
@@ -393,6 +446,19 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
             underlayOffsetYFt: uu.underlayOffsetYFt,
             underlayWidthFt: uu.underlayWidthFt,
             underlayHeightFt: uu.underlayHeightFt,
+            lastExtraction: runMetadata,
+          });
+        } else {
+          onUpdateSurvey({
+            ...(uu?.underlayWidthFt !== undefined
+              ? {
+                  underlayOffsetXFt: uu.underlayOffsetXFt,
+                  underlayOffsetYFt: uu.underlayOffsetYFt,
+                  underlayWidthFt: uu.underlayWidthFt,
+                  underlayHeightFt: uu.underlayHeightFt,
+                }
+              : {}),
+            lastExtraction: runMetadata,
           });
         }
       }
@@ -403,9 +469,14 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
       const featCount = outcome.data.existingFeatures?.length ?? 0;
       const slopeCount = outcome.data.slopeZones?.length ?? 0;
       const clutterCount = outcome.data.strippedClutter?.length ?? 0;
+      const metaParts = [
+        ...(outcome.scaleSource ? [`Scale: ${outcome.scaleSource}`] : []),
+        ...(outcome.model ? [`Model: ${outcome.model}`] : []),
+      ];
 
       if (outcome.status === 'partial') {
         const detailParts = [
+          ...metaParts,
           ...outcome.warnings.slice(0, 3),
           ...(outcome.resizeNotice ? [outcome.resizeNotice] : []),
         ];
@@ -415,7 +486,7 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
           details: detailParts.length > 0 ? detailParts.join(' · ') : undefined,
         });
       } else {
-        const detailParts: string[] = [];
+        const detailParts: string[] = [...metaParts];
         if (clutterCount > 0) {
           detailParts.push(
             `Stripped ${clutterCount} survey clutter items (${outcome.data.strippedClutter.slice(0, 3).join(', ')}).`,
@@ -439,6 +510,64 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
       );
     } finally {
       setIsExtracting(false);
+      setBusyMessage(null);
+    }
+  };
+
+  const handleAnalyzeSitePhotos = async () => {
+    setErrorMessage(null);
+    setPhotoAnalysisSummary(null);
+    setIsAnalyzingPhotos(true);
+    setBusyMessage(
+      `Analyzing ${site.sitePhotos.length} Site Photo${site.sitePhotos.length === 1 ? '' : 's'} via ${formatVisionProviderSummary(activeVisionSettings)}…`,
+    );
+
+    try {
+      const photoBlobs: Record<string, Blob> = {};
+      for (const photo of site.sitePhotos) {
+        if (!photo.assetId) continue;
+        const blob = await loadAssetBlob(photo.assetId, { dbName }).catch(() => null);
+        if (blob) {
+          photoBlobs[photo.assetId] = blob;
+        }
+      }
+
+      const outcome = await runPhotoAnalysis({
+        settings: activeVisionSettings,
+        site,
+        photoBlobs,
+        onProgress: setBusyMessage,
+      });
+
+      if (outcome.status === 'error') {
+        setErrorMessage(outcome.message);
+        return;
+      }
+
+      onApplyPhotoAnalysis?.(outcome.data);
+
+      const featCount = outcome.data.newExistingFeatures.length;
+      const obsCount = outcome.data.newObstacles.length;
+      const slopeCount = outcome.data.newSlopeZones.length;
+      const heightCount = outcome.data.heightUpdates.length;
+
+      const detailParts: string[] = [
+        ...(outcome.model ? [`Model: ${outcome.model}`] : []),
+        ...outcome.warnings.slice(0, 2),
+        ...(outcome.resizeNotice ? [outcome.resizeNotice] : []),
+      ];
+
+      setPhotoAnalysisSummary({
+        kind: 'ok',
+        headline: `Added ${featCount} Existing Features, ${obsCount} minor Obstacles, ${slopeCount} Slope Zones; refined ${heightCount} Obstacle heights.`,
+        details: detailParts.length > 0 ? detailParts.join(' · ') : undefined,
+      });
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Site Photo analysis failed unexpectedly.',
+      );
+    } finally {
+      setIsAnalyzingPhotos(false);
       setBusyMessage(null);
     }
   };
@@ -587,6 +716,18 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
                 {Math.round(survey.opacity * 100)}%
               </span>
             </div>
+
+            {survey.lastExtraction && (
+              <p className="drawer-hint">
+                {survey.lastExtraction.scaleSource
+                  ? `Scale: ${survey.lastExtraction.scaleSource}`
+                  : 'Extracted'}
+                {survey.lastExtraction.model ? ` · Model: ${survey.lastExtraction.model}` : ''}
+                {survey.lastExtraction.method
+                  ? ` · ${survey.lastExtraction.method === 'refine' ? '3-pass' : '2-pass'}${survey.lastExtraction.cadSnapped ? ' + CAD' : ''}`
+                  : ''}
+              </p>
+            )}
           </div>
         )}
       </div>
@@ -609,7 +750,7 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
         <button
           type="button"
           className="hud-btn primary"
-          disabled={isExtracting}
+          disabled={isExtracting || isAnalyzingPhotos}
           onClick={() => {
             void handleRunVisionExtraction();
           }}
@@ -619,19 +760,32 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
           ) : (
             <Sparkles size={13} aria-hidden="true" />
           )}
-          <span>{isExtracting ? 'Extracting Site Base…' : 'Extract from Survey & Photos'}</span>
+          <span>{isExtracting ? 'Extracting Survey Geometry…' : 'Extract Survey Geometry'}</span>
         </button>
 
         {survey && (
-          <label htmlFor={autoCropId} className="checkbox-label">
-            <input
-              id={autoCropId}
-              type="checkbox"
-              checked={autoCropSurvey}
-              onChange={(e) => setAutoCropSurvey(e.target.checked)}
-            />
-            <span>Auto-crop to property lot</span>
-          </label>
+          <>
+            <label htmlFor={autoCropId} className="checkbox-label">
+              <input
+                id={autoCropId}
+                type="checkbox"
+                checked={autoCropSurvey}
+                onChange={(e) => setAutoCropSurvey(e.target.checked)}
+              />
+              <span>Auto-crop to property lot</span>
+            </label>
+            {activeVisionSettings.mode === 'local-openai' && (
+              <label htmlFor={refineAlignmentId} className="checkbox-label">
+                <input
+                  id={refineAlignmentId}
+                  type="checkbox"
+                  checked={refineAlignment}
+                  onChange={(e) => setRefineAlignment(e.target.checked)}
+                />
+                <span>Refine alignment (extra pass)</span>
+              </label>
+            )}
+          </>
         )}
 
         {extractionSummary && (
@@ -711,6 +865,31 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
         <p className="drawer-hint">
           Drag pins on the canvas to adjust placement; click any pin to preview photo &amp; notes.
         </p>
+
+        <button
+          type="button"
+          className="hud-btn"
+          disabled={site.sitePhotos.length === 0 || isExtracting || isAnalyzingPhotos}
+          onClick={() => {
+            void handleAnalyzeSitePhotos();
+          }}
+        >
+          {isAnalyzingPhotos ? (
+            <Loader2 size={13} className="spin" aria-hidden="true" />
+          ) : (
+            <Sparkles size={13} aria-hidden="true" />
+          )}
+          <span>{isAnalyzingPhotos ? 'Analyzing Site Photos…' : 'Analyze Site Photos'}</span>
+        </button>
+
+        {photoAnalysisSummary && (
+          <div className="drawer-banner ok" role="status">
+            <div className="extraction-summary-body">
+              <strong>{photoAnalysisSummary.headline}</strong>
+              {photoAnalysisSummary.details && <span>{photoAnalysisSummary.details}</span>}
+            </div>
+          </div>
+        )}
 
         {isSelectingPhotos && site.sitePhotos.length > 0 && onDeletePhotos && (() => {
           const validIds = new Set(site.sitePhotos.map((p) => p.id));

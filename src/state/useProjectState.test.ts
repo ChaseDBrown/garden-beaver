@@ -1104,4 +1104,149 @@ describe('sampleSite and useProjectState', () => {
     expect(state.customSpecies).toEqual([customPlant]);
     expect(state.activeTab).toBe('site-review');
   });
+
+  it('seeds blank default coordinates from median EXIF Site Photos and applies additive photo analysis with locked lot boundary', () => {
+    let state = createInitialProjectState();
+    state = projectReducer(state, { type: 'CREATE_BLANK_SITE' });
+    expect(state.site.latitude).toBe(39.83);
+    expect(state.site.longitude).toBe(-98.58);
+
+    // Adding EXIF GPS photos to a blank default site seeds median GPS & un-clamps pins
+    state = projectReducer(state, {
+      type: 'ADD_SITE_PHOTOS',
+      photos: [
+        {
+          id: 'de-1',
+          title: 'Front 1',
+          position: { x: 76, y: 96 },
+          headingDeg: 10,
+          fovDeg: 56,
+          exifDetected: true,
+          capturedNote: '',
+          extractedInsights: [],
+          exifLatitude: 39.7592,
+          exifLongitude: -75.5082,
+          exifClamped: true,
+        },
+        {
+          id: 'de-2',
+          title: 'Front 2',
+          position: { x: 76, y: 90 },
+          headingDeg: 20,
+          fovDeg: 56,
+          exifDetected: true,
+          capturedNote: '',
+          extractedInsights: [],
+          exifLatitude: 39.75925,
+          exifLongitude: -75.50822,
+          exifClamped: true,
+        },
+      ],
+    });
+
+    expect(state.site.latitude).toBeCloseTo(39.759225, 5);
+    expect(state.site.longitude).toBeCloseTo(-75.50821, 5);
+    expect(state.site.sitePhotos.every((p) => p.exifClamped === false)).toBe(true);
+
+    // Establish extracted house obstacle and locked lotBoundary
+    state = projectReducer(state, {
+      type: 'APPLY_VISION_EXTRACTION',
+      extraction: {
+        lotWidthFt: 68,
+        lotHeightFt: 158,
+        lotBoundary: [
+          { x: 4, y: 4 },
+          { x: 64, y: 4 },
+          { x: 64, y: 154 },
+          { x: 4, y: 154 },
+        ],
+        obstacles: [
+          {
+            id: 'obs-house',
+            name: 'Main House',
+            kind: 'house',
+            points: [
+              { x: 15, y: 69 },
+              { x: 56, y: 69 },
+              { x: 56, y: 104 },
+              { x: 15, y: 104 },
+            ],
+            heightFt: 20,
+          },
+          {
+            id: 'obs-wall',
+            name: 'Retaining Wall',
+            kind: 'hardscape',
+            points: [
+              { x: 35, y: 36 },
+              { x: 64, y: 36 },
+              { x: 64, y: 38 },
+              { x: 35, y: 38 },
+            ],
+            heightFt: 2,
+            castsShadow: false,
+          },
+          {
+            id: 'obs-patio',
+            name: 'Paver Patio',
+            kind: 'hardscape',
+            points: [
+              { x: 37, y: 67 },
+              { x: 56, y: 67 },
+              { x: 56, y: 77 },
+              { x: 37, y: 77 },
+            ],
+            heightFt: 0,
+          },
+        ],
+      },
+    });
+
+    expect(state.site.obstacles.find((o) => o.id === 'obs-wall')?.castsShadow).toBe(true);
+    expect(state.site.obstacles.find((o) => o.id === 'obs-patio')?.castsShadow).toBe(false);
+
+    const lockedLot = state.site.lotBoundary;
+    state = projectReducer(state, {
+      type: 'APPLY_SITE_PHOTO_ANALYSIS',
+      analysis: {
+        heightUpdates: [{ obstacleId: 'obs-house', heightFt: 26 }],
+        newObstacles: [
+          {
+            name: 'East Fence',
+            kind: 'fence',
+            points: [
+              { x: 62, y: 10 },
+              { x: 63, y: 10 },
+              { x: 63, y: 90 },
+            ],
+            heightFt: 6,
+          },
+        ],
+        newExistingFeatures: [
+          {
+            id: 'feat-dogwood',
+            name: 'Dogwood',
+            kind: 'tree',
+            stratum: 'Tree',
+            center: { x: 20, y: 120 },
+            canopyRadiusFt: 9,
+            trunkRadiusFt: 0.7,
+            heightFt: 18,
+            transmission: 'Dappled',
+            sourcePhotoId: 'de-1',
+          },
+        ],
+        newSlopeZones: [],
+      },
+    });
+
+    expect(state.site.lotBoundary).toEqual(lockedLot);
+    expect(state.site.obstacles.find((o) => o.id === 'obs-house')?.heightFt).toBe(26);
+    expect(state.site.obstacles.some((o) => o.name === 'East Fence')).toBe(true);
+    expect(state.site.existingFeatures.some((f) => f.id === 'feat-dogwood')).toBe(true);
+    expect(state.scenarios[0]!.featureStatuses['feat-dogwood']).toBe('Keep');
+    expect(
+      state.site.sitePhotos.find((p) => p.id === 'de-1')?.extractedInsights.some((s) => s.includes('Dogwood')),
+    ).toBe(true);
+  });
 });

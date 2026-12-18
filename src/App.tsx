@@ -126,6 +126,7 @@ export function App(): React.ReactElement {
     moveBedCutoutVertex,
     deleteBedCutout,
     applyVisionExtraction,
+    applySitePhotoAnalysis,
     addCustomSpecies,
     selectPlacement,
     addPlantPlacement,
@@ -716,6 +717,7 @@ export function App(): React.ReactElement {
               onUpdateSiteMeta={updateSiteMeta}
               onOpenVisionSettings={() => setIsVisionSettingsOpen(true)}
               onApplyExtraction={handleApplyVisionExtraction}
+              onApplyPhotoAnalysis={applySitePhotoAnalysis}
               onChangeComparisonMode={setSurveyComparisonMode}
               onDone={() => {
                 setSiteReviewComplete(true);

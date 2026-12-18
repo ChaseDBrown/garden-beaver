@@ -45,7 +45,7 @@ test.describe('GardenBeaver Core-Loop E2E Smoke Test', () => {
     await visionDialog.getByRole('button', { name: /Save Settings/i }).click();
     await expect(visionDialog).toBeHidden();
 
-    await siteDrawer.getByRole('button', { name: /Extract from Survey & Photos/i }).click();
+    await siteDrawer.getByRole('button', { name: /Extract Survey Geometry/i }).click();
     await expect(page.getByText(/Foundation Burford Holly · Editable/i)).toBeVisible();
 
     // Select the extracted house Obstacle, edit its name & customize its fill color

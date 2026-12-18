@@ -109,6 +109,16 @@ export interface SlopeZone {
   notes: string;
 }
 
+export interface ExtractionRunMetadata {
+  provider: string;
+  model: string;
+  method?: 'extract' | 'refine';
+  cadSnapped?: boolean;
+  scaleSource?: string;
+  scaleText?: string;
+  extractedAt: string;
+}
+
 export interface PropertySurvey {
   assetId: string;
   pdfAssetId?: string;
@@ -120,6 +130,7 @@ export interface PropertySurvey {
   selectedPage: number;
   widthPx: number;
   heightPx: number;
+  pdfRenderScale?: number;
   croppedWidthPx?: number;
   croppedHeightPx?: number;
   underlayOffsetXFt?: number;
@@ -128,6 +139,7 @@ export interface PropertySurvey {
   underlayHeightFt?: number;
   opacity: number;
   visible: boolean;
+  lastExtraction?: ExtractionRunMetadata;
 }
 
 export interface SitePhoto {

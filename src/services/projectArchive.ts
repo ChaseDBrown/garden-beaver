@@ -210,6 +210,16 @@ const SlopeZoneSchema = z.object({
   notes: z.string(),
 });
 
+const ExtractionRunMetadataSchema = z.object({
+  provider: z.string(),
+  model: z.string(),
+  method: z.enum(['extract', 'refine']).optional(),
+  cadSnapped: z.boolean().optional(),
+  scaleSource: z.string().optional(),
+  scaleText: z.string().optional(),
+  extractedAt: z.string(),
+});
+
 const PropertySurveySchema = z.object({
   assetId: z.string().min(1),
   pdfAssetId: z.string().min(1).optional(),
@@ -221,6 +231,7 @@ const PropertySurveySchema = z.object({
   selectedPage: z.number().int().min(1),
   widthPx: z.number().finite().positive(),
   heightPx: z.number().finite().positive(),
+  pdfRenderScale: z.number().finite().positive().optional(),
   croppedWidthPx: z.number().finite().positive().optional(),
   croppedHeightPx: z.number().finite().positive().optional(),
   underlayOffsetXFt: z.number().finite().optional(),
@@ -229,6 +240,7 @@ const PropertySurveySchema = z.object({
   underlayHeightFt: z.number().finite().positive().optional(),
   opacity: z.number().finite().min(0).max(1),
   visible: z.boolean(),
+  lastExtraction: ExtractionRunMetadataSchema.optional(),
 });
 
 const SitePhotoSchema = z.object({

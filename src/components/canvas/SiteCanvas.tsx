@@ -521,6 +521,12 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
 
   const rulerMidX = (site.calibration.p1.x + site.calibration.p2.x) / 2;
   const rulerMidY = (site.calibration.p1.y + site.calibration.p2.y) / 2;
+  const showSurveyUnderlay =
+    activeTab === 'site-review' && surveyComparisonMode !== 'extracted-base';
+  const isSurveyOverlayVisible =
+    showSurveyUnderlay &&
+    surveyComparisonMode === 'overlay' &&
+    Boolean(site.propertySurvey?.visible && surveyAssetUrl);
 
   return (
     <div className="canvas-shell" ref={viewport.containerRef}>
@@ -559,9 +565,7 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
           }
           surveyAssetUrl={surveyAssetUrl}
           surveyComparisonMode={surveyComparisonMode}
-          showSurveyUnderlay={
-            activeTab === 'site-review' && surveyComparisonMode !== 'extracted-base'
-          }
+          showSurveyUnderlay={showSurveyUnderlay}
         />
 
         {showSunMap && sunMapGrid && activeTab !== 'site-review' && (
@@ -580,6 +584,7 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
             slopeZones={site.slopeZones}
             interactive={siteFixturesInteractive}
             selectedSlopeZoneId={selectedSlopeZone?.id ?? null}
+            translucentOverlay={isSurveyOverlayVisible}
             onSelectSlopeZone={(id) => handleSelectSiteItem({ kind: 'slope-zone', id })}
           />
         )}
@@ -605,6 +610,7 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
             activeTab={activeTab}
             canvasTool={canvasTool}
             selectedSiteItem={selectedSiteItem}
+            translucentOverlay={isSurveyOverlayVisible}
             onSelectSiteItem={handleSelectSiteItem}
             onStartObstacleVertexDrag={startObstacleVertexDrag}
             onInsertObstacleVertex={onInsertObstacleVertex}

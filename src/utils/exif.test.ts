@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   compassHeadingToScreenHeading,
+  computeMedianGps,
   estimateFovFromFocalLength35mm,
   gpsToPropertyPosition,
+  isDefaultBlankCoordinates,
   parseSitePhotoExif,
   spreadOverlappingPinPosition,
 } from './exif';
@@ -262,5 +264,26 @@ describe('EXIF parsing and property coordinate mapping', () => {
     expect(Math.hypot(p2.x - 4, p2.y - 4)).toBeGreaterThanOrEqual(5.9);
     expect(p2.x).toBeGreaterThanOrEqual(4);
     expect(p2.y).toBeGreaterThanOrEqual(4);
+  });
+
+  it('detects blank default coordinates and computes outlier-resistant median EXIF GPS', () => {
+    expect(isDefaultBlankCoordinates(39.83, -98.58)).toBe(true);
+    expect(isDefaultBlankCoordinates(39.76, -75.51)).toBe(false);
+
+    expect(computeMedianGps([{ exifLatitude: undefined }])).toBeNull();
+    expect(
+      computeMedianGps([
+        { exifLatitude: 39.7592, exifLongitude: -75.5082 },
+        { exifLatitude: 39.7594, exifLongitude: -75.5081 },
+        { exifLatitude: 45.0, exifLongitude: -90.0 },
+      ]),
+    ).toEqual({ latitude: 39.7594, longitude: -75.5082 });
+
+    expect(
+      computeMedianGps([
+        { exifLatitude: 39.759, exifLongitude: -75.508 },
+        { exifLatitude: 39.76, exifLongitude: -75.509 },
+      ]),
+    ).toEqual({ latitude: 39.7595, longitude: -75.5085 });
   });
 });

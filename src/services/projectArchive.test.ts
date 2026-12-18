@@ -182,8 +182,16 @@ describe('.gardenbeaver ZIP Project Archive', () => {
         selectedPage: 1,
         widthPx: 1200,
         heightPx: 900,
+        pdfRenderScale: 2.5,
         opacity: 0.6,
         visible: true,
+        lastExtraction: {
+          provider: 'gemini',
+          model: 'gemini-3.5-flash-lite',
+          scaleSource: '1" = 30\' (PDF)',
+          scaleText: '1" = 30\'',
+          extractedAt: '2026-12-18T00:00:00.000Z',
+        },
       },
       sitePhotos: [
         {
@@ -231,6 +239,9 @@ describe('.gardenbeaver ZIP Project Archive', () => {
     expect(reloadedRecord).not.toBeNull();
     expect(reloadedRecord?.site.propertyName).toBe('904 Cedar Creek');
     expect(reloadedRecord?.site.obstacles[0]?.color).toBe('#33443B');
+    expect(reloadedRecord?.site.propertySurvey?.pdfRenderScale).toBe(2.5);
+    expect(reloadedRecord?.site.propertySurvey?.lastExtraction?.scaleSource).toBe('1" = 30\' (PDF)');
+    expect(reloadedRecord?.site.propertySurvey?.lastExtraction?.model).toBe('gemini-3.5-flash-lite');
     expect(reloadedRecord?.scenarios).toHaveLength(INITIAL_SCENARIOS.length);
     expect(reloadedRecord?.activeScenarioId).toBe(INITIAL_SCENARIOS[1]!.id);
     expect(reloadedRecord?.customSpecies).toHaveLength(1);

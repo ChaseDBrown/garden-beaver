@@ -166,6 +166,7 @@ describe('visionProviders adapter request and response formatting', () => {
         scaleText: '1" = 20\'',
         northAngleDegHint: 14,
         isCroppedSurvey: true,
+        hasGridOverlay: true,
       },
     });
     const gemBody = withSurvey.body as {
@@ -178,6 +179,7 @@ describe('visionProviders adapter request and response formatting', () => {
     const userText = contentParts[1]?.text ?? '';
     expect(systemText).toContain('normalized-1000');
     expect(systemText).toContain('cropped Property Survey');
+    expect(systemText).toContain('Coordinate Grid');
     expect(contentParts[0]?.inline_data).toBeDefined();
     expect(userText).toContain('2000 × 1500 px');
     expect(userText).toContain('1" = 20\'');
@@ -242,5 +244,134 @@ describe('visionProviders adapter request and response formatting', () => {
         ],
       }),
     ).toBe('{"lotWidthFt":75}');
+  });
+
+  it('formats decoupled analyze-photos requests with locked Site Base summary and placed photo pins', () => {
+    const analyzeReq = formatProviderExtractRequest({
+      provider: {
+        mode: 'byok',
+        byokProvider: 'gemini',
+        apiKey: 'gem-key',
+        model: 'gemini-3.5-flash-lite',
+      },
+      task: 'analyze-photos',
+      mediaResolution: 'MEDIA_RESOLUTION_HIGH',
+      sitePhotos: [
+        {
+          id: 'photo-1',
+          label: 'Front Yard',
+          title: 'Front Maple',
+          headingDeg: 45,
+          fovDeg: 60,
+          positionFt: { x: 22.5, y: 95 },
+          capturedNote: 'Looking NE',
+          mimeType: 'image/jpeg',
+          base64Data: 'RUZHSA==',
+        },
+      ],
+      siteContext: {
+        propertyName: '15 Brandywine Boulevard',
+        existingSiteSummary: {
+          lotBoundary: [
+            { x: 4, y: 4 },
+            { x: 64, y: 4 },
+            { x: 64, y: 154 },
+            { x: 4, y: 154 },
+          ],
+          lotWidthFt: 68,
+          lotHeightFt: 158,
+          northAngleDeg: 27,
+          obstacles: [
+            {
+              id: 'obs-house',
+              name: 'Main House',
+              kind: 'house',
+              heightFt: 24,
+              points: [
+                { x: 15, y: 69 },
+                { x: 56, y: 69 },
+                { x: 56, y: 104 },
+                { x: 15, y: 104 },
+              ],
+            },
+          ],
+          existingFeatures: [],
+          slopeZones: [],
+        },
+      },
+    });
+
+    const body = analyzeReq.body as {
+      system_instruction: { parts: Array<{ text?: string }> };
+      contents: Array<{ parts: Array<{ text?: string; inline_data?: unknown }> }>;
+    };
+    const systemText = body.system_instruction.parts[0]?.text ?? '';
+    const userText = body.contents[0]?.parts[1]?.text ?? '';
+
+    expect(systemText).toContain('LOCKED');
+    expect(systemText).toContain('heightUpdates');
+    expect(systemText).toContain('newExistingFeatures');
+    expect(body.contents[0]?.parts[0]?.inline_data).toBeDefined();
+    expect(userText).toContain('obs-house');
+    expect(userText).toContain('pin (22.5 ft, 95 ft)');
+    expect(userText).toContain('FOV 60°');
+
+    // Extraction prompt mentions dimension-line exclusion & curve polyline sampling
+    const extractReq = formatProviderExtractRequest({
+      provider: {
+        mode: 'byok',
+        byokProvider: 'gemini',
+        apiKey: 'gem-key',
+        model: 'gemini-3.6-flash',
+      },
+      task: 'extract',
+      surveyImage: {
+        id: 's1',
+        label: 'Survey',
+        mimeType: 'image/png',
+        base64Data: 'QUJD',
+      },
+      siteContext: { isCroppedSurvey: true, hasGridOverlay: true },
+    });
+    const extractSys =
+      (extractReq.body as { system_instruction: { parts: Array<{ text?: string }> } })
+        .system_instruction.parts[0]?.text ?? '';
+    expect(extractSys).toMatch(/measurement\/dimension lines/i);
+    expect(extractSys).toContain('6–12 polyline vertices');
+    expect(extractSys).toContain('WALL ON LINE±');
+    expect(extractSys).toContain('FENCE CLEAR');
+
+    // Refinement pass (task: 'refine') embeds draftExtractionJson and self-check instructions
+    const refineReq = formatProviderExtractRequest({
+      provider: {
+        mode: 'byok',
+        byokProvider: 'gemini',
+        apiKey: 'gem-key',
+        model: 'gemini-3.6-flash',
+      },
+      task: 'refine',
+      mediaResolution: 'MEDIA_RESOLUTION_HIGH',
+      surveyImage: {
+        id: 's1-verify',
+        label: 'Survey',
+        mimeType: 'image/png',
+        base64Data: 'QUJD',
+      },
+      siteContext: {
+        propertyName: '15 Brandywine Boulevard',
+        draftExtractionJson: '{"obstacles":[{"index":0,"name":"Driveway"}]}',
+      },
+    });
+    const refineBody = refineReq.body as {
+      system_instruction: { parts: Array<{ text?: string }> };
+      contents: Array<{ parts: Array<{ text?: string; inline_data?: unknown }> }>;
+    };
+    const refineSys = refineBody.system_instruction.parts[0]?.text ?? '';
+    const refineUser = refineBody.contents[0]?.parts[1]?.text ?? '';
+    expect(refineSys).toMatch(/visual quality-control refinement/i);
+    expect(refineSys).toContain('#0, #1, #2');
+    expect(refineSys).toContain('WALL ON LINE±');
+    expect(refineSys).toContain('FENCE CLEAR');
+    expect(refineUser).toContain('{"obstacles":[{"index":0,"name":"Driveway"}]}');
   });
 });
