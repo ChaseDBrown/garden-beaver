@@ -1,4 +1,5 @@
 import type { PlantSpecies, VerticalStratum } from '../types/domain';
+import { ZONE_7_STARTER_SPECIES } from './plantCatalogZone7';
 
 export const STRATUM_ORDER: Record<VerticalStratum, number> = {
   Groundcover: 1,
@@ -2912,6 +2913,7 @@ const ADDITIONAL_STARTER_SPECIES: readonly PlantSpecies[] = [
 export const STARTER_PLANT_CATALOG: readonly PlantSpecies[] = [
   ...BASE_STARTER_PLANT_CATALOG,
   ...ADDITIONAL_STARTER_SPECIES,
+  ...ZONE_7_STARTER_SPECIES,
 ];
 
 export function buildSpeciesMap(

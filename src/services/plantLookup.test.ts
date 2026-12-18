@@ -29,7 +29,7 @@ describe('plantLookup', () => {
     expect(fern.draft.code).toMatch(/^[A-Z]{3}$/);
     expect(fern.warning).toMatch(/offline/i);
 
-    const tree = await lookupPlantSpeciesSpecs('White Oak');
+    const tree = await lookupPlantSpeciesSpecs('Post Oak');
     expect(tree.source).toBe('offline-heuristic');
     expect(tree.draft.stratum).toBe('Tree');
     expect(tree.draft.matureWidthFt).toBeGreaterThanOrEqual(15);
