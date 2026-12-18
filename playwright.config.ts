@@ -26,6 +26,11 @@ function resolveChromiumExecutablePath(): string | undefined {
 }
 
 const executablePath = resolveChromiumExecutablePath();
+const launchEnv = Object.fromEntries(
+  Object.entries(process.env).filter(
+    (entry): entry is [string, string] => typeof entry[1] === 'string',
+  ),
+);
 
 export default defineConfig({
   testDir: './e2e',
@@ -39,7 +44,14 @@ export default defineConfig({
     headless: true,
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
-    launchOptions: executablePath ? { executablePath } : undefined,
+    launchOptions: {
+      ...(executablePath ? { executablePath } : {}),
+      env: {
+        ...launchEnv,
+        XDG_CONFIG_HOME: '/tmp/pw-config',
+        XDG_CACHE_HOME: '/tmp/pw-cache',
+      },
+    },
   },
   projects: [
     {
