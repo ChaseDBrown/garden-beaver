@@ -45,7 +45,7 @@ describe('SitePhotosLayer and Property Survey underlay', () => {
     const onRotatePointerDown = vi.fn();
     const onNudgeHeading = vi.fn();
 
-    const { container } = render(
+    const { container, rerender } = render(
       <svg viewBox="0 0 80 110">
         <SitePhotosLayer
           sitePhotos={INITIAL_SITE_BASE.sitePhotos}
@@ -64,6 +64,10 @@ describe('SitePhotosLayer and Property Survey underlay', () => {
 
     const rotateHandle = container.querySelector('[data-photo-rotate-handle="photo-2"]')!;
     expect(rotateHandle).toBeInTheDocument();
+    expect(rotateHandle).toHaveAttribute('fill-opacity', '0.16');
+    expect(rotateHandle).toHaveAttribute('stroke-opacity', '0.55');
+    expect(rotateHandle).not.toHaveAttribute('data-dragging');
+
     fireEvent.pointerDown(rotateHandle, { clientX: 150, clientY: 160, pointerId: 2 });
     expect(onRotatePointerDown).toHaveBeenCalledWith('photo-2', expect.any(Object));
     expect(onPinPointerDown).not.toHaveBeenCalled();
@@ -77,6 +81,25 @@ describe('SitePhotosLayer and Property Survey underlay', () => {
     fireEvent.keyDown(rotateHandle, { key: 'ArrowLeft' });
     expect(onNudgeHeading).toHaveBeenNthCalledWith(1, 'photo-2', 1);
     expect(onNudgeHeading).toHaveBeenNthCalledWith(2, 'photo-2', -1);
+
+    rerender(
+      <svg viewBox="0 0 80 110">
+        <SitePhotosLayer
+          sitePhotos={INITIAL_SITE_BASE.sitePhotos}
+          selectedPhotoId="photo-2"
+          rotatingPhotoId="photo-2"
+          onSelectPhoto={vi.fn()}
+          onPinPointerDown={onPinPointerDown}
+          onRotatePointerDown={onRotatePointerDown}
+          onNudgeHeading={onNudgeHeading}
+        />
+      </svg>,
+    );
+
+    const activeRotateHandle = container.querySelector('[data-photo-rotate-handle="photo-2"]')!;
+    expect(activeRotateHandle).toHaveAttribute('fill-opacity', '0.08');
+    expect(activeRotateHandle).toHaveAttribute('stroke-opacity', '0.35');
+    expect(activeRotateHandle).toHaveAttribute('data-dragging', 'true');
   });
 
   it('renders Property Survey underlay only when visible and enabled in Site Review', () => {
