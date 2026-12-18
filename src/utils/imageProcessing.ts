@@ -25,6 +25,25 @@ export interface DecodedImageSource {
   close: () => void;
 }
 
+export interface NormalizedBoundingBox {
+  xMin: number;
+  yMin: number;
+  xMax: number;
+  yMax: number;
+}
+
+export interface CropImageResult {
+  blob: Blob;
+  widthPx: number;
+  heightPx: number;
+  cropBoxPx: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  };
+}
+
 export interface FitImagesToPayloadBudgetInput {
   surveyBlob?: Blob | null;
   photoBlobs: ReadonlyArray<{ id: string; blob: Blob }>;
@@ -272,6 +291,101 @@ export async function resizeImageBlob(
       return blob;
     }
     return encoded;
+  } finally {
+    decoded.close();
+  }
+}
+
+/**
+ * Validates that a normalized 0..1000 bounding box meaningfully isolates a property lot
+ * without collapsing to noise (<5% area) or wrapping almost the entire sheet (>92% area).
+ */
+export function isUsableLotBoundingBox(
+  box: NormalizedBoundingBox | undefined,
+): box is NormalizedBoundingBox {
+  if (!box) return false;
+  const { xMin, yMin, xMax, yMax } = box;
+  if (
+    !Number.isFinite(xMin) ||
+    !Number.isFinite(yMin) ||
+    !Number.isFinite(xMax) ||
+    !Number.isFinite(yMax)
+  ) {
+    return false;
+  }
+  if (xMin < 0 || yMin < 0 || xMax > 1000 || yMax > 1000) {
+    return false;
+  }
+  const w = xMax - xMin;
+  const h = yMax - yMin;
+  if (w < 100 || h < 100) {
+    return false;
+  }
+  const areaFrac = (w * h) / 1_000_000;
+  return areaFrac >= 0.05 && areaFrac <= 0.92;
+}
+
+/**
+ * Crops a raster Property Survey Blob to a normalized 0..1000 bounding box expanded by
+ * `marginFraction` so perimeter dimension labels stay legible.
+ */
+export async function cropImageBlob(
+  blob: Blob,
+  box: NormalizedBoundingBox,
+  marginFraction = 0.07,
+): Promise<CropImageResult | null> {
+  if (typeof document === 'undefined' || !isUsableLotBoundingBox(box)) {
+    return null;
+  }
+
+  const decoded = await decodeImageRaw(blob, false);
+  if (!decoded) {
+    return null;
+  }
+
+  try {
+    const rawXMin = (box.xMin / 1000) * decoded.width;
+    const rawYMin = (box.yMin / 1000) * decoded.height;
+    const rawXMax = (box.xMax / 1000) * decoded.width;
+    const rawYMax = (box.yMax / 1000) * decoded.height;
+    const marginPx = marginFraction * Math.max(rawXMax - rawXMin, rawYMax - rawYMin);
+
+    const sx = Math.max(0, Math.floor(rawXMin - marginPx));
+    const sy = Math.max(0, Math.floor(rawYMin - marginPx));
+    const ex = Math.min(decoded.width, Math.ceil(rawXMax + marginPx));
+    const ey = Math.min(decoded.height, Math.ceil(rawYMax + marginPx));
+    const cropW = ex - sx;
+    const cropH = ey - sy;
+
+    if (cropW < 16 || cropH < 16) {
+      return null;
+    }
+
+    const canvas = document.createElement('canvas');
+    canvas.width = cropW;
+    canvas.height = cropH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      return null;
+    }
+
+    ctx.drawImage(decoded.source, sx, sy, cropW, cropH, 0, 0, cropW, cropH);
+    const outMime = resolveWritableMimeType(blob.type);
+    const encoded = await canvasToBlob(
+      canvas,
+      outMime,
+      outMime === 'image/jpeg' ? 0.92 : undefined,
+    );
+    if (!encoded) {
+      return null;
+    }
+
+    return {
+      blob: encoded,
+      widthPx: cropW,
+      heightPx: cropH,
+      cropBoxPx: { x: sx, y: sy, width: cropW, height: cropH },
+    };
   } finally {
     decoded.close();
   }

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   estimateBase64Bytes,
   fitImagesToPayloadBudget,
+  isUsableLotBoundingBox,
   normalizeImageOrientation,
 } from './imageProcessing';
 
@@ -84,5 +85,13 @@ describe('imageProcessing orientation and payload budget helpers', () => {
     expect(overflowResult.exceedsHardLimit).toBe(true);
     expect(estimateBase64Bytes(3)).toBe(4);
     expect(estimateBase64Bytes(6)).toBe(8);
+  });
+
+  it('validates normalized lot bounding boxes against degenerate and full-sheet areas', () => {
+    expect(isUsableLotBoundingBox({ xMin: 350, yMin: 120, xMax: 850, yMax: 780 })).toBe(true);
+    expect(isUsableLotBoundingBox({ xMin: 100, yMin: 100, xMax: 150, yMax: 150 })).toBe(false); // too small (<5%)
+    expect(isUsableLotBoundingBox({ xMin: 10, yMin: 10, xMax: 990, yMax: 990 })).toBe(false); // almost whole sheet (>92%)
+    expect(isUsableLotBoundingBox({ xMin: 800, yMin: 100, xMax: 200, yMax: 700 })).toBe(false); // inverted
+    expect(isUsableLotBoundingBox(undefined)).toBe(false);
   });
 });

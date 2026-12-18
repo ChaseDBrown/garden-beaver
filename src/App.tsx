@@ -169,7 +169,7 @@ export function App(): React.ReactElement {
     }
     return computeSiteBounds(site.lotWidthFt, site.lotHeightFt, site.lotBoundary);
   }, [activeTab, site.lotBoundary, site.lotHeightFt, site.lotWidthFt, surveyComparisonMode]);
-  const viewport = useCanvasViewport(bounds);
+  const viewport = useCanvasViewport(bounds, activeTab === 'site-review' ? 380 : 0);
   const assetRegistry = useAssetUrls(site);
   const pendingFitRef = useRef(false);
 
@@ -489,7 +489,12 @@ export function App(): React.ReactElement {
     selectedPhotoIndex >= 0 ? site.sitePhotos[selectedPhotoIndex] : undefined;
 
   const surveyAssetUrl = site.propertySurvey
-    ? assetRegistry.urls[site.propertySurvey.assetId]
+    ? activeTab === 'site-review' &&
+      surveyComparisonMode === 'overlay' &&
+      site.propertySurvey.croppedAssetId &&
+      assetRegistry.urls[site.propertySurvey.croppedAssetId]
+      ? assetRegistry.urls[site.propertySurvey.croppedAssetId]
+      : assetRegistry.urls[site.propertySurvey.assetId]
     : undefined;
 
   const selectedPhotoUrl = selectedPhoto?.assetId

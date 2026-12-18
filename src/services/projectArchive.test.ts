@@ -404,4 +404,60 @@ describe('.gardenbeaver ZIP Project Archive', () => {
     expect(imported.record.site.sitePhotos[0]?.manualPosition).toBe(true);
     expect(imported.record.site.sitePhotos[0]?.exifClamped).toBe(true);
   });
+
+  it('round-trips cropped PropertySurvey underlay offsets and croppedAssetId', async () => {
+    const dbName = makeTestDbName('survey-crop');
+    const cropBlob = new Blob([new Uint8Array([1, 2, 3, 4])], { type: 'image/png' });
+    const fullBlob = new Blob([new Uint8Array([5, 6, 7, 8])], { type: 'image/png' });
+
+    const bytes = await exportProjectArchiveBytes(
+      {
+        site: {
+          ...INITIAL_SITE_BASE,
+          propertySurvey: {
+            assetId: 'survey-full',
+            croppedAssetId: 'survey-crop',
+            fileName: 'plat.png',
+            mimeType: 'image/png',
+            sourceType: 'image',
+            pageCount: 1,
+            selectedPage: 1,
+            widthPx: 2400,
+            heightPx: 1800,
+            croppedWidthPx: 1000,
+            croppedHeightPx: 1200,
+            underlayOffsetXFt: -5.5,
+            underlayOffsetYFt: -4.2,
+            underlayWidthFt: 90,
+            underlayHeightFt: 108,
+            opacity: 0.7,
+            visible: true,
+          },
+        },
+        scenarios: INITIAL_SCENARIOS,
+        activeScenarioId: INITIAL_SCENARIOS[0]!.id,
+        customSpecies: [],
+        settings: {
+          units: 'imperial',
+          activeTab: 'site-review',
+          siteReviewComplete: false,
+          snapToGrid: true,
+          gridStepFt: 1,
+        },
+      },
+      {
+        dbName,
+        assetBlobs: {
+          'survey-full': fullBlob,
+          'survey-crop': cropBlob,
+        },
+      },
+    );
+
+    const imported = await importProjectArchiveBytes(bytes, { dbName });
+    expect(imported.record.site.propertySurvey?.croppedAssetId).toBe('survey-crop');
+    expect(imported.record.site.propertySurvey?.underlayOffsetXFt).toBe(-5.5);
+    expect(imported.record.site.propertySurvey?.underlayWidthFt).toBe(90);
+    expect(imported.importedAssetIds).toContain('survey-crop');
+  });
 });

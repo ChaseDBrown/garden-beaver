@@ -213,6 +213,7 @@ const SlopeZoneSchema = z.object({
 const PropertySurveySchema = z.object({
   assetId: z.string().min(1),
   pdfAssetId: z.string().min(1).optional(),
+  croppedAssetId: z.string().min(1).optional(),
   fileName: z.string(),
   mimeType: z.string(),
   sourceType: z.enum(['image', 'pdf']),
@@ -220,6 +221,12 @@ const PropertySurveySchema = z.object({
   selectedPage: z.number().int().min(1),
   widthPx: z.number().finite().positive(),
   heightPx: z.number().finite().positive(),
+  croppedWidthPx: z.number().finite().positive().optional(),
+  croppedHeightPx: z.number().finite().positive().optional(),
+  underlayOffsetXFt: z.number().finite().optional(),
+  underlayOffsetYFt: z.number().finite().optional(),
+  underlayWidthFt: z.number().finite().positive().optional(),
+  underlayHeightFt: z.number().finite().positive().optional(),
   opacity: z.number().finite().min(0).max(1),
   visible: z.boolean(),
 });

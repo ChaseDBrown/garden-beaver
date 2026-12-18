@@ -5,9 +5,11 @@ import {
   getDefaultVisionSettings,
   loadVisionSettings,
   parseVisionExtractionResponse,
+  reoriginExtractionToLot,
   resolveExtractionCoordinates,
   runVisionExtraction,
   saveVisionSettings,
+  stripExtraneousExtractedItems,
   testVisionProvider,
   VISION_SETTINGS_STORAGE_KEY,
 } from './visionExtraction';
@@ -411,5 +413,246 @@ describe('visionExtraction schema validation and recovery', () => {
       expect(outcome.errorCode).toBe('PAYLOAD_TOO_LARGE');
       expect(outcome.message).toMatch(/25 MB/i);
     }
+  });
+
+  it('strips sheet clutter and outside-lot items while keeping boundary-adjacent fences, and re-origins lot to (4, 4)', () => {
+    const { data: stripped, strippedNames } = stripExtraneousExtractedItems({
+      lotBoundary: [
+        { x: 120, y: 80 },
+        { x: 200, y: 80 },
+        { x: 200, y: 180 },
+        { x: 120, y: 180 },
+      ],
+      obstacles: [
+        {
+          name: 'Main House',
+          kind: 'house',
+          points: [
+            { x: 140, y: 100 },
+            { x: 180, y: 100 },
+            { x: 180, y: 140 },
+            { x: 140, y: 140 },
+          ],
+          heightFt: 24,
+        },
+        {
+          name: 'Boundary Fence',
+          kind: 'fence',
+          points: [
+            { x: 118, y: 80 },
+            { x: 119, y: 80 },
+            { x: 119, y: 180 },
+          ],
+          heightFt: 6,
+        },
+        {
+          // glossary-ok
+          name: 'Compass Rose Graphic',
+          kind: 'fence',
+          points: [
+            { x: 130, y: 90 },
+            { x: 135, y: 90 },
+            { x: 135, y: 95 },
+          ],
+          heightFt: 0,
+        },
+        {
+          name: 'Neighbor House',
+          kind: 'house',
+          points: [
+            { x: 10, y: 10 },
+            { x: 40, y: 10 },
+            { x: 40, y: 40 },
+          ],
+          heightFt: 20,
+        },
+      ],
+      existingFeatures: [
+        {
+          name: 'Front Oak',
+          kind: 'tree',
+          stratum: 'Tree',
+          center: { x: 150, y: 160 },
+          canopyRadiusFt: 12,
+          trunkRadiusFt: 1,
+          heightFt: 30,
+          transmission: 'Dappled',
+        },
+        {
+          name: 'Street Median Tree',
+          kind: 'tree',
+          stratum: 'Tree',
+          center: { x: 150, y: 220 },
+          canopyRadiusFt: 10,
+          trunkRadiusFt: 1,
+          heightFt: 25,
+          transmission: 'Dappled',
+        },
+      ],
+      strippedClutter: ['Utility Easement'],
+    });
+
+    expect(stripped.obstacles?.map((o) => o.name)).toEqual(['Main House', 'Boundary Fence']);
+    expect(stripped.existingFeatures?.map((f) => f.name)).toEqual(['Front Oak']);
+    expect(strippedNames).toHaveLength(3);
+    expect(stripped.strippedClutter).toContain('Utility Easement');
+
+    const { data: reorigined, shiftXFt, shiftYFt } = reoriginExtractionToLot(stripped, 4);
+    expect(shiftXFt).toBe(116);
+    expect(shiftYFt).toBe(76);
+    expect(reorigined.lotBoundary?.[0]).toEqual({ x: 4, y: 4 });
+    expect(reorigined.lotWidthFt).toBe(88);
+    expect(reorigined.lotHeightFt).toBe(108);
+    expect(reorigined.obstacles?.[0]?.points[0]).toEqual({ x: 24, y: 24 });
+  });
+
+  it('runs two-pass locate-then-crop extraction and falls back to full sheet when Pass 1 cannot isolate the lot', async () => {
+    const surveyBlob = new Blob([new Uint8Array([1, 2, 3, 4])], { type: 'image/png' });
+    const croppedBlob = new Blob([new Uint8Array([5, 6])], { type: 'image/png' });
+    const cropImpl = vi.fn(async () => ({
+      blob: croppedBlob,
+      widthPx: 1000,
+      heightPx: 1000,
+      cropBoxPx: { x: 400, y: 100, width: 1000, height: 1000 },
+    }));
+
+    const twoPassFetch = vi.fn(async (_url: string | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { task?: string; mediaResolution?: string };
+      if (body.task === 'locate-lot') {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            rawText: JSON.stringify({
+              propertyName: '305 Pine St',
+              northAngleDeg: 22,
+              scaleText: '1" = 20\'',
+              lotBoundingBox: { xMin: 400, yMin: 100, xMax: 900, yMax: 700 },
+              strippedClutter: ['Title Block'],
+            }),
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      expect(body.mediaResolution).toBe('MEDIA_RESOLUTION_HIGH');
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          rawText: JSON.stringify({
+            coordinateSpace: 'normalized-1000',
+            lotWidthFt: 80,
+            lotHeightFt: 100,
+            northAngleDeg: 0,
+            calibration: {
+              p1: { x: 100, y: 900 },
+              p2: { x: 900, y: 900 },
+              knownDistanceFt: 80,
+            },
+            lotBoundary: [
+              { x: 100, y: 100 },
+              { x: 900, y: 100 },
+              { x: 900, y: 900 },
+              { x: 100, y: 900 },
+            ],
+            obstacles: [
+              {
+                name: 'House',
+                kind: 'house',
+                points: [
+                  { x: 300, y: 300 },
+                  { x: 700, y: 300 },
+                  { x: 700, y: 600 },
+                  { x: 300, y: 600 },
+                ],
+                heightFt: 24,
+              },
+            ],
+            existingFeatures: [],
+            slopeZones: [],
+            strippedClutter: [],
+          }),
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    });
+
+    const geminiSettings = {
+      ...getDefaultVisionSettings(),
+      mode: 'byok' as const,
+      byokProvider: 'gemini' as const,
+      byokApiKeys: { gemini: 'gem-key', openai: '', anthropic: '' },
+    };
+
+    const twoPassRes = await runVisionExtraction({
+      settings: geminiSettings,
+      site: {
+        ...INITIAL_SITE_BASE,
+        propertySurvey: {
+          assetId: 's1',
+          fileName: 'plat.png',
+          mimeType: 'image/png',
+          sourceType: 'image',
+          pageCount: 1,
+          selectedPage: 1,
+          widthPx: 2000,
+          heightPx: 1600,
+          opacity: 0.7,
+          visible: true,
+        },
+      },
+      surveyBlob,
+      cropImpl,
+      fetchImpl: twoPassFetch as unknown as typeof fetch,
+    });
+
+    expect(twoPassFetch).toHaveBeenCalledTimes(2);
+    expect(cropImpl).toHaveBeenCalledTimes(1);
+    expect(twoPassRes.status).toBe('ok');
+    if (twoPassRes.status === 'ok') {
+      expect(twoPassRes.data.propertyName).toBe('305 Pine St');
+      expect(twoPassRes.data.northAngleDeg).toBe(22);
+      expect(twoPassRes.data.lotBoundary[0]).toEqual({ x: 4, y: 4 });
+      expect(twoPassRes.data.lotWidthFt).toBe(88);
+      expect(twoPassRes.underlayUpdate?.croppedBlob).toBe(croppedBlob);
+      expect(twoPassRes.underlayUpdate?.underlayOffsetXFt).toBe(-6);
+      expect(twoPassRes.underlayUpdate?.underlayWidthFt).toBe(100);
+    }
+
+    // Fallback to full sheet when Pass 1 fails
+    const fallbackFetch = vi.fn(async (_url: string | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { task?: string };
+      if (body.task === 'locate-lot') {
+        return new Response('Server error', { status: 500 });
+      }
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          rawText: JSON.stringify({
+            lotWidthFt: 80,
+            lotHeightFt: 100,
+            northAngleDeg: 0,
+            lotBoundary: [
+              { x: 4, y: 4 },
+              { x: 76, y: 4 },
+              { x: 76, y: 96 },
+              { x: 4, y: 96 },
+            ],
+            obstacles: [],
+            existingFeatures: [],
+            slopeZones: [],
+          }),
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    });
+
+    const fallbackRes = await runVisionExtraction({
+      settings: geminiSettings,
+      site: INITIAL_SITE_BASE,
+      surveyBlob,
+      cropImpl,
+      fetchImpl: fallbackFetch as unknown as typeof fetch,
+    });
+    expect(fallbackRes.status).toBe('ok');
+    expect(fallbackRes.warnings.some((w) => /Auto-crop/i.test(w))).toBe(true);
   });
 });

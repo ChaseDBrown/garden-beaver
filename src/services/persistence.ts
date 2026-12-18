@@ -214,6 +214,9 @@ export function collectReferencedAssetIds(site: SiteBase): Set<string> {
   if (site.propertySurvey?.pdfAssetId) {
     ids.add(site.propertySurvey.pdfAssetId);
   }
+  if (site.propertySurvey?.croppedAssetId) {
+    ids.add(site.propertySurvey.croppedAssetId);
+  }
   for (const photo of site.sitePhotos) {
     if (photo.assetId) {
       ids.add(photo.assetId);

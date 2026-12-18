@@ -122,6 +122,7 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
 }) => {
   const surveyInputId = useId();
   const photoInputId = useId();
+  const autoCropId = useId();
   const pageSelectId = useId();
   const opacitySliderId = useId();
   const underlayToggleId = useId();
@@ -143,6 +144,7 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
     details?: string;
   } | null>(null);
   const [isExtracting, setIsExtracting] = useState(false);
+  const [autoCropSurvey, setAutoCropSurvey] = useState(true);
   const [isSelectingPhotos, setIsSelectingPhotos] = useState(false);
   const [checkedPhotoIds, setCheckedPhotoIds] = useState<Set<string>>(() => new Set());
   const [confirmBatchDelete, setConfirmBatchDelete] = useState(false);
@@ -222,6 +224,13 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
         selectedPage: rendered.pageNumber,
         widthPx: rendered.widthPx,
         heightPx: rendered.heightPx,
+        croppedAssetId: undefined,
+        croppedWidthPx: undefined,
+        croppedHeightPx: undefined,
+        underlayOffsetXFt: undefined,
+        underlayOffsetYFt: undefined,
+        underlayWidthFt: undefined,
+        underlayHeightFt: undefined,
       });
     } catch (err) {
       setErrorMessage(
@@ -352,11 +361,40 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
         site,
         surveyBlob,
         photoBlobs,
+        autoCropSurvey,
+        onProgress: setBusyMessage,
       });
 
       if (outcome.status === 'error') {
         setErrorMessage(outcome.message);
         return;
+      }
+
+      if (survey && outcome.underlayUpdate) {
+        const uu = outcome.underlayUpdate;
+        if (uu.croppedBlob) {
+          const croppedAssetId = makeAssetId('survey-crop');
+          await onRegisterAssetBlob(croppedAssetId, uu.croppedBlob);
+          onUpdateSurvey({
+            croppedAssetId,
+            croppedWidthPx: uu.croppedWidthPx,
+            croppedHeightPx: uu.croppedHeightPx,
+            underlayOffsetXFt: uu.underlayOffsetXFt,
+            underlayOffsetYFt: uu.underlayOffsetYFt,
+            underlayWidthFt: uu.underlayWidthFt,
+            underlayHeightFt: uu.underlayHeightFt,
+          });
+        } else if (uu.clearCrop) {
+          onUpdateSurvey({
+            croppedAssetId: undefined,
+            croppedWidthPx: undefined,
+            croppedHeightPx: undefined,
+            underlayOffsetXFt: uu.underlayOffsetXFt,
+            underlayOffsetYFt: uu.underlayOffsetYFt,
+            underlayWidthFt: uu.underlayWidthFt,
+            underlayHeightFt: uu.underlayHeightFt,
+          });
+        }
       }
 
       onApplyExtraction?.(outcome.data);
@@ -583,6 +621,18 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
           )}
           <span>{isExtracting ? 'Extracting Site Base…' : 'Extract from Survey & Photos'}</span>
         </button>
+
+        {survey && (
+          <label htmlFor={autoCropId} className="checkbox-label">
+            <input
+              id={autoCropId}
+              type="checkbox"
+              checked={autoCropSurvey}
+              onChange={(e) => setAutoCropSurvey(e.target.checked)}
+            />
+            <span>Auto-crop to property lot</span>
+          </label>
+        )}
 
         {extractionSummary && (
           <div

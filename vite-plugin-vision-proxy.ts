@@ -324,8 +324,16 @@ export function createVisionProxyMiddleware(
             query: body.query,
           } satisfies VisionPlantLookupRequestPayload);
         } else {
+          const task =
+            body.task === 'locate-lot' || body.task === 'extract' ? body.task : undefined;
+          const mediaResolution =
+            body.mediaResolution === 'MEDIA_RESOLUTION_HIGH'
+              ? body.mediaResolution
+              : undefined;
           upstream = formatProviderExtractRequest({
             provider,
+            task,
+            mediaResolution,
             surveyImage: body.surveyImage as VisionExtractionRequestPayload['surveyImage'],
             sitePhotos: body.sitePhotos as VisionExtractionRequestPayload['sitePhotos'],
             siteContext: body.siteContext as VisionExtractionRequestPayload['siteContext'],
