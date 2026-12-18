@@ -1,6 +1,13 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { distance, snapPoint } from '../../engine/geometry';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  distance,
+  pointInBed,
+  pointInPolygon,
+  polygonLabelAnchor,
+  snapPoint,
+} from '../../engine/geometry';
 import { sunHoursToRgba } from '../../engine/solarEngine';
+import { normalizeDegrees } from '../../utils/exif';
 import type { CanvasViewportController } from '../../hooks/useCanvasViewport';
 import type {
   CanvasTool,
@@ -27,7 +34,7 @@ import { FixturesLayer } from './FixturesLayer';
 import { GridAndSurveyLayer } from './GridAndSurveyLayer';
 import { type CanopyViewMode, PlacementsLayer } from './PlacementsLayer';
 import { SitePhotosLayer } from './SitePhotosLayer';
-import { SlopeZoneHandlesLayer, SlopeZonesLayer } from './SlopeZonesLayer';
+import { SlopeZoneHandlesLayer, SlopeZonesCuesLayer, SlopeZonesLayer } from './SlopeZonesLayer';
 import { SunMapLayer } from './SunMapLayer';
 
 export interface SiteCanvasProps {
@@ -56,6 +63,8 @@ export interface SiteCanvasProps {
   onInsertObstacleVertex?: (obstacleId: string, afterIndex: number, pt: Point) => void;
   onDeleteObstacleVertex?: (obstacleId: string, index: number) => void;
   onMoveExistingFeature?: (featureId: string, pt: Point) => void;
+  onUpdateObstacleLabelOffset?: (obstacleId: string, offset: Point) => void;
+  onUpdateExistingFeatureLabelOffset?: (featureId: string, offset: Point) => void;
   onAddExistingFeatureAt?: (pt: Point) => void;
   onMoveSlopeZoneVertex?: (zoneId: string, index: number, pt: Point) => void;
   onInsertSlopeZoneVertex?: (zoneId: string, afterIndex: number, pt: Point) => void;
@@ -70,6 +79,9 @@ export interface SiteCanvasProps {
   sunTimeframe?: SunTimeframe;
   sunMapOpacity?: number;
   showSlopeZones?: boolean;
+  showPlantLabels?: boolean;
+  showStructureLabels?: boolean;
+  showAreaLabels?: boolean;
   brushRadiusFt?: number;
   brushHours?: number;
   onPaintSunBrush?: (pt: Point) => void;
@@ -104,12 +116,15 @@ export interface SiteCanvasProps {
 type DragState =
   | { type: 'pan'; lastClientX: number; lastClientY: number }
   | { type: 'photo-pin'; photoId: string }
+  | { type: 'photo-rotate'; photoId: string }
   | { type: 'plant-placement'; placementId: string }
   | { type: 'calibration-point'; which: 'p1' | 'p2' }
   | { type: 'lot-vertex'; index: number }
   | { type: 'obs-vertex'; obstacleId: string; index: number }
   | { type: 'slope-vertex'; zoneId: string; index: number }
   | { type: 'existing-feature'; featureId: string }
+  | { type: 'obs-label'; obstacleId: string; startWorld: Point; startOffset: Point }
+  | { type: 'feature-label'; featureId: string; startWorld: Point; startOffset: Point }
   | {
       type: 'bed-vertex';
       bedId: string;
@@ -151,6 +166,8 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
   onInsertObstacleVertex,
   onDeleteObstacleVertex,
   onMoveExistingFeature,
+  onUpdateObstacleLabelOffset,
+  onUpdateExistingFeatureLabelOffset,
   onAddExistingFeatureAt,
   onMoveSlopeZoneVertex,
   onInsertSlopeZoneVertex,
@@ -165,6 +182,9 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
   sunTimeframe = 'growing-season',
   sunMapOpacity = 0.62,
   showSlopeZones = true,
+  showPlantLabels = false,
+  showStructureLabels = false,
+  showAreaLabels = false,
   brushRadiusFt = 6,
   brushHours = 6,
   onPaintSunBrush,
@@ -193,6 +213,7 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [drag, setDrag] = useState<DragState | null>(null);
   const [hoverWorld, setHoverWorld] = useState<Point | null>(null);
+  const [rawHoverWorld, setRawHoverWorld] = useState<Point | null>(null);
   const [isPaintingBrush, setIsPaintingBrush] = useState(false);
   const [brushCursorWorld, setBrushCursorWorld] = useState<Point | null>(null);
   const [hoveredPlacement, setHoveredPlacement] = useState<{
@@ -350,6 +371,21 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
     onSelectPhoto?.(photoId);
   };
 
+  const handleRotatePhotoPointerDown = (photoId: string, e: React.PointerEvent<SVGElement>) => {
+    if (canvasTool === 'pan' || e.button === 1 || e.shiftKey) return;
+    e.stopPropagation();
+    svgRef.current?.setPointerCapture?.(e.pointerId);
+    setDrag({ type: 'photo-rotate', photoId });
+  };
+
+  const handleNudgePhotoHeading = (photoId: string, deltaDeg: number) => {
+    if (!onUpdatePhoto) return;
+    const photo = site.sitePhotos.find((p) => p.id === photoId);
+    if (!photo) return;
+    const nextHeading = Math.round(normalizeDegrees(photo.headingDeg + deltaDeg)) % 360;
+    onUpdatePhoto(photoId, { headingDeg: nextHeading });
+  };
+
   const handleSelectSiteItem = (item: SelectedSiteItem | null) => {
     if (item) {
       onSelectPhoto?.(null);
@@ -370,6 +406,7 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
     const rawWorld = viewport.clientToWorldPoint(e.clientX, e.clientY);
     const snapped = snapPoint(rawWorld, snapToGrid, effectiveSnapStepFt);
     setHoverWorld(snapped);
+    setRawHoverWorld(drag || isPaintingBrush ? null : rawWorld);
     onCursorMove(snapped);
 
     if (activeTab === 'sun-beds' && canvasTool === 'sun-brush') {
@@ -391,6 +428,16 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
         manualPosition: true,
         exifClamped: false,
       });
+    } else if (drag?.type === 'photo-rotate' && onUpdatePhoto) {
+      const photo = site.sitePhotos.find((p) => p.id === drag.photoId);
+      if (photo) {
+        const dx = rawWorld.x - photo.position.x;
+        const dy = rawWorld.y - photo.position.y;
+        if (Math.hypot(dx, dy) > 0.01) {
+          const deg = Math.round(normalizeDegrees((Math.atan2(dx, -dy) * 180) / Math.PI)) % 360;
+          onUpdatePhoto(drag.photoId, { headingDeg: deg });
+        }
+      }
     } else if (drag?.type === 'plant-placement' && onMovePlacement) {
       const plantPt = snapPoint(rawWorld, snapToGrid, fineSnapStepFt);
       onMovePlacement(drag.placementId, plantPt);
@@ -408,6 +455,37 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
     } else if (drag?.type === 'existing-feature') {
       const featPt = snapPoint(rawWorld, snapToGrid, fineSnapStepFt);
       onMoveExistingFeature?.(drag.featureId, clampToLot(featPt));
+    } else if (drag?.type === 'obs-label' && onUpdateObstacleLabelOffset) {
+      const obs = site.obstacles.find((o) => o.id === drag.obstacleId);
+      if (obs) {
+        const anchor = polygonLabelAnchor(obs.points);
+        const candidate = {
+          x: anchor.x + drag.startOffset.x + (rawWorld.x - drag.startWorld.x),
+          y: anchor.y + drag.startOffset.y + (rawWorld.y - drag.startWorld.y),
+        };
+        const clamped = clampToLot(candidate);
+        onUpdateObstacleLabelOffset(drag.obstacleId, {
+          x: Math.round((clamped.x - anchor.x) * 10) / 10,
+          y: Math.round((clamped.y - anchor.y) * 10) / 10,
+        });
+      }
+    } else if (drag?.type === 'feature-label' && onUpdateExistingFeatureLabelOffset) {
+      const feat = site.existingFeatures.find((f) => f.id === drag.featureId);
+      if (feat) {
+        const anchor = {
+          x: feat.center.x,
+          y: feat.center.y + feat.canopyRadiusFt + 1.65,
+        };
+        const candidate = {
+          x: anchor.x + drag.startOffset.x + (rawWorld.x - drag.startWorld.x),
+          y: anchor.y + drag.startOffset.y + (rawWorld.y - drag.startWorld.y),
+        };
+        const clamped = clampToLot(candidate);
+        onUpdateExistingFeatureLabelOffset(drag.featureId, {
+          x: Math.round((clamped.x - anchor.x) * 10) / 10,
+          y: Math.round((clamped.y - anchor.y) * 10) / 10,
+        });
+      }
     } else if (drag?.type === 'bed-vertex') {
       const moved =
         drag.moved ||
@@ -444,6 +522,7 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
   const handlePointerLeave = () => {
     if (!drag && !isPaintingBrush) {
       setHoverWorld(null);
+      setRawHoverWorld(null);
       onCursorMove(null);
       setBrushCursorWorld(null);
       setHoveredPlacement(null);
@@ -487,6 +566,37 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
     setDrag({ type: 'existing-feature', featureId });
   };
 
+  const startObstacleLabelDrag = (obstacleId: string, e: React.PointerEvent<SVGElement>) => {
+    if (canvasTool === 'pan' || e.button === 1 || e.shiftKey) return;
+    const obs = site.obstacles.find((o) => o.id === obstacleId);
+    if (!obs) return;
+    e.stopPropagation();
+    svgRef.current?.setPointerCapture?.(e.pointerId);
+    setDrag({
+      type: 'obs-label',
+      obstacleId,
+      startWorld: viewport.clientToWorldPoint(e.clientX, e.clientY),
+      startOffset: obs.labelOffset ?? { x: 0, y: 0 },
+    });
+  };
+
+  const startExistingFeatureLabelDrag = (
+    featureId: string,
+    e: React.PointerEvent<SVGElement>,
+  ) => {
+    if (canvasTool === 'pan' || e.button === 1 || e.shiftKey) return;
+    const feat = site.existingFeatures.find((f) => f.id === featureId);
+    if (!feat) return;
+    e.stopPropagation();
+    svgRef.current?.setPointerCapture?.(e.pointerId);
+    setDrag({
+      type: 'feature-label',
+      featureId,
+      startWorld: viewport.clientToWorldPoint(e.clientX, e.clientY),
+      startOffset: feat.labelOffset ?? { x: 0, y: 0 },
+    });
+  };
+
   const startLotVertexDrag = (index: number, e: React.PointerEvent) => {
     svgRef.current?.setPointerCapture?.(e.pointerId);
     setDrag({ type: 'lot-vertex', index });
@@ -527,6 +637,81 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
     showSurveyUnderlay &&
     surveyComparisonMode === 'overlay' &&
     Boolean(site.propertySurvey?.visible && surveyAssetUrl);
+  const renderSlopeZones =
+    showSlopeZones && (activeTab !== 'site-review' || surveyComparisonMode !== 'original-survey');
+
+  const hoveredEntity = useMemo(() => {
+    if (drag || isPaintingBrush) return null;
+    if (activeTab === 'planting' && hoveredPlacement?.id) {
+      return { kind: 'placement' as const, id: hoveredPlacement.id };
+    }
+    if (!rawHoverWorld) return null;
+    const pt = rawHoverWorld;
+
+    if (activeTab !== 'site-review') {
+      for (let i = activeScenario.plantPlacements.length - 1; i >= 0; i--) {
+        const pl = activeScenario.plantPlacements[i]!;
+        const sp = speciesMap.get(pl.speciesId);
+        if (!sp) continue;
+        const r =
+          canopyViewMode === 'year-1'
+            ? Math.max(0.32, sp.yearOneWidthFt / 2)
+            : Math.max(0.45, sp.matureWidthFt / 2);
+        if (distance(pt, pl) <= r) {
+          return { kind: 'placement' as const, id: pl.id };
+        }
+      }
+    }
+
+    const fixturesVisible = activeTab !== 'site-review' || surveyComparisonMode !== 'original-survey';
+    if (fixturesVisible) {
+      for (let i = site.existingFeatures.length - 1; i >= 0; i--) {
+        const feat = site.existingFeatures[i]!;
+        if (distance(pt, feat.center) <= feat.canopyRadiusFt) {
+          return { kind: 'existing' as const, id: feat.id };
+        }
+      }
+      for (let i = site.obstacles.length - 1; i >= 0; i--) {
+        const obs = site.obstacles[i]!;
+        if (obs.kind !== 'fence' && pointInPolygon(pt, obs.points)) {
+          return { kind: 'obstacle' as const, id: obs.id };
+        }
+      }
+    }
+
+    for (let i = activeScenario.gardenBeds.length - 1; i >= 0; i--) {
+      const bed = activeScenario.gardenBeds[i]!;
+      if (pointInBed(pt, bed)) {
+        return { kind: 'bed' as const, id: bed.id };
+      }
+    }
+
+    if (renderSlopeZones) {
+      for (let i = site.slopeZones.length - 1; i >= 0; i--) {
+        const zone = site.slopeZones[i]!;
+        if (zone.points.length >= 3 && pointInPolygon(pt, zone.points)) {
+          return { kind: 'slope-zone' as const, id: zone.id };
+        }
+      }
+    }
+
+    return null;
+  }, [
+    activeScenario.gardenBeds,
+    activeScenario.plantPlacements,
+    activeTab,
+    canopyViewMode,
+    drag,
+    hoveredPlacement?.id,
+    isPaintingBrush,
+    rawHoverWorld,
+    renderSlopeZones,
+    site.existingFeatures,
+    site.obstacles,
+    site.slopeZones,
+    speciesMap,
+    surveyComparisonMode,
+  ]);
 
   return (
     <div className="canvas-shell" ref={viewport.containerRef}>
@@ -578,8 +763,7 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
           />
         )}
 
-        {((activeTab === 'sun-beds' && showSlopeZones) ||
-          (activeTab === 'site-review' && surveyComparisonMode !== 'original-survey')) && (
+        {renderSlopeZones && (
           <SlopeZonesLayer
             slopeZones={site.slopeZones}
             interactive={siteFixturesInteractive}
@@ -595,11 +779,23 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
           activeTab={activeTab}
           canvasTool={canvasTool}
           units={units}
+          showAreaLabels={showAreaLabels}
+          hoveredBedId={hoveredEntity?.kind === 'bed' ? hoveredEntity.id : null}
           onSelectBed={(id) => {
             onSelectBed(id);
             onSelectVertex(null);
           }}
         />
+
+        {renderSlopeZones && (
+          <SlopeZonesCuesLayer
+            slopeZones={site.slopeZones}
+            selectedSlopeZoneId={selectedSlopeZone?.id ?? null}
+            hoveredSlopeZoneId={hoveredEntity?.kind === 'slope-zone' ? hoveredEntity.id : null}
+            showAreaLabels={showAreaLabels}
+            translucentOverlay={isSurveyOverlayVisible}
+          />
+        )}
 
         {(activeTab !== 'site-review' || surveyComparisonMode !== 'original-survey') && (
           <FixturesLayer
@@ -610,12 +806,25 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
             activeTab={activeTab}
             canvasTool={canvasTool}
             selectedSiteItem={selectedSiteItem}
+            showStructureLabels={showStructureLabels}
+            showPlantLabels={showPlantLabels}
+            hoveredObstacleId={hoveredEntity?.kind === 'obstacle' ? hoveredEntity.id : null}
+            hoveredFeatureId={hoveredEntity?.kind === 'existing' ? hoveredEntity.id : null}
+            draggingLabel={
+              drag?.type === 'obs-label'
+                ? { kind: 'obstacle', id: drag.obstacleId }
+                : drag?.type === 'feature-label'
+                  ? { kind: 'existing', id: drag.featureId }
+                  : null
+            }
             translucentOverlay={isSurveyOverlayVisible}
             onSelectSiteItem={handleSelectSiteItem}
             onStartObstacleVertexDrag={startObstacleVertexDrag}
             onInsertObstacleVertex={onInsertObstacleVertex}
             onDeleteObstacleVertex={onDeleteObstacleVertex}
             onStartExistingFeatureDrag={startExistingFeatureDrag}
+            onStartObstacleLabelDrag={startObstacleLabelDrag}
+            onStartExistingFeatureLabelDrag={startExistingFeatureLabelDrag}
             onStartLotVertexDrag={startLotVertexDrag}
           />
         )}
@@ -628,6 +837,8 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
           colorMode={plantColorMode}
           canopyViewMode={canopyViewMode}
           activeTab={activeTab}
+          showPlantLabels={showPlantLabels}
+          hoveredPlacementId={hoveredEntity?.kind === 'placement' ? hoveredEntity.id : null}
           selectedPlacementId={selectedPlacementId}
           draggingPlacementId={drag?.type === 'plant-placement' ? drag.placementId : null}
           armedSpecies={armedSpecies}
@@ -641,12 +852,15 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
           <SitePhotosLayer
             sitePhotos={site.sitePhotos}
             selectedPhotoId={selectedPhotoId}
+            rotatingPhotoId={drag?.type === 'photo-rotate' ? drag.photoId : null}
             worldUnitsPerPixel={worldUnitsPerPixel}
             onSelectPhoto={(photoId) => {
               onSelectSiteItem?.(null);
               onSelectPhoto?.(photoId);
             }}
             onPinPointerDown={handlePinPointerDown}
+            onRotatePointerDown={handleRotatePhotoPointerDown}
+            onNudgeHeading={handleNudgePhotoHeading}
           />
         )}
 

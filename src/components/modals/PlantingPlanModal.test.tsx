@@ -82,4 +82,50 @@ describe('PlantingPlanModal', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: /Close Planting Plan/i }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it('applies custom labelOffset and wrapLabel on Obstacles and Existing Features in the printable Planting Plan', () => {
+    const speciesMap = buildSpeciesMap();
+    const customSite: SiteBase = {
+      ...INITIAL_SITE_BASE,
+      obstacles: INITIAL_SITE_BASE.obstacles.map((obs, idx) =>
+        idx === 0
+          ? {
+              ...obs,
+              name: 'Main Residence Two Story Wing',
+              points: [
+                { x: 10, y: 10 },
+                { x: 22, y: 10 },
+                { x: 22, y: 20 },
+                { x: 10, y: 20 },
+              ],
+              labelOffset: { x: 3, y: -2 },
+              wrapLabel: true,
+            }
+          : obs,
+      ),
+      existingFeatures: INITIAL_SITE_BASE.existingFeatures.map((feat, idx) =>
+        idx === 0
+          ? { ...feat, canopyRadiusFt: 5, labelOffset: { x: -2, y: 4 }, wrapLabel: true }
+          : feat,
+      ),
+    };
+
+    const { container } = render(
+      <PlantingPlanModal
+        isOpen={true}
+        site={customSite}
+        scenario={INITIAL_SCENARIOS[0]!}
+        speciesMap={speciesMap}
+        units="imperial"
+        plantColorMode="stratum"
+        onClose={vi.fn()}
+      />,
+    );
+
+    const planSvg = container.querySelector('svg[data-canvas="planting-plan-svg"]') as SVGSVGElement;
+    const wrappedTexts = Array.from(planSvg.querySelectorAll('text')).filter(
+      (t) => t.querySelectorAll('tspan').length >= 2,
+    );
+    expect(wrappedTexts.length).toBeGreaterThanOrEqual(2);
+  });
 });

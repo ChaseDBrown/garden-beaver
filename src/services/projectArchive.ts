@@ -183,6 +183,8 @@ const ObstacleSchema = z.object({
   isFoundation: z.boolean().optional(),
   isHardscape: z.boolean().optional(),
   color: z.string().optional(),
+  labelOffset: PointSchema.optional(),
+  wrapLabel: z.boolean().optional(),
 });
 
 const ExistingFeatureSchema = z.object({
@@ -198,6 +200,8 @@ const ExistingFeatureSchema = z.object({
   sourcePhotoId: z.string().optional(),
   color: z.string().optional(),
   notes: z.string(),
+  labelOffset: PointSchema.optional(),
+  wrapLabel: z.boolean().optional(),
 });
 
 const SlopeZoneSchema = z.object({

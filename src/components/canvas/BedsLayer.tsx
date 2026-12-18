@@ -21,6 +21,8 @@ export interface BedsLayerProps {
   activeTab: WorkflowTab;
   canvasTool: CanvasTool;
   units: UnitSystem;
+  showAreaLabels?: boolean;
+  hoveredBedId?: string | null;
   onSelectBed: (bedId: string) => void;
 }
 
@@ -30,6 +32,8 @@ export const BedsLayer: React.FC<BedsLayerProps> = ({
   activeTab,
   canvasTool,
   units,
+  showAreaLabels = false,
+  hoveredBedId = null,
   onSelectBed,
 }) => {
   const { canvas } = BOTANICAL_ATLAS_THEME;
@@ -83,7 +87,7 @@ export const BedsLayer: React.FC<BedsLayerProps> = ({
               pointerEvents="none"
             />
 
-            {activeTab === 'sun-beds' && (
+            {(showAreaLabels || isSelected || hoveredBedId === bed.id) && (
               <g pointerEvents="none">
                 <text
                   x={centroid.x}

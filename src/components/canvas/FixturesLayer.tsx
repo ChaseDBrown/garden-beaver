@@ -1,5 +1,9 @@
 import React from 'react';
-import { pointsToAttr, polygonCentroid } from '../../engine/geometry';
+import {
+  pointInPolygon,
+  pointsToAttr,
+  polygonLabelAnchor,
+} from '../../engine/geometry';
 import {
   BOTANICAL_ATLAS_THEME,
   getObstacleFill,
@@ -14,6 +18,12 @@ import type {
   SelectedSiteItem,
   WorkflowTab,
 } from '../../types/domain';
+import {
+  computeFeatureLabelMaxWidthFt,
+  computeObstacleLabelMaxWidthFt,
+  estimateLabelBox,
+  wrapLabelLines,
+} from '../../utils/labelLayout';
 
 export interface FixturesLayerProps {
   lotBoundary: readonly Point[];
@@ -23,14 +33,125 @@ export interface FixturesLayerProps {
   activeTab: WorkflowTab;
   canvasTool?: CanvasTool;
   selectedSiteItem?: SelectedSiteItem | null;
+  showStructureLabels?: boolean;
+  showPlantLabels?: boolean;
+  hoveredObstacleId?: string | null;
+  hoveredFeatureId?: string | null;
+  draggingLabel?: { kind: 'obstacle' | 'existing'; id: string } | null;
   translucentOverlay?: boolean;
   onSelectSiteItem?: (item: SelectedSiteItem | null) => void;
   onStartObstacleVertexDrag?: (obstacleId: string, index: number, e: React.PointerEvent) => void;
   onInsertObstacleVertex?: (obstacleId: string, afterIndex: number, pt: Point) => void;
   onDeleteObstacleVertex?: (obstacleId: string, index: number) => void;
   onStartExistingFeatureDrag?: (featureId: string, e: React.PointerEvent) => void;
+  onStartObstacleLabelDrag?: (obstacleId: string, e: React.PointerEvent<SVGElement>) => void;
+  onStartExistingFeatureLabelDrag?: (featureId: string, e: React.PointerEvent<SVGElement>) => void;
   onStartLotVertexDrag?: (index: number, e: React.PointerEvent) => void;
 }
+
+interface MovableLabelProps {
+  idAttr: 'obstacle' | 'feature';
+  itemId: string;
+  x: number;
+  y: number;
+  lines: readonly string[];
+  fontSize: number;
+  fontWeight: number;
+  fill: string;
+  halo: string;
+  strokeWidth?: number;
+  opacity?: number;
+  canDrag: boolean;
+  isDragging: boolean;
+  onStartDrag?: (e: React.PointerEvent<SVGElement>) => void;
+}
+
+const MovableSvgLabel: React.FC<MovableLabelProps> = ({
+  idAttr,
+  itemId,
+  x,
+  y,
+  lines,
+  fontSize,
+  fontWeight,
+  fill,
+  halo,
+  strokeWidth = 0.35,
+  opacity = 1,
+  canDrag,
+  isDragging,
+  onStartDrag,
+}) => {
+  const box = estimateLabelBox(lines, fontSize);
+  const firstY = y - ((lines.length - 1) * box.lineHeight) / 2;
+  const cursor = canDrag ? (isDragging ? 'grabbing' : 'grab') : undefined;
+  const handlePointerDown = (e: React.PointerEvent<SVGElement>) => {
+    if (!canDrag) return;
+    e.stopPropagation();
+    onStartDrag?.(e);
+  };
+
+  const boxProps =
+    idAttr === 'obstacle'
+      ? { 'data-obstacle-label-box': itemId }
+      : { 'data-feature-label-box': itemId };
+  const textProps =
+    idAttr === 'obstacle'
+      ? { 'data-obstacle-label': itemId }
+      : { 'data-feature-label': itemId };
+
+  return (
+    <>
+      {canDrag && (
+        <rect
+          {...boxProps}
+          x={x - box.width / 2}
+          y={y - box.height / 2}
+          width={box.width}
+          height={box.height}
+          rx={0.5}
+          fill="transparent"
+          stroke="var(--accent)"
+          strokeOpacity={0.75}
+          strokeWidth={0.22}
+          strokeDasharray="0.7 0.5"
+          style={{ cursor }}
+          onPointerDown={handlePointerDown}
+        />
+      )}
+      <text
+        {...textProps}
+        x={x}
+        y={y}
+        textAnchor="middle"
+        dominantBaseline="central"
+        fill={fill}
+        opacity={opacity}
+        fontSize={fontSize}
+        fontWeight={fontWeight}
+        paintOrder="stroke"
+        stroke={halo}
+        strokeWidth={strokeWidth}
+        pointerEvents={canDrag ? 'auto' : 'none'}
+        style={canDrag ? { cursor, userSelect: 'none' } : undefined}
+        onPointerDown={handlePointerDown}
+      >
+        {lines.length === 1
+          ? lines[0]
+          : lines.map((line, idx) => (
+              <tspan
+                key={idx}
+                x={x}
+                y={firstY + idx * box.lineHeight}
+                dominantBaseline="central"
+              >
+                {line}
+              </tspan>
+            ))}
+      </text>
+    </>
+  );
+};
 
 export const FixturesLayer: React.FC<FixturesLayerProps> = ({
   lotBoundary,
@@ -40,12 +161,19 @@ export const FixturesLayer: React.FC<FixturesLayerProps> = ({
   activeTab,
   canvasTool = 'select',
   selectedSiteItem = null,
+  showStructureLabels = false,
+  showPlantLabels = false,
+  hoveredObstacleId = null,
+  hoveredFeatureId = null,
+  draggingLabel = null,
   translucentOverlay = false,
   onSelectSiteItem,
   onStartObstacleVertexDrag,
   onInsertObstacleVertex,
   onDeleteObstacleVertex,
   onStartExistingFeatureDrag,
+  onStartObstacleLabelDrag,
+  onStartExistingFeatureLabelDrag,
   onStartLotVertexDrag,
 }) => {
   const { canvas } = BOTANICAL_ATLAS_THEME;
@@ -135,15 +263,31 @@ export const FixturesLayer: React.FC<FixturesLayerProps> = ({
         pointerEvents={fixturesInteractive ? 'auto' : 'none'}
       >
         {obstacles.map((obs) => {
-          const centroid = polygonCentroid(obs.points);
+          const anchor = polygonLabelAnchor(obs.points);
+          const labelX = anchor.x + (obs.labelOffset?.x ?? 0);
+          const labelY = anchor.y + (obs.labelOffset?.y ?? 0);
+          const fontSize = obs.kind === 'house' ? 1.8 : 1.35;
           const fill = getObstacleFill(obs);
-          const showLabel = obs.kind !== 'fence';
           const isSelected =
             isSiteReview &&
             selectedSiteItem?.kind === 'obstacle' &&
             selectedSiteItem.id === obs.id;
-          const labelFill = obs.color ? getReadableInkForFill(obs.color) : canvas.structureText;
-          const labelHalo = obs.color ? obs.color : canvas.labelHalo;
+          const isHovered = hoveredObstacleId === obs.id;
+          const showLabel = obs.kind !== 'fence' && (showStructureLabels || isSelected || isHovered);
+          const labelInside = pointInPolygon({ x: labelX, y: labelY }, obs.points);
+          const labelFill =
+            obs.color && labelInside ? getReadableInkForFill(obs.color) : canvas.structureText;
+          const labelHalo = obs.color && labelInside ? obs.color : canvas.labelHalo;
+          const lines = obs.wrapLabel
+            ? wrapLabelLines(
+                obs.name,
+                computeObstacleLabelMaxWidthFt(obs.points, { x: labelX, y: labelY }),
+                fontSize,
+              )
+            : [obs.name];
+          const canDragLabel = isSelected && fixturesInteractive;
+          const isDraggingThisLabel =
+            draggingLabel?.kind === 'obstacle' && draggingLabel.id === obs.id;
 
           return (
             <g
@@ -172,22 +316,21 @@ export const FixturesLayer: React.FC<FixturesLayerProps> = ({
                 />
               )}
               {showLabel && (
-                <text
-                  x={centroid.x}
-                  y={centroid.y}
-                  textAnchor="middle"
-                  dominantBaseline="central"
-                  fill={labelFill}
-                  opacity={translucentOverlay ? 0.72 : 1}
-                  fontSize={obs.kind === 'house' ? 1.8 : 1.35}
+                <MovableSvgLabel
+                  idAttr="obstacle"
+                  itemId={obs.id}
+                  x={labelX}
+                  y={labelY}
+                  lines={lines}
+                  fontSize={fontSize}
                   fontWeight={600}
-                  paintOrder="stroke"
-                  stroke={labelHalo}
-                  strokeWidth={0.35}
-                  pointerEvents="none"
-                >
-                  {obs.name}
-                </text>
+                  fill={labelFill}
+                  halo={labelHalo}
+                  opacity={translucentOverlay ? 0.72 : 1}
+                  canDrag={canDragLabel}
+                  isDragging={isDraggingThisLabel}
+                  onStartDrag={(e) => onStartObstacleLabelDrag?.(obs.id, e)}
+                />
               )}
 
               {isSelected && fixturesInteractive && (
@@ -277,6 +420,8 @@ export const FixturesLayer: React.FC<FixturesLayerProps> = ({
             isSiteReview &&
             selectedSiteItem?.kind === 'existing' &&
             selectedSiteItem.id === feat.id;
+          const isHovered = hoveredFeatureId === feat.id;
+          const showLabel = showPlantLabels || isSelected || isHovered;
           const strokeColor = isSelected
             ? 'var(--accent)'
             : (feat.color ?? canvas.fixedTreeStroke);
@@ -288,6 +433,17 @@ export const FixturesLayer: React.FC<FixturesLayerProps> = ({
             : isSiteReview
               ? 'Editable'
               : 'Fixed';
+          const anchorX = feat.center.x;
+          const anchorY = feat.center.y + feat.canopyRadiusFt + 1.65;
+          const labelX = anchorX + (feat.labelOffset?.x ?? 0);
+          const labelY = anchorY + (feat.labelOffset?.y ?? 0);
+          const fullText = `${feat.name} · ${labelSuffix}`;
+          const lines = feat.wrapLabel
+            ? wrapLabelLines(fullText, computeFeatureLabelMaxWidthFt(feat.canopyRadiusFt), 1.3)
+            : [fullText];
+          const canDragLabel = isSelected && fixturesInteractive;
+          const isDraggingThisLabel =
+            draggingLabel?.kind === 'existing' && draggingLabel.id === feat.id;
 
           return (
             <g
@@ -355,20 +511,22 @@ export const FixturesLayer: React.FC<FixturesLayerProps> = ({
                 strokeWidth={0.18}
               />
 
-              <text
-                x={feat.center.x}
-                y={feat.center.y + feat.canopyRadiusFt + 1.65}
-                textAnchor="middle"
-                fill={labelColor}
-                fontSize={1.3}
-                fontWeight={isSelected ? 700 : 600}
-                paintOrder="stroke"
-                stroke={canvas.labelHalo}
-                strokeWidth={0.35}
-                pointerEvents="none"
-              >
-                {feat.name} · {labelSuffix}
-              </text>
+              {showLabel && (
+                <MovableSvgLabel
+                  idAttr="feature"
+                  itemId={feat.id}
+                  x={labelX}
+                  y={labelY}
+                  lines={lines}
+                  fontSize={1.3}
+                  fontWeight={isSelected ? 700 : 600}
+                  fill={labelColor}
+                  halo={canvas.labelHalo}
+                  canDrag={canDragLabel}
+                  isDragging={isDraggingThisLabel}
+                  onStartDrag={(e) => onStartExistingFeatureLabelDrag?.(feat.id, e)}
+                />
+              )}
             </g>
           );
         })}

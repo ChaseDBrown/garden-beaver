@@ -4,36 +4,26 @@ import { SUN_BAND_LEGEND, TIMEFRAME_OPTIONS } from '../../engine/solarEngine';
 import type { SunDisplayMode, SunTimeframe } from '../../types/domain';
 
 export interface SunControlsPopupProps {
-  showSunMap: boolean;
   displayMode: SunDisplayMode;
   timeframe: SunTimeframe;
   opacity: number;
-  showSlopeZones: boolean;
-  onToggleSunMap: () => void;
   onChangeDisplayMode: (mode: SunDisplayMode) => void;
   onChangeTimeframe: (timeframe: SunTimeframe) => void;
   onChangeOpacity: (opacity: number) => void;
-  onToggleSlopeZones: () => void;
   onClose: () => void;
 }
 
 export const SunControlsPopup: React.FC<SunControlsPopupProps> = ({
-  showSunMap,
   displayMode,
   timeframe,
   opacity,
-  showSlopeZones,
-  onToggleSunMap,
   onChangeDisplayMode,
   onChangeTimeframe,
   onChangeOpacity,
-  onToggleSlopeZones,
   onClose,
 }) => {
-  const showSunId = useId();
   const timeframeId = useId();
   const opacityId = useId();
-  const slopeId = useId();
 
   const timeframeIdx = Math.max(
     0,
@@ -50,7 +40,7 @@ export const SunControlsPopup: React.FC<SunControlsPopupProps> = ({
       <header className="popover-header">
         <div className="popover-title-row">
           <Sun size={15} aria-hidden="true" />
-          <h2>Sun Map &amp; Slope Zones</h2>
+          <h2>Sun Map</h2>
         </div>
         <button
           type="button"
@@ -63,16 +53,6 @@ export const SunControlsPopup: React.FC<SunControlsPopupProps> = ({
       </header>
 
       <div className="popover-body">
-        <label className="check-row" htmlFor={showSunId}>
-          <input
-            id={showSunId}
-            type="checkbox"
-            checked={showSunMap}
-            onChange={onToggleSunMap}
-          />
-          <span>Show Sun Map overlay</span>
-        </label>
-
         <div className="segmented-row" role="group" aria-label="Sun Map display mode">
           <button
             type="button"
@@ -159,16 +139,6 @@ export const SunControlsPopup: React.FC<SunControlsPopupProps> = ({
             onChange={(e) => onChangeOpacity(Number(e.target.value) / 100)}
           />
         </div>
-
-        <label className="check-row" htmlFor={slopeId}>
-          <input
-            id={slopeId}
-            type="checkbox"
-            checked={showSlopeZones}
-            onChange={onToggleSlopeZones}
-          />
-          <span>Show Slope Zones</span>
-        </label>
       </div>
     </section>
   );

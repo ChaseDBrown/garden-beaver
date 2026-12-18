@@ -40,6 +40,45 @@ describe('SitePhotosLayer and Property Survey underlay', () => {
     expect(onPinPointerDown).toHaveBeenCalledWith('photo-1', expect.any(Object));
   });
 
+  it('renders rotation handle only on the selected Site Photo and rotates without triggering pin drag', () => {
+    const onPinPointerDown = vi.fn();
+    const onRotatePointerDown = vi.fn();
+    const onNudgeHeading = vi.fn();
+
+    const { container } = render(
+      <svg viewBox="0 0 80 110">
+        <SitePhotosLayer
+          sitePhotos={INITIAL_SITE_BASE.sitePhotos}
+          selectedPhotoId="photo-2"
+          onSelectPhoto={vi.fn()}
+          onPinPointerDown={onPinPointerDown}
+          onRotatePointerDown={onRotatePointerDown}
+          onNudgeHeading={onNudgeHeading}
+        />
+      </svg>,
+    );
+
+    expect(
+      container.querySelector('[data-photo-rotate-handle="photo-1"]'),
+    ).not.toBeInTheDocument();
+
+    const rotateHandle = container.querySelector('[data-photo-rotate-handle="photo-2"]')!;
+    expect(rotateHandle).toBeInTheDocument();
+    fireEvent.pointerDown(rotateHandle, { clientX: 150, clientY: 160, pointerId: 2 });
+    expect(onRotatePointerDown).toHaveBeenCalledWith('photo-2', expect.any(Object));
+    expect(onPinPointerDown).not.toHaveBeenCalled();
+
+    const rotateArc = container.querySelector('[data-photo-rotate-arc="photo-2"]')!;
+    fireEvent.pointerDown(rotateArc, { clientX: 155, clientY: 165, pointerId: 3 });
+    expect(onRotatePointerDown).toHaveBeenCalledTimes(2);
+    expect(onPinPointerDown).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(rotateHandle, { key: 'ArrowRight' });
+    fireEvent.keyDown(rotateHandle, { key: 'ArrowLeft' });
+    expect(onNudgeHeading).toHaveBeenNthCalledWith(1, 'photo-2', 1);
+    expect(onNudgeHeading).toHaveBeenNthCalledWith(2, 'photo-2', -1);
+  });
+
   it('renders Property Survey underlay only when visible and enabled in Site Review', () => {
     const survey = {
       assetId: 'survey-1',

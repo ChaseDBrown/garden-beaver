@@ -107,7 +107,9 @@ export const ContextChip: React.FC<ContextChipProps> = ({
 
   return (
     <div className="rail-context-chip" data-hud="context-chip" ref={containerRef}>
-      <span className="rail-prop">{site.propertyName}</span>
+      <span className="rail-prop" title={site.propertyName}>
+        {site.propertyName}
+      </span>
       <span className="chip-divider" aria-hidden="true" />
       <label htmlFor="active-scenario-select" className="visually-hidden">
         Active Design Scenario
@@ -115,6 +117,7 @@ export const ContextChip: React.FC<ContextChipProps> = ({
       <select
         id="active-scenario-select"
         className="scenario-select"
+        title={activeScenario?.name}
         value={activeScenarioId}
         onChange={(e) => onSelectScenario(e.target.value)}
       >

@@ -4,8 +4,10 @@ import { STRATUM_ORDER } from '../../data/plantCatalog';
 import {
   bedToSvgPath,
   computeSiteBounds,
+  pointInPolygon,
   pointsToAttr,
   polygonCentroid,
+  polygonLabelAnchor,
   sampleBedOutline,
 } from '../../engine/geometry';
 import { useLightDismissDialog } from '../../hooks/useLightDismissDialog';
@@ -26,6 +28,11 @@ import type {
   SiteBase,
   UnitSystem,
 } from '../../types/domain';
+import {
+  computeFeatureLabelMaxWidthFt,
+  computeObstacleLabelMaxWidthFt,
+  wrapLabelLines,
+} from '../../utils/labelLayout';
 import { getPlantColor, STRATUM_COLORS, SUN_NEED_COLORS } from '../../utils/plantColors';
 import { formatLength, FT_TO_M } from '../../utils/units';
 import { PlantSchedulePanel } from '../overlays/PlantSchedulePanel';
@@ -295,11 +302,24 @@ export const PlantingPlanModal: React.FC<PlantingPlanModalProps> = ({
               {/* Obstacles with custom fixture colors & adaptive contrast */}
               {site.obstacles.map((obs) => {
                 const fill = getObstacleFill(obs);
-                const centroid = polygonCentroid(obs.points);
-                const labelFill = obs.color
-                  ? getReadableInkForFill(obs.color)
-                  : canvas.structureText;
-                const labelHalo = obs.color ? obs.color : '#FCFBF7';
+                const anchor = polygonLabelAnchor(obs.points);
+                const labelX = anchor.x + (obs.labelOffset?.x ?? 0);
+                const labelY = anchor.y + (obs.labelOffset?.y ?? 0);
+                const fontSize = obs.kind === 'house' ? 1.75 : 1.3;
+                const labelInside = pointInPolygon({ x: labelX, y: labelY }, obs.points);
+                const labelFill =
+                  obs.color && labelInside ? getReadableInkForFill(obs.color) : canvas.structureText;
+                const labelHalo = obs.color && labelInside ? obs.color : '#FCFBF7';
+                const lines = obs.wrapLabel
+                  ? wrapLabelLines(
+                      obs.name,
+                      computeObstacleLabelMaxWidthFt(obs.points, { x: labelX, y: labelY }),
+                      fontSize,
+                    )
+                  : [obs.name];
+                const lineHeight = fontSize * 1.18;
+                const firstY = labelY - ((lines.length - 1) * lineHeight) / 2;
+
                 return (
                   <g key={obs.id}>
                     <polygon
@@ -310,18 +330,29 @@ export const PlantingPlanModal: React.FC<PlantingPlanModalProps> = ({
                     />
                     {obs.kind !== 'fence' && (
                       <text
-                        x={centroid.x}
-                        y={centroid.y}
+                        x={labelX}
+                        y={labelY}
                         textAnchor="middle"
                         dominantBaseline="central"
                         fill={labelFill}
-                        fontSize={obs.kind === 'house' ? 1.75 : 1.3}
+                        fontSize={fontSize}
                         fontWeight={600}
                         paintOrder="stroke"
                         stroke={labelHalo}
                         strokeWidth={0.32}
                       >
-                        {obs.name}
+                        {lines.length === 1
+                          ? lines[0]
+                          : lines.map((line, idx) => (
+                              <tspan
+                                key={idx}
+                                x={labelX}
+                                y={firstY + idx * lineHeight}
+                                dominantBaseline="central"
+                              >
+                                {line}
+                              </tspan>
+                            ))}
                       </text>
                     )}
                   </g>
@@ -333,6 +364,20 @@ export const PlantingPlanModal: React.FC<PlantingPlanModalProps> = ({
                 const isRemoved = (scenario.featureStatuses[feat.id] ?? 'Keep') === 'Remove';
                 const strokeColor = isRemoved ? '#B83D24' : (feat.color ?? canvas.fixedTreeStroke);
                 const calloutTag = isRemoved ? 'Remove' : 'Keep';
+                const labelX = feat.center.x + (feat.labelOffset?.x ?? 0);
+                const labelY = feat.center.y + feat.canopyRadiusFt + 1.6 + (feat.labelOffset?.y ?? 0);
+                const fullText = `${feat.name} (${calloutTag})`;
+                const fontSize = 1.2;
+                const lines = feat.wrapLabel
+                  ? wrapLabelLines(
+                      fullText,
+                      computeFeatureLabelMaxWidthFt(feat.canopyRadiusFt),
+                      fontSize,
+                    )
+                  : [fullText];
+                const lineHeight = fontSize * 1.18;
+                const firstY = labelY - ((lines.length - 1) * lineHeight) / 2;
+
                 return (
                   <g
                     key={feat.id}
@@ -358,17 +403,29 @@ export const PlantingPlanModal: React.FC<PlantingPlanModalProps> = ({
                       strokeWidth={0.24}
                     />
                     <text
-                      x={feat.center.x}
-                      y={feat.center.y + feat.canopyRadiusFt + 1.6}
+                      x={labelX}
+                      y={labelY}
                       textAnchor="middle"
-                      fontSize={1.2}
+                      dominantBaseline="central"
+                      fontSize={fontSize}
                       fontWeight={700}
                       fill={isRemoved ? '#9E260E' : '#3E4B43'}
                       paintOrder="stroke"
                       stroke="#FCFBF7"
                       strokeWidth={0.35}
                     >
-                      {feat.name} ({calloutTag})
+                      {lines.length === 1
+                        ? lines[0]
+                        : lines.map((line, idx) => (
+                            <tspan
+                              key={idx}
+                              x={labelX}
+                              y={firstY + idx * lineHeight}
+                              dominantBaseline="central"
+                            >
+                              {line}
+                            </tspan>
+                          ))}
                     </text>
                   </g>
                 );
