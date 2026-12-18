@@ -22,6 +22,10 @@ export interface VisionSitePhotoInput extends VisionImageInput {
   capturedNote?: string;
 }
 
+export type VisionExtractionTask = 'locate-lot' | 'extract';
+
+export type VisionMediaResolution = 'MEDIA_RESOLUTION_HIGH';
+
 export interface VisionSiteContext {
   propertyName?: string;
   address?: string;
@@ -29,11 +33,16 @@ export interface VisionSiteContext {
   lotHeightFt?: number;
   surveyWidthPx?: number;
   surveyHeightPx?: number;
+  scaleText?: string;
+  northAngleDegHint?: number;
+  isCroppedSurvey?: boolean;
   sitePhotoIds?: Array<{ id: string; title: string }>;
 }
 
 export interface VisionExtractionRequestPayload {
   provider: ProviderTargetConfig;
+  task?: VisionExtractionTask;
+  mediaResolution?: VisionMediaResolution;
   surveyImage?: VisionImageInput;
   sitePhotos?: VisionSitePhotoInput[];
   siteContext?: VisionSiteContext;
@@ -90,13 +99,60 @@ export function normalizeOpenAiEndpoint(rawUrl: string): {
   };
 }
 
-export function buildExtractionSystemPrompt(hasSurvey = true): string {
+export function buildLocateLotSystemPrompt(): string {
+  return [
+    'You are an architectural landscape site analyst for GardenBeaver.',
+    'Inspect the full Property Survey sheet and locate ONLY the primary subject property lot.',
+    'Coordinate convention: x is ALWAYS horizontal (0 = left edge, 1000 = right edge) and y is ALWAYS vertical (0 = top edge, 1000 = bottom edge). Do NOT swap x and y.',
+    'For "lotBoundingBox", enclose ONLY the subject property lot boundary plus its edge dimension labels. Strictly exclude the compass rose, north arrow, title block, legend, notes, graphic scale bar, surveyor stamps/seals, vicinity inset, sheet border, streets, curbs, and neighboring lots.',
+    'Read Compass North from the printed north arrow/compass rose as "northAngleDeg" (degrees clockwise from the top edge of the image, -180..360; 0 means North points straight up).',
+    'Record stripped sheet clutter items (compass rose, title block, easements, setbacks, scale bar, stamps, neighboring lots) in "strippedClutter".',
+    'Return ONLY a single valid JSON object matching this schema:',
+    '{',
+    '  "propertyName"?: string,',
+    '  "address"?: string,',
+    '  "latitude"?: number,',
+    '  "longitude"?: number,',
+    '  "usdaZone"?: integer 3..11,',
+    '  "usdaSubzone"?: "a" | "b",',
+    '  "northAngleDeg"?: number (-180..360, clockwise from top edge of sheet),',
+    '  "scaleText"?: string (e.g. 1" = 20\' or SCALE 1:200),',
+    '  "lotBoundingBox": { "xMin": number 0..1000, "yMin": number 0..1000, "xMax": number 0..1000, "yMax": number 0..1000 },',
+    '  "strippedClutter": string[]',
+    '}',
+  ].join('\n');
+}
+
+export function buildLocateLotUserPrompt(siteContext?: VisionSiteContext): string {
+  const lines = [
+    'Locate the subject property lot bounding box, Compass North angle, printed scale, and property address on this Property Survey sheet.',
+  ];
+  if (siteContext?.propertyName) {
+    lines.push(`Current property name hint: ${siteContext.propertyName}`);
+  }
+  if (siteContext?.address) {
+    lines.push(`Current address hint: ${siteContext.address}`);
+  }
+  if (siteContext?.surveyWidthPx && siteContext?.surveyHeightPx) {
+    lines.push(
+      `Property Survey image dimensions: ${siteContext.surveyWidthPx} × ${siteContext.surveyHeightPx} px.`,
+    );
+  }
+  return lines.join('\n');
+}
+
+export function buildExtractionSystemPrompt(
+  hasSurvey = true,
+  isCroppedSurvey = false,
+): string {
   const coordInstruction = hasSurvey
     ? [
-        'Return all 2D point coordinates ("lotBoundary", "obstacles[*].points", "existingFeatures[*].center", "slopeZones[*].points", and "calibration.p1"/"calibration.p2") in normalized image coordinates 0..1000, where (0, 0) is the top-left corner of the Property Survey image and (1000, 1000) is the bottom-right corner.',
+        `Return all 2D point coordinates ("lotBoundary", "obstacles[*].points", "existingFeatures[*].center", "slopeZones[*].points", and "calibration.p1"/"calibration.p2") in normalized image coordinates 0..1000${isCroppedSurvey ? ' of the cropped Property Survey image' : ''}.`,
+        'Coordinate convention: x is ALWAYS horizontal (0 = left edge, 1000 = right edge) and y is ALWAYS vertical (0 = top edge, 1000 = bottom edge). Do NOT swap x and y.',
         'Set "coordinateSpace": "normalized-1000".',
         'Return linear dimensions ("lotWidthFt", "lotHeightFt", "calibration.knownDistanceFt", "heightFt", "canopyRadiusFt", "trunkRadiusFt") in real-world feet.',
-        'If the Property Survey shows a scale bar or a labeled property line dimension, place "calibration.p1" and "calibration.p2" on its endpoints (in 0..1000 coordinates) and put its real-world length in "calibration.knownDistanceFt".',
+        'For "calibration", place "p1" and "p2" on the endpoints of the LONGEST clearly labeled property line (prefer a printed lot-edge foot dimension over a small graphic scale bar) and put its exact length in "calibration.knownDistanceFt".',
+        'Double-check building and hardscape polygon corners against printed wall dimensions and setbacks from the lot lines.',
       ].join(' ')
     : [
         'Set "coordinateSpace": "feet".',
@@ -106,7 +162,8 @@ export function buildExtractionSystemPrompt(hasSurvey = true): string {
   return [
     'You are an architectural landscape site analyst for GardenBeaver.',
     'Analyze the uploaded Property Survey and any supporting Site Photos.',
-    'Strip extraneous survey clutter such as utility easements, setback lines, surveyor stamps, metes-and-bounds bearings, and topographic contour labels—record their names in "strippedClutter".',
+    'STRICTLY EXCLUDE from "lotBoundary", "obstacles", "existingFeatures", and "slopeZones": any printed compass rose, north arrow, title block, legend, graphic scale bar, notes, signatures, surveyor stamps/seals, vicinity inset, sheet border, utility easements, setback lines, contour labels, public streets/roads/curbs/sidewalks, and neighboring lots or buildings outside the property line. Record stripped items in "strippedClutter".',
+    'Include ONLY the subject property lot boundary, on-property Obstacles (house, porch, garage, shed, driveway, patio, walkways, fences), on-property Existing Features (trees, shrubs, perennials, existing beds), and on-property Slope Zones.',
     coordInstruction,
     'Return ONLY a single valid JSON object matching this schema:',
     '{',
@@ -133,6 +190,7 @@ export function buildExtractionSystemPrompt(hasSurvey = true): string {
 export function buildExtractionUserPrompt(
   siteContext?: VisionSiteContext,
   sitePhotos?: VisionSitePhotoInput[],
+  hasSurvey = true,
 ): string {
   const lines = ['Extract clean Site Base geometry from the attached Property Survey and Site Photos.'];
   if (siteContext?.propertyName) {
@@ -146,7 +204,15 @@ export function buildExtractionUserPrompt(
       `Property Survey image dimensions: ${siteContext.surveyWidthPx} × ${siteContext.surveyHeightPx} px.`,
     );
   }
-  if (siteContext?.lotWidthFt && siteContext?.lotHeightFt) {
+  if (siteContext?.scaleText) {
+    lines.push(`Printed survey scale from sheet: ${siteContext.scaleText}.`);
+  }
+  if (siteContext?.northAngleDegHint !== undefined) {
+    lines.push(
+      `Detected Compass North angle from sheet: ${siteContext.northAngleDegHint}° clockwise from top.`,
+    );
+  }
+  if (!hasSurvey && siteContext?.lotWidthFt && siteContext?.lotHeightFt) {
     lines.push(
       `Estimated canvas bounds: ${siteContext.lotWidthFt} ft wide × ${siteContext.lotHeightFt} ft deep.`,
     );
@@ -213,6 +279,7 @@ function formatMultimodalRequest(
   systemPrompt: string,
   userPrompt: string,
   images: VisionImageInput[],
+  mediaResolution?: VisionMediaResolution,
 ): FormattedUpstreamRequest {
   if (provider.mode === 'local-openai') {
     const { chatCompletionsUrl } = normalizeOpenAiEndpoint(provider.endpointUrl);
@@ -250,13 +317,13 @@ function formatMultimodalRequest(
 
   if (provider.byokProvider === 'gemini') {
     const parts: Array<Record<string, unknown>> = [
-      { text: `${systemPrompt}\n\n${userPrompt}` },
       ...images.map((img) => ({
         inline_data: {
           mime_type: img.mimeType,
           data: img.base64Data,
         },
       })),
+      { text: userPrompt },
     ];
 
     return {
@@ -267,10 +334,14 @@ function formatMultimodalRequest(
         'x-goog-api-key': apiKey,
       },
       body: {
+        system_instruction: {
+          parts: [{ text: systemPrompt }],
+        },
         contents: [{ role: 'user', parts }],
         generationConfig: {
           temperature: 0.1,
           responseMimeType: 'application/json',
+          ...(mediaResolution ? { mediaResolution } : {}),
         },
       },
     };
@@ -313,10 +384,37 @@ export function formatProviderExtractRequest(
     throw new Error('Offline fixture provider runs locally without an upstream HTTP request.');
   }
 
-  const systemPrompt = buildExtractionSystemPrompt(Boolean(payload.surveyImage));
-  const userPrompt = buildExtractionUserPrompt(payload.siteContext, payload.sitePhotos);
+  if (payload.task === 'locate-lot') {
+    const systemPrompt = buildLocateLotSystemPrompt();
+    const userPrompt = buildLocateLotUserPrompt(payload.siteContext);
+    const images = payload.surveyImage ? [payload.surveyImage] : [];
+    return formatMultimodalRequest(
+      payload.provider,
+      systemPrompt,
+      userPrompt,
+      images,
+      payload.mediaResolution,
+    );
+  }
+
+  const hasSurvey = Boolean(payload.surveyImage);
+  const systemPrompt = buildExtractionSystemPrompt(
+    hasSurvey,
+    Boolean(payload.siteContext?.isCroppedSurvey),
+  );
+  const userPrompt = buildExtractionUserPrompt(
+    payload.siteContext,
+    payload.sitePhotos,
+    hasSurvey,
+  );
   const images = collectAllImages(payload);
-  return formatMultimodalRequest(payload.provider, systemPrompt, userPrompt, images);
+  return formatMultimodalRequest(
+    payload.provider,
+    systemPrompt,
+    userPrompt,
+    images,
+    payload.mediaResolution,
+  );
 }
 
 export function formatProviderPlantLookupRequest(

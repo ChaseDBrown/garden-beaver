@@ -1,10 +1,18 @@
 import { z } from 'zod';
 import { VISION_SETTINGS_STORAGE_KEY } from '../constants/storageKeys';
+import {
+  distancePointToPolygonEdges,
+  pointInPolygon,
+  polygonCentroid,
+} from '../engine/geometry';
 import type { Point, SiteBase } from '../types/domain';
 import {
+  cropImageBlob,
+  type CropImageResult,
   DEFAULT_VISION_MAX_JSON_BYTES,
   fitImagesToPayloadBudget,
   HARD_VISION_MAX_JSON_BYTES,
+  isUsableLotBoundingBox,
 } from '../utils/imageProcessing';
 import {
   buildOfflineFixtureExtraction,
@@ -89,18 +97,51 @@ export type ExtractedExistingFeature = z.infer<typeof ExtractedExistingFeatureSc
 export type ExtractedSlopeZone = z.infer<typeof ExtractedSlopeZoneSchema>;
 export type VisionExtractionOutput = z.infer<typeof VisionExtractionOutputSchema>;
 
+export const LocateLotOutputSchema = z.object({
+  propertyName: z.string().min(1).optional(),
+  address: z.string().min(1).optional(),
+  latitude: z.number().finite().min(-90).max(90).optional(),
+  longitude: z.number().finite().min(-180).max(180).optional(),
+  usdaZone: z.number().int().min(3).max(11).optional(),
+  usdaSubzone: z.enum(['a', 'b']).optional(),
+  northAngleDeg: z.number().finite().min(-180).max(360).optional(),
+  scaleText: z.string().min(1).optional(),
+  lotBoundingBox: z.object({
+    xMin: z.number().finite(),
+    yMin: z.number().finite(),
+    xMax: z.number().finite(),
+    yMax: z.number().finite(),
+  }),
+  strippedClutter: z.array(z.string()).default([]),
+});
+
+export type LocateLotOutput = z.infer<typeof LocateLotOutputSchema>;
+
+export interface UnderlayUpdatePayload {
+  croppedBlob?: Blob;
+  croppedWidthPx?: number;
+  croppedHeightPx?: number;
+  underlayOffsetXFt?: number;
+  underlayOffsetYFt?: number;
+  underlayWidthFt?: number;
+  underlayHeightFt?: number;
+  clearCrop?: boolean;
+}
+
 export type ParseVisionExtractionResult =
   | {
       status: 'ok';
       data: VisionExtractionOutput;
       warnings: string[];
       resizeNotice?: string;
+      underlayUpdate?: UnderlayUpdatePayload;
     }
   | {
       status: 'partial';
       data: Partial<VisionExtractionOutput>;
       warnings: string[];
       resizeNotice?: string;
+      underlayUpdate?: UnderlayUpdatePayload;
     }
   | {
       status: 'error';
@@ -625,19 +666,169 @@ function mapExtractionPoints(
   };
 }
 
+// glossary-ok
+const CLUTTER_NAME_REGEX = /\b(compass|north\s+arrow|scale\s+bar|legend|title\s+block|surveyor|stamp|seal|signature|vicinity|key\s+map|sheet\s+border|revision\s+block|easement|setback|right[\s-]+of[\s-]+way|r\.?o\.?w\.?|public\s+street|roadway|neighbor(?:ing)?|adjacent\s+(?:lot|property|parcel))\b/i;
+
+const LOT_BOUNDARY_TOLERANCE_FT = 3;
+
+function isPointOnOrNearLot(pt: Point, lotBoundary: readonly Point[]): boolean {
+  return (
+    pointInPolygon(pt, lotBoundary) ||
+    distancePointToPolygonEdges(pt, lotBoundary) <= LOT_BOUNDARY_TOLERANCE_FT
+  );
+}
+
+function isPolygonOnOrNearLot(points: readonly Point[], lotBoundary: readonly Point[]): boolean {
+  if (points.length === 0) return false;
+  const centroid = polygonCentroid(points);
+  if (isPointOnOrNearLot(centroid, lotBoundary)) return true;
+  return points.some((pt) => isPointOnOrNearLot(pt, lotBoundary));
+}
+
+/**
+ * Strips sheet clutter items (compass rose, title block, legend, easements, streets, etc.)
+ * and any extracted Obstacles, Existing Features, or Slope Zones located outside `lotBoundary`.
+ */
+export function stripExtraneousExtractedItems(
+  data: Partial<VisionExtractionOutput>,
+): { data: Partial<VisionExtractionOutput>; strippedNames: string[] } {
+  const strippedNames: string[] = [];
+  const hasLotBoundary = Boolean(data.lotBoundary && data.lotBoundary.length >= 3);
+  const lotBoundary = data.lotBoundary ?? [];
+
+  const nextObstacles = data.obstacles?.filter((obs) => {
+    if (CLUTTER_NAME_REGEX.test(obs.name)) {
+      strippedNames.push(obs.name);
+      return false;
+    }
+    if (hasLotBoundary && !isPolygonOnOrNearLot(obs.points, lotBoundary)) {
+      strippedNames.push(`${obs.name} (outside lot)`);
+      return false;
+    }
+    return true;
+  });
+
+  const nextFeatures = data.existingFeatures?.filter((feat) => {
+    if (CLUTTER_NAME_REGEX.test(feat.name)) {
+      strippedNames.push(feat.name);
+      return false;
+    }
+    if (hasLotBoundary && !isPointOnOrNearLot(feat.center, lotBoundary)) {
+      strippedNames.push(`${feat.name} (outside lot)`);
+      return false;
+    }
+    return true;
+  });
+
+  const nextSlopeZones = data.slopeZones?.filter((zone) => {
+    if (CLUTTER_NAME_REGEX.test(zone.name)) {
+      strippedNames.push(zone.name);
+      return false;
+    }
+    if (hasLotBoundary && !isPolygonOnOrNearLot(zone.points, lotBoundary)) {
+      strippedNames.push(`${zone.name} (outside lot)`);
+      return false;
+    }
+    return true;
+  });
+
+  const mergedClutter = Array.from(
+    new Set([...(data.strippedClutter ?? []), ...strippedNames]),
+  );
+
+  return {
+    data: {
+      ...data,
+      ...(nextObstacles !== undefined ? { obstacles: nextObstacles } : {}),
+      ...(nextFeatures !== undefined ? { existingFeatures: nextFeatures } : {}),
+      ...(nextSlopeZones !== undefined ? { slopeZones: nextSlopeZones } : {}),
+      ...(data.strippedClutter !== undefined || strippedNames.length > 0
+        ? { strippedClutter: mergedClutter }
+        : {}),
+    },
+    strippedNames,
+  };
+}
+
+/**
+ * Translates extracted geometry so the property lot starts at `(marginFt, marginFt)`
+ * and tightens `lotWidthFt`/`lotHeightFt` around the lot, removing sheet whitespace.
+ */
+export function reoriginExtractionToLot(
+  data: Partial<VisionExtractionOutput>,
+  marginFt = 4,
+): { data: Partial<VisionExtractionOutput>; shiftXFt: number; shiftYFt: number } {
+  if (!data.lotBoundary || data.lotBoundary.length < 3) {
+    return { data, shiftXFt: 0, shiftYFt: 0 };
+  }
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const pt of data.lotBoundary) {
+    if (pt.x < minX) minX = pt.x;
+    if (pt.y < minY) minY = pt.y;
+    if (pt.x > maxX) maxX = pt.x;
+    if (pt.y > maxY) maxY = pt.y;
+  }
+
+  const shiftXFt = roundTenths(minX - marginFt);
+  const shiftYFt = roundTenths(minY - marginFt);
+  const needsShift = Math.abs(shiftXFt) > 0.2 || Math.abs(shiftYFt) > 0.2;
+
+  const shifted = needsShift
+    ? mapExtractionPoints(data, (pt) => ({
+        x: roundTenths(pt.x - shiftXFt),
+        y: roundTenths(pt.y - shiftYFt),
+      }))
+    : data;
+
+  return {
+    data: {
+      ...shifted,
+      lotWidthFt: roundTenths(Math.max(10, maxX - minX + marginFt * 2)),
+      lotHeightFt: roundTenths(Math.max(10, maxY - minY + marginFt * 2)),
+    },
+    shiftXFt: needsShift ? shiftXFt : 0,
+    shiftYFt: needsShift ? shiftYFt : 0,
+  };
+}
+
+export interface ResolveExtractionCoordinatesOptions {
+  reorigin?: boolean;
+  marginFt?: number;
+}
+
+export interface UnderlayPlacement {
+  offsetXFt: number;
+  offsetYFt: number;
+  widthFt: number;
+  heightFt: number;
+}
+
 /**
  * Converts normalized 0..1000 image coordinates (or applies extracted scale calibration)
- * deterministically into real-world feet aligned with the Property Survey aspect ratio.
+ * deterministically into real-world feet aligned with the Property Survey aspect ratio,
+ * strips sheet clutter / outside-lot items, and optionally re-origins to `(0, 0)`.
  */
 export function resolveExtractionCoordinates(
   data: Partial<VisionExtractionOutput>,
   surveyDims?: { widthPx: number; heightPx: number },
-): { data: Partial<VisionExtractionOutput>; warnings: string[] } {
+  options: ResolveExtractionCoordinatesOptions = {},
+): {
+  data: Partial<VisionExtractionOutput>;
+  warnings: string[];
+  underlayPlacement?: UnderlayPlacement;
+} {
   const warnings: string[] = [];
   let resolved: Partial<VisionExtractionOutput> = { ...data };
 
   const hasValidSurveyDims =
     surveyDims !== undefined && surveyDims.widthPx > 0 && surveyDims.heightPx > 0;
+
+  let sheetWidthFt = resolved.lotWidthFt;
+  let sheetHeightFt = resolved.lotHeightFt;
 
   if (resolved.coordinateSpace === 'normalized-1000' && hasValidSurveyDims) {
     const { widthPx, heightPx } = surveyDims;
@@ -656,6 +847,25 @@ export function resolveExtractionCoordinates(
       );
       if (spanPx > 1) {
         ftPerPx = pixelData.calibration.knownDistanceFt / spanPx;
+      }
+    }
+
+    if (
+      ftPerPx !== undefined &&
+      pixelData.lotWidthFt &&
+      pixelData.lotWidthFt > 0 &&
+      pixelData.lotBoundary &&
+      pixelData.lotBoundary.length >= 3
+    ) {
+      const xs = pixelData.lotBoundary.map((p) => p.x);
+      const pxWidth = Math.max(...xs) - Math.min(...xs);
+      if (pxWidth > 1) {
+        const impliedLotWidthFt = pxWidth * ftPerPx;
+        if (Math.abs(impliedLotWidthFt - pixelData.lotWidthFt) / pixelData.lotWidthFt > 0.25) {
+          warnings.push(
+            'Calibration ruler and declared lot width differ by more than 25% — verify with the 2-point calibration ruler.',
+          );
+        }
       }
     }
 
@@ -683,13 +893,16 @@ export function resolveExtractionCoordinates(
       );
     }
 
+    sheetWidthFt = roundTenths(widthPx * ftPerPx);
+    sheetHeightFt = roundTenths(heightPx * ftPerPx);
+
     resolved = {
       ...mapExtractionPoints(pixelData, (px) => ({
         x: roundTenths(px.x * ftPerPx!),
         y: roundTenths(px.y * ftPerPx!),
       })),
-      lotWidthFt: roundTenths(widthPx * ftPerPx),
-      lotHeightFt: roundTenths(heightPx * ftPerPx),
+      lotWidthFt: sheetWidthFt,
+      lotHeightFt: sheetHeightFt,
       coordinateSpace: 'feet',
     };
   } else {
@@ -713,6 +926,8 @@ export function resolveExtractionCoordinates(
               ? { lotHeightFt: roundTenths(resolved.lotHeightFt * factor) }
               : {}),
           };
+          sheetWidthFt = resolved.lotWidthFt;
+          sheetHeightFt = resolved.lotHeightFt;
         }
       }
     }
@@ -733,6 +948,24 @@ export function resolveExtractionCoordinates(
     }
   }
 
+  resolved = stripExtraneousExtractedItems(resolved).data;
+
+  let underlayPlacement: UnderlayPlacement | undefined;
+  if (options.reorigin) {
+    const preShiftWidth = sheetWidthFt ?? resolved.lotWidthFt;
+    const preShiftHeight = sheetHeightFt ?? resolved.lotHeightFt;
+    const reorigined = reoriginExtractionToLot(resolved, options.marginFt ?? 4);
+    resolved = reorigined.data;
+    if (preShiftWidth && preShiftHeight) {
+      underlayPlacement = {
+        offsetXFt: roundTenths(-reorigined.shiftXFt),
+        offsetYFt: roundTenths(-reorigined.shiftYFt),
+        widthFt: preShiftWidth,
+        heightFt: preShiftHeight,
+      };
+    }
+  }
+
   const w = resolved.lotWidthFt;
   const h = resolved.lotHeightFt;
   if (
@@ -744,7 +977,7 @@ export function resolveExtractionCoordinates(
     );
   }
 
-  return { data: resolved, warnings };
+  return { data: resolved, warnings, underlayPlacement };
 }
 
 export interface RunVisionExtractionInput {
@@ -752,6 +985,9 @@ export interface RunVisionExtractionInput {
   site: SiteBase;
   surveyBlob?: Blob | null;
   photoBlobs?: Record<string, Blob>;
+  autoCropSurvey?: boolean;
+  onProgress?: (message: string) => void;
+  cropImpl?: typeof cropImageBlob;
   fetchImpl?: typeof fetch;
   maxJsonBytes?: number;
   hardMaxJsonBytes?: number;
@@ -762,6 +998,9 @@ export async function runVisionExtraction({
   site,
   surveyBlob,
   photoBlobs = {},
+  autoCropSurvey = true,
+  onProgress,
+  cropImpl = cropImageBlob,
   fetchImpl = globalThis.fetch,
   maxJsonBytes = DEFAULT_VISION_MAX_JSON_BYTES,
   hardMaxJsonBytes = HARD_VISION_MAX_JSON_BYTES,
@@ -794,8 +1033,82 @@ export async function runVisionExtraction({
     };
   }
 
+  const provider = toProviderTargetConfig(settings);
+  const passWarnings: string[] = [];
+  let locateData: LocateLotOutput | undefined;
+  let croppedResult: CropImageResult | null = null;
+
+  // Pass 1: Locate subject property lot, Compass North, scale text, and address on full sheet
+  if (surveyBlob && autoCropSurvey) {
+    onProgress?.('Locating property lot on Property Survey…');
+    try {
+      const pass1Fitted = await fitImagesToPayloadBudget({
+        surveyBlob,
+        photoBlobs: [],
+        maxJsonBytes,
+        hardMaxJsonBytes,
+      });
+      if (!pass1Fitted.exceedsHardLimit && pass1Fitted.surveyBlob) {
+        const pass1SurveyImage: VisionImageInput = {
+          id: site.propertySurvey?.assetId ?? 'survey-upload',
+          label: site.propertySurvey?.fileName ?? 'Property Survey',
+          mimeType:
+            pass1Fitted.surveyBlob.type || site.propertySurvey?.mimeType || 'image/png',
+          base64Data: await blobToBase64(pass1Fitted.surveyBlob),
+        };
+        const pass1Res = await fetchImpl('/api/vision/extract', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            provider,
+            task: 'locate-lot',
+            surveyImage: pass1SurveyImage,
+            siteContext: {
+              propertyName: site.propertyName,
+              address: site.address,
+              surveyWidthPx: site.propertySurvey?.widthPx,
+              surveyHeightPx: site.propertySurvey?.heightPx,
+            },
+          }),
+        });
+        const pass1Json = (await pass1Res.json().catch(() => null)) as {
+          ok?: boolean;
+          rawText?: string;
+        } | null;
+
+        if (pass1Res.ok && pass1Json?.ok && typeof pass1Json.rawText === 'string') {
+          const parsedLocate = LocateLotOutputSchema.safeParse(
+            extractJsonCandidate(pass1Json.rawText),
+          );
+          if (parsedLocate.success && isUsableLotBoundingBox(parsedLocate.data.lotBoundingBox)) {
+            locateData = parsedLocate.data;
+            croppedResult = await cropImpl(surveyBlob, parsedLocate.data.lotBoundingBox, 0.07);
+          } else {
+            passWarnings.push(
+              'Auto-crop could not isolate the lot; extracted from the full Property Survey instead.',
+            );
+          }
+        } else {
+          passWarnings.push(
+            'Auto-crop could not isolate the lot; extracted from the full Property Survey instead.',
+          );
+        }
+      }
+    } catch {
+      passWarnings.push(
+        'Auto-crop could not isolate the lot; extracted from the full Property Survey instead.',
+      );
+    }
+  }
+
+  onProgress?.('Extracting Site Base geometry & structures…');
+
+  const workingSurveyBlob = croppedResult ? croppedResult.blob : (surveyBlob ?? null);
+  const workingSurveyWidthPx = croppedResult?.widthPx ?? site.propertySurvey?.widthPx;
+  const workingSurveyHeightPx = croppedResult?.heightPx ?? site.propertySurvey?.heightPx;
+
   const fitted = await fitImagesToPayloadBudget({
-    surveyBlob: surveyBlob ?? null,
+    surveyBlob: workingSurveyBlob,
     photoBlobs: activePhotos.map(({ photo, blob }) => ({ id: photo.id, blob })),
     maxJsonBytes,
     hardMaxJsonBytes,
@@ -816,7 +1129,9 @@ export async function runVisionExtraction({
   let surveyImage: VisionImageInput | undefined;
   if (fitted.surveyBlob) {
     surveyImage = {
-      id: site.propertySurvey?.assetId ?? 'survey-upload',
+      id: croppedResult
+        ? `${site.propertySurvey?.assetId ?? 'survey'}-crop`
+        : (site.propertySurvey?.assetId ?? 'survey-upload'),
       label: site.propertySurvey?.fileName ?? 'Property Survey',
       mimeType: fitted.surveyBlob.type || site.propertySurvey?.mimeType || 'image/png',
       base64Data: await blobToBase64(fitted.surveyBlob),
@@ -842,22 +1157,28 @@ export async function runVisionExtraction({
     ? `Automatically resized ${fitted.resizedCount} image${fitted.resizedCount === 1 ? '' : 's'} to fit the 25 MB upload limit (${(fitted.finalJsonBytes / (1024 * 1024)).toFixed(1)} MB sent; originals preserved).`
     : undefined;
 
-  const provider = toProviderTargetConfig(settings);
+  const isGemini = provider.mode === 'byok' && provider.byokProvider === 'gemini';
+
   try {
     const res = await fetchImpl('/api/vision/extract', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         provider,
+        task: 'extract',
+        ...(isGemini ? { mediaResolution: 'MEDIA_RESOLUTION_HIGH' } : {}),
         surveyImage,
         sitePhotos,
         siteContext: {
-          propertyName: site.propertyName,
-          address: site.address,
+          propertyName: locateData?.propertyName ?? site.propertyName,
+          address: locateData?.address ?? site.address,
           lotWidthFt: site.lotWidthFt,
           lotHeightFt: site.lotHeightFt,
-          surveyWidthPx: site.propertySurvey?.widthPx,
-          surveyHeightPx: site.propertySurvey?.heightPx,
+          surveyWidthPx: workingSurveyWidthPx,
+          surveyHeightPx: workingSurveyHeightPx,
+          scaleText: locateData?.scaleText,
+          northAngleDegHint: locateData?.northAngleDeg,
+          isCroppedSurvey: Boolean(croppedResult),
           sitePhotoIds: site.sitePhotos.map((p) => ({ id: p.id, title: p.title })),
         },
       }),
@@ -883,26 +1204,69 @@ export async function runVisionExtraction({
       return parsed;
     }
 
+    const mergedRawData: Partial<VisionExtractionOutput> = {
+      ...parsed.data,
+      propertyName: parsed.data.propertyName ?? locateData?.propertyName,
+      address: parsed.data.address ?? locateData?.address,
+      latitude: parsed.data.latitude ?? locateData?.latitude,
+      longitude: parsed.data.longitude ?? locateData?.longitude,
+      usdaZone: parsed.data.usdaZone ?? locateData?.usdaZone,
+      usdaSubzone: parsed.data.usdaSubzone ?? locateData?.usdaSubzone,
+      northAngleDeg: locateData?.northAngleDeg ?? parsed.data.northAngleDeg,
+      strippedClutter: Array.from(
+        new Set([...(locateData?.strippedClutter ?? []), ...(parsed.data.strippedClutter ?? [])]),
+      ),
+    };
+
     const surveyDims =
-      site.propertySurvey && site.propertySurvey.widthPx > 0 && site.propertySurvey.heightPx > 0
-        ? { widthPx: site.propertySurvey.widthPx, heightPx: site.propertySurvey.heightPx }
+      workingSurveyWidthPx &&
+      workingSurveyHeightPx &&
+      workingSurveyWidthPx > 0 &&
+      workingSurveyHeightPx > 0
+        ? { widthPx: workingSurveyWidthPx, heightPx: workingSurveyHeightPx }
         : undefined;
-    const resolved = resolveExtractionCoordinates(parsed.data, surveyDims);
+    const resolved = resolveExtractionCoordinates(mergedRawData, surveyDims, {
+      reorigin: true,
+    });
+
+    const underlayUpdate: UnderlayUpdatePayload | undefined = surveyImage
+      ? {
+          ...(croppedResult
+            ? {
+                croppedBlob: croppedResult.blob,
+                croppedWidthPx: croppedResult.widthPx,
+                croppedHeightPx: croppedResult.heightPx,
+              }
+            : { clearCrop: true }),
+          ...(resolved.underlayPlacement
+            ? {
+                underlayOffsetXFt: resolved.underlayPlacement.offsetXFt,
+                underlayOffsetYFt: resolved.underlayPlacement.offsetYFt,
+                underlayWidthFt: resolved.underlayPlacement.widthFt,
+                underlayHeightFt: resolved.underlayPlacement.heightFt,
+              }
+            : {}),
+        }
+      : undefined;
+
+    const allWarnings = [...passWarnings, ...parsed.warnings, ...resolved.warnings];
 
     if (parsed.status === 'ok') {
       return {
         status: 'ok',
         data: resolved.data as VisionExtractionOutput,
-        warnings: [...parsed.warnings, ...resolved.warnings],
+        warnings: allWarnings,
         ...(resizeNotice ? { resizeNotice } : {}),
+        ...(underlayUpdate ? { underlayUpdate } : {}),
       };
     }
 
     return {
       status: 'partial',
       data: resolved.data,
-      warnings: [...parsed.warnings, ...resolved.warnings],
+      warnings: allWarnings,
       ...(resizeNotice ? { resizeNotice } : {}),
+      ...(underlayUpdate ? { underlayUpdate } : {}),
     };
   } catch (err) {
     return {

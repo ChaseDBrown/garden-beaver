@@ -64,6 +64,11 @@ describe('SiteReviewDrawer Property Survey & Site Photo uploads', () => {
     const opacitySlider = screen.getByLabelText(/Survey underlay opacity/i);
     fireEvent.change(opacitySlider, { target: { value: '0.45' } });
     expect(onUpdateSurvey).toHaveBeenCalledWith({ opacity: 0.45 });
+
+    const autoCropCheckbox = screen.getByLabelText(/Auto-crop to property lot/i);
+    expect(autoCropCheckbox).toBeChecked();
+    fireEvent.click(autoCropCheckbox);
+    expect(autoCropCheckbox).not.toBeChecked();
   });
 
   it('shows PDF page picker for multi-page Property Surveys and switches pages', async () => {

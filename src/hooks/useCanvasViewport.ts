@@ -20,7 +20,10 @@ export interface CanvasViewportController {
   clientToWorldPoint: (clientX: number, clientY: number) => Point;
 }
 
-export function useCanvasViewport(bounds: SiteBounds): CanvasViewportController {
+export function useCanvasViewport(
+  bounds: SiteBounds,
+  leftInsetPx = 0,
+): CanvasViewportController {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [containerSize, setContainerSize] = useState<{ width: number; height: number }>({
     width: 1200,
@@ -28,8 +31,15 @@ export function useCanvasViewport(bounds: SiteBounds): CanvasViewportController 
   });
 
   const baseViewBox = useMemo(
-    () => computeFitViewBox(bounds, containerSize.width, containerSize.height),
-    [bounds, containerSize.width, containerSize.height],
+    () =>
+      computeFitViewBox(
+        bounds,
+        containerSize.width,
+        containerSize.height,
+        undefined,
+        leftInsetPx,
+      ),
+    [bounds, containerSize.width, containerSize.height, leftInsetPx],
   );
 
   const [zoom, setZoom] = useState<number>(1);

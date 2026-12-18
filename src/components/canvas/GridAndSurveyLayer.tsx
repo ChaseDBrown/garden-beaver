@@ -14,6 +14,7 @@ export interface GridAndSurveyLayerProps {
   propertySurvey?: PropertySurvey;
   surveyAssetUrl?: string;
   showSurveyUnderlay?: boolean;
+  surveyComparisonMode?: 'overlay' | 'original-survey' | 'extracted-base';
 }
 
 export const GridAndSurveyLayer: React.FC<GridAndSurveyLayerProps> = ({
@@ -25,6 +26,7 @@ export const GridAndSurveyLayer: React.FC<GridAndSurveyLayerProps> = ({
   propertySurvey,
   surveyAssetUrl,
   showSurveyUnderlay = false,
+  surveyComparisonMode = 'overlay',
 }) => {
   const { canvas } = BOTANICAL_ATLAS_THEME;
 
@@ -95,19 +97,25 @@ export const GridAndSurveyLayer: React.FC<GridAndSurveyLayerProps> = ({
       )}
 
       {/* Toggleable Property Survey underlay (Site Review) */}
-      {showSurveyUnderlay && propertySurvey?.visible && surveyAssetUrl && (
-        <image
-          data-layer="property-survey-underlay"
-          href={surveyAssetUrl}
-          x={0}
-          y={0}
-          width={lotWidthFt}
-          height={lotHeightFt}
-          preserveAspectRatio="xMidYMid meet"
-          opacity={propertySurvey.opacity}
-          pointerEvents="none"
-        />
-      )}
+      {showSurveyUnderlay && propertySurvey?.visible && surveyAssetUrl && (() => {
+        const useAlignedUnderlay =
+          surveyComparisonMode === 'overlay' &&
+          propertySurvey.underlayWidthFt !== undefined &&
+          propertySurvey.underlayHeightFt !== undefined;
+        return (
+          <image
+            data-layer="property-survey-underlay"
+            href={surveyAssetUrl}
+            x={useAlignedUnderlay ? (propertySurvey.underlayOffsetXFt ?? 0) : 0}
+            y={useAlignedUnderlay ? (propertySurvey.underlayOffsetYFt ?? 0) : 0}
+            width={useAlignedUnderlay ? propertySurvey.underlayWidthFt! : lotWidthFt}
+            height={useAlignedUnderlay ? propertySurvey.underlayHeightFt! : lotHeightFt}
+            preserveAspectRatio="xMidYMid meet"
+            opacity={propertySurvey.opacity}
+            pointerEvents="none"
+          />
+        );
+      })()}
 
       {/* Minor Coordinate Grid lines */}
       <g stroke={canvas.gridMinor} strokeWidth={0.06 * strokeScale} strokeOpacity={0.35} pointerEvents="none">

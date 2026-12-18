@@ -28,6 +28,7 @@ export function computeFitViewBox(
   containerWidth: number,
   containerHeight: number,
   paddingFt = DEFAULT_VIEW_PADDING_FT,
+  leftInsetPx = 0,
 ): ViewBox {
   const paddedW = Math.max(20, bounds.width + paddingFt * 2);
   const paddedH = Math.max(20, bounds.height + paddingFt * 2);
@@ -43,7 +44,10 @@ export function computeFitViewBox(
     };
   }
 
-  const containerAspect = containerWidth / containerHeight;
+  const effectiveInset =
+    containerWidth > leftInsetPx + 240 ? Math.max(0, leftInsetPx) : 0;
+  const availableWidth = containerWidth - effectiveInset;
+  const containerAspect = availableWidth / containerHeight;
   const boundsAspect = paddedW / paddedH;
 
   let width = paddedW;
@@ -54,10 +58,13 @@ export function computeFitViewBox(
     height = paddedW / containerAspect;
   }
 
+  const fullWidth = width * (containerWidth / availableWidth);
+  const centerFracX = (effectiveInset + availableWidth / 2) / containerWidth;
+
   return {
-    x: centerX - width / 2,
+    x: centerX - centerFracX * fullWidth,
     y: centerY - height / 2,
-    width,
+    width: fullWidth,
     height,
   };
 }

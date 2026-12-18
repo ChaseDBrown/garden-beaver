@@ -558,6 +558,7 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
               : site.propertySurvey
           }
           surveyAssetUrl={surveyAssetUrl}
+          surveyComparisonMode={surveyComparisonMode}
           showSurveyUnderlay={
             activeTab === 'site-review' && surveyComparisonMode !== 'extracted-base'
           }

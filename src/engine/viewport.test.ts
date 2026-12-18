@@ -25,6 +25,12 @@ describe('viewport coordinate math', () => {
     // Center of bounds (40, 55) should match center of viewBox
     expect(vb.x + vb.width / 2).toBeCloseTo(40, 5);
     expect(vb.y + vb.height / 2).toBeCloseTo(55, 5);
+
+    // With a left drawer inset of 380px on a 1000px container, (40, 55) sits at (380 + 620/2) = 690px (fracX = 0.69)
+    const vbInset = computeFitViewBox(bounds, 1000, 500, 10, 380);
+    const screenFracX = (40 - vbInset.x) / vbInset.width;
+    expect(screenFracX).toBeCloseTo(0.69, 4);
+    expect(vbInset.y + vbInset.height / 2).toBeCloseTo(55, 5);
   });
 
   it('keeps the world point under the cursor stationary when zooming', () => {

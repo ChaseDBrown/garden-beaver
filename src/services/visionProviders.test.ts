@@ -142,7 +142,7 @@ describe('visionProviders adapter request and response formatting', () => {
     expect(lookupBody.messages[0]?.content).toMatch(/\bcode\b/i);
   });
 
-  it('requests normalized-1000 coordinates when Property Survey is attached and filters Gemini thought parts', () => {
+  it('requests normalized-1000 coordinates when Property Survey is attached, formats Gemini system_instruction/image-first/mediaResolution, and filters thought parts', () => {
     const withSurvey = formatProviderExtractRequest({
       provider: {
         mode: 'byok',
@@ -150,6 +150,8 @@ describe('visionProviders adapter request and response formatting', () => {
         apiKey: 'gem-key',
         model: 'gemini-4-hydrogen',
       },
+      task: 'extract',
+      mediaResolution: 'MEDIA_RESOLUTION_HIGH',
       surveyImage: {
         id: 'survey-1',
         label: 'Plat',
@@ -159,12 +161,48 @@ describe('visionProviders adapter request and response formatting', () => {
       siteContext: {
         surveyWidthPx: 2000,
         surveyHeightPx: 1500,
+        lotWidthFt: 80,
+        lotHeightFt: 100,
+        scaleText: '1" = 20\'',
+        northAngleDegHint: 14,
+        isCroppedSurvey: true,
       },
     });
-    const gemBody = withSurvey.body as { contents: Array<{ parts: Array<{ text?: string }> }> };
-    const promptText = gemBody.contents[0]?.parts[0]?.text ?? '';
-    expect(promptText).toContain('normalized-1000');
-    expect(promptText).toContain('2000 × 1500 px');
+    const gemBody = withSurvey.body as {
+      system_instruction: { parts: Array<{ text?: string }> };
+      contents: Array<{ parts: Array<{ text?: string; inline_data?: unknown }> }>;
+      generationConfig: { mediaResolution?: string };
+    };
+    const systemText = gemBody.system_instruction.parts[0]?.text ?? '';
+    const contentParts = gemBody.contents[0]?.parts ?? [];
+    const userText = contentParts[1]?.text ?? '';
+    expect(systemText).toContain('normalized-1000');
+    expect(systemText).toContain('cropped Property Survey');
+    expect(contentParts[0]?.inline_data).toBeDefined();
+    expect(userText).toContain('2000 × 1500 px');
+    expect(userText).toContain('1" = 20\'');
+    expect(userText).not.toContain('Estimated canvas bounds');
+    expect(gemBody.generationConfig.mediaResolution).toBe('MEDIA_RESOLUTION_HIGH');
+
+    const locateReq = formatProviderExtractRequest({
+      provider: {
+        mode: 'byok',
+        byokProvider: 'gemini',
+        apiKey: 'gem-key',
+        model: 'gemini-3.5-flash-lite',
+      },
+      task: 'locate-lot',
+      surveyImage: {
+        id: 'survey-1',
+        label: 'Plat',
+        mimeType: 'image/png',
+        base64Data: 'QUJD',
+      },
+    });
+    const locateBody = locateReq.body as {
+      system_instruction: { parts: Array<{ text?: string }> };
+    };
+    expect(locateBody.system_instruction.parts[0]?.text ?? '').toContain('lotBoundingBox');
 
     const withoutSurvey = formatProviderExtractRequest({
       provider: {
@@ -183,9 +221,11 @@ describe('visionProviders adapter request and response formatting', () => {
       ],
     });
     const photoOnlyBody = withoutSurvey.body as {
-      contents: Array<{ parts: Array<{ text?: string }> }>;
+      system_instruction: { parts: Array<{ text?: string }> };
     };
-    expect(photoOnlyBody.contents[0]?.parts[0]?.text ?? '').toContain('"coordinateSpace": "feet"');
+    expect(photoOnlyBody.system_instruction.parts[0]?.text ?? '').toContain(
+      '"coordinateSpace": "feet"',
+    );
 
     // Thinking parts (thought: true) must be excluded from extracted JSON
     expect(

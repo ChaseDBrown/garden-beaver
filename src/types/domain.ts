@@ -112,6 +112,7 @@ export interface SlopeZone {
 export interface PropertySurvey {
   assetId: string;
   pdfAssetId?: string;
+  croppedAssetId?: string;
   fileName: string;
   mimeType: string;
   sourceType: 'image' | 'pdf';
@@ -119,6 +120,12 @@ export interface PropertySurvey {
   selectedPage: number;
   widthPx: number;
   heightPx: number;
+  croppedWidthPx?: number;
+  croppedHeightPx?: number;
+  underlayOffsetXFt?: number;
+  underlayOffsetYFt?: number;
+  underlayWidthFt?: number;
+  underlayHeightFt?: number;
   opacity: number;
   visible: boolean;
 }

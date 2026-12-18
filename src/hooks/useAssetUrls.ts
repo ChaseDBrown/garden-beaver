@@ -63,6 +63,9 @@ export function useAssetUrls(
     if (site.propertySurvey?.assetId) {
       neededIds.push(site.propertySurvey.assetId);
     }
+    if (site.propertySurvey?.croppedAssetId) {
+      neededIds.push(site.propertySurvey.croppedAssetId);
+    }
     for (const photo of site.sitePhotos) {
       if (photo.assetId) {
         neededIds.push(photo.assetId);
@@ -112,7 +115,13 @@ export function useAssetUrls(
     return () => {
       cancelled = true;
     };
-  }, [site.propertySurvey?.assetId, site.sitePhotos, dbName, reloadTick]);
+  }, [
+    site.propertySurvey?.assetId,
+    site.propertySurvey?.croppedAssetId,
+    site.sitePhotos,
+    dbName,
+    reloadTick,
+  ]);
 
   // Revoke all object URLs on unmount
   useEffect(() => {
