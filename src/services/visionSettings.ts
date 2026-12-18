@@ -26,10 +26,19 @@ export interface VisionTestResult {
 }
 
 export const DEFAULT_BYOK_MODELS: Record<ByokProvider, string> = {
-  gemini: 'gemini-4-hydrogen',
+  gemini: 'gemini-helium',
   openai: 'gpt-4.1-mini',
   anthropic: 'claude-sonnet-4-20250514',
 };
+
+const DEPRECATED_GEMINI_MODELS: ReadonlySet<string> = new Set([
+  'gemini-2.5-flash',
+  'gemini-3.1-flash-lite',
+  'gemini-3.6-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-3.8-flash',
+  'gemini-4-hydrogen',
+]);
 
 export interface ByokModelPreset {
   id: string;
@@ -39,16 +48,8 @@ export interface ByokModelPreset {
 export const BYOK_MODEL_PRESETS: Partial<Record<ByokProvider, readonly ByokModelPreset[]>> = {
   gemini: [
     {
-      id: 'gemini-3.5-flash-lite',
-      label: 'Gemini 3.5 Flash-Lite — Lowest cost',
-    },
-    {
-      id: 'gemini-3.8-flash',
-      label: 'Gemini 3.8 Flash — Fast / balanced',
-    },
-    {
-      id: 'gemini-4-hydrogen',
-      label: 'Gemini 4 Hydrogen — Default (highest vision accuracy)',
+      id: 'gemini-helium',
+      label: 'Gemini Helium — Default (best accuracy & efficiency)',
     },
   ],
 };
@@ -115,12 +116,7 @@ export function loadVisionSettings(storage?: StorageLike): VisionSettings {
       byokModels: {
         gemini: (() => {
           const savedGemini = parsed.byokModels?.gemini?.trim();
-          if (
-            !savedGemini ||
-            savedGemini === 'gemini-2.5-flash' ||
-            savedGemini === 'gemini-3.1-flash-lite' ||
-            savedGemini === 'gemini-3.6-flash'
-          ) {
+          if (!savedGemini || DEPRECATED_GEMINI_MODELS.has(savedGemini)) {
             return defaults.byokModels.gemini;
           }
           return savedGemini;
