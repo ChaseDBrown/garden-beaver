@@ -322,8 +322,8 @@ describe('visionExtraction schema validation and recovery', () => {
     }
   });
 
-  it('defaults Gemini to gemini-4-hydrogen, migrates legacy saved models, and preserves selectable/custom models', () => {
-    expect(DEFAULT_BYOK_MODELS.gemini).toBe('gemini-4-hydrogen');
+  it('defaults Gemini to gemini-helium, migrates legacy/removed saved models, and preserves custom models', () => {
+    expect(DEFAULT_BYOK_MODELS.gemini).toBe('gemini-helium');
 
     const store = new Map<string, string>();
     const storage: Storage = {
@@ -341,7 +341,14 @@ describe('visionExtraction schema validation and recovery', () => {
       },
     };
 
-    for (const deprecatedModel of ['gemini-2.5-flash', 'gemini-3.1-flash-lite', 'gemini-3.6-flash']) {
+    for (const deprecatedModel of [
+      'gemini-2.5-flash',
+      'gemini-3.1-flash-lite',
+      'gemini-3.6-flash',
+      'gemini-3.5-flash-lite',
+      'gemini-3.8-flash',
+      'gemini-4-hydrogen',
+    ]) {
       const legacy = {
         ...getDefaultVisionSettings(),
         mode: 'byok',
@@ -353,10 +360,10 @@ describe('visionExtraction schema validation and recovery', () => {
         },
       };
       storage.setItem(VISION_SETTINGS_STORAGE_KEY, JSON.stringify(legacy));
-      expect(loadVisionSettings(storage).byokModels.gemini).toBe('gemini-4-hydrogen');
+      expect(loadVisionSettings(storage).byokModels.gemini).toBe('gemini-helium');
     }
 
-    for (const supportedModel of ['gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-4-custom']) {
+    for (const supportedModel of ['gemini-helium', 'gemini-4-custom']) {
       const saved = {
         ...getDefaultVisionSettings(),
         mode: 'byok',

@@ -88,7 +88,7 @@ describe('VisionSettingsModal', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('offers Gemini presets (gemini-3.5-flash-lite, gemini-3.8-flash, and default gemini-4-hydrogen) and custom model ID entry', () => {
+  it('offers gemini-helium as the sole Gemini preset alongside custom model ID entry', () => {
     const onSave = vi.fn();
     const onClose = vi.fn();
 
@@ -102,21 +102,15 @@ describe('VisionSettingsModal', () => {
     );
 
     const modelSelect = screen.getByLabelText(/^Model Name$/i) as HTMLSelectElement;
-    expect(modelSelect.value).toBe('gemini-4-hydrogen');
+    expect(modelSelect.value).toBe('gemini-helium');
 
     const presetValues = Array.from(modelSelect.options).map((opt) => opt.value);
-    expect(presetValues).toEqual([
-      'gemini-3.5-flash-lite',
-      'gemini-3.8-flash',
-      'gemini-4-hydrogen',
-      '__custom__',
-    ]);
+    expect(presetValues).toEqual(['gemini-helium', '__custom__']);
     expect(presetValues).not.toContain('gemini-3.1-flash-lite');
     expect(presetValues).not.toContain('gemini-3.6-flash');
-
-    // Switch to Gemini 3.8 Flash preset
-    fireEvent.change(modelSelect, { target: { value: 'gemini-3.8-flash' } });
-    expect(modelSelect.value).toBe('gemini-3.8-flash');
+    expect(presetValues).not.toContain('gemini-3.5-flash-lite');
+    expect(presetValues).not.toContain('gemini-3.8-flash');
+    expect(presetValues).not.toContain('gemini-4-hydrogen');
 
     // Switch to Custom model ID
     fireEvent.change(modelSelect, { target: { value: '__custom__' } });
