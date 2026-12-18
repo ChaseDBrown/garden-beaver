@@ -4,6 +4,8 @@ import react from '@vitejs/plugin-react';
 import { visionProxyPlugin } from './vite-plugin-vision-proxy';
 
 export default defineConfig({
+  // Relative base so the build works from any path (e.g. GitHub Pages project sites).
+  base: './',
   plugins: [react(), visionProxyPlugin()],
   test: {
     environment: 'jsdom',
