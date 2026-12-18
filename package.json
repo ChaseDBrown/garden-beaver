@@ -11,6 +11,7 @@
     "typecheck": "tsc --noEmit && tsc -p tsconfig.e2e.json --noEmit",
     "lint": "eslint .",
     "lint:glossary": "node scripts/check-glossary.mjs",
+    "inspect:archive": "node scripts/inspect-archive.mjs",
     "test": "vitest run",
     "test:ui": "playwright test",
     "check": "npm run typecheck && npm run lint && npm run lint:glossary && npm run test"

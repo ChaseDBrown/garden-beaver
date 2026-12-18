@@ -39,6 +39,7 @@ export type VisionProxyMiddleware = (
 export interface VisionProxyOptions {
   fetchImpl?: typeof fetch;
   maxBodyBytes?: number;
+  enableLogging?: boolean;
 }
 
 const VISION_ROUTES = new Set([
@@ -219,6 +220,7 @@ export function createVisionProxyMiddleware(
 ): VisionProxyMiddleware {
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   const maxBodyBytes = options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
+  const logEnabled = options.enableLogging ?? !getProcessEnv()?.VITEST;
 
   return (req, res, next) => {
     const pathname = (req.url ?? '').split('?')[0] ?? '';
@@ -379,6 +381,11 @@ export function createVisionProxyMiddleware(
 
         if (!upstreamRes.ok) {
           const message = extractUpstreamErrorMessage(rawUpstreamText, upstreamRes.status);
+          if (logEnabled) {
+            console.warn(
+              `[vision-proxy] ${pathname} ${providerLabel}/${model} -> HTTP ${upstreamRes.status} (${latencyMs}ms): ${message}`,
+            );
+          }
           sendProxyError(
             res,
             upstreamRes.status >= 400 ? upstreamRes.status : 502,
@@ -415,6 +422,12 @@ export function createVisionProxyMiddleware(
         }
 
         const rawText = extractTextFromProviderResponse(providerLabel, parsedUpstreamJson);
+        if (logEnabled) {
+          const taskLabel = typeof body.task === 'string' ? ` task=${body.task}` : '';
+          console.info(
+            `[vision-proxy] ${pathname}${taskLabel} ${providerLabel}/${model} -> 200 (${latencyMs}ms, ${rawText.length} chars)`,
+          );
+        }
         sendJson(res, 200, {
           ok: true,
           provider: providerLabel,
