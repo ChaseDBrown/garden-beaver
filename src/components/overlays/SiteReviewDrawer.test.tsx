@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { INITIAL_SITE_BASE } from '../../data/sampleSite';
+import { getDefaultVisionSettings } from '../../services/visionExtraction';
 import type { SiteBase } from '../../types/domain';
 import { SiteReviewDrawer } from './SiteReviewDrawer';
 
@@ -81,6 +82,7 @@ describe('SiteReviewDrawer Property Survey & Site Photo uploads', () => {
       pageNumber,
       widthPx: 2000,
       heightPx: 2600,
+      renderScale: 2,
     }));
 
     const siteWithPdf: SiteBase = {
@@ -319,7 +321,7 @@ describe('SiteReviewDrawer Property Survey & Site Photo uploads', () => {
     fireEvent.click(screen.getByRole('button', { name: /Configure Vision Provider/i }));
     expect(onOpenVisionSettings).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(screen.getByRole('button', { name: /Extract from Survey & Photos/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Extract Survey Geometry/i }));
     await waitFor(() => expect(onApplyExtraction).toHaveBeenCalledTimes(1));
     expect(screen.getByText(/Stripped 2 survey clutter items/i)).toBeInTheDocument();
 
@@ -351,7 +353,7 @@ describe('SiteReviewDrawer Property Survey & Site Photo uploads', () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /Extract from Survey & Photos/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Extract Survey Geometry/i }));
     await waitFor(() => expect(onApplyExtraction).toHaveBeenCalledTimes(2));
     expect(await screen.findByText(/Partial extraction applied/i)).toBeInTheDocument();
 
@@ -377,11 +379,136 @@ describe('SiteReviewDrawer Property Survey & Site Photo uploads', () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /Extract from Survey & Photos/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Extract Survey Geometry/i }));
     expect(await screen.findByRole('alert')).toHaveTextContent(
       /Local VLM server unreachable/i,
     );
     expect(onApplyExtraction).toHaveBeenCalledTimes(2);
+  });
+
+  it('displays persisted extraction scale/model metadata and runs Analyze Site Photos pass separately', async () => {
+    const onApplyPhotoAnalysis = vi.fn();
+    const runPhotoAnalysis = vi.fn(async () => ({
+      status: 'ok' as const,
+      data: {
+        heightUpdates: [{ obstacleId: 'obs-1', heightFt: 26 }],
+        newObstacles: [],
+        newExistingFeatures: [],
+        newSlopeZones: [],
+      },
+      warnings: [],
+      model: 'gemini-3.5-flash-lite',
+    }));
+
+    const { rerender } = render(
+      <SiteReviewDrawer
+        site={{
+          ...INITIAL_SITE_BASE,
+          sitePhotos: [],
+          propertySurvey: {
+            assetId: 's1',
+            fileName: 'plat.pdf',
+            mimeType: 'image/png',
+            sourceType: 'pdf',
+            pageCount: 1,
+            selectedPage: 1,
+            widthPx: 1836,
+            heightPx: 2376,
+            pdfRenderScale: 3,
+            opacity: 0.68,
+            visible: true,
+            lastExtraction: {
+              provider: 'gemini',
+              model: 'gemini-3.5-flash-lite',
+              method: 'extract',
+              cadSnapped: true,
+              scaleSource: '1" = 30\' (PDF)',
+              extractedAt: '2026-12-18T00:00:00.000Z',
+            },
+          },
+        }}
+        visionSettings={{
+          ...getDefaultVisionSettings(),
+          mode: 'local-openai',
+          localEndpointUrl: 'http://127.0.0.1:8080/v1',
+          localModel: 'Qwen4-35B-A3B-GGUF',
+        }}
+        selectedPhotoId={null}
+        onSelectPhoto={vi.fn()}
+        onSetSurvey={vi.fn()}
+        onUpdateSurvey={vi.fn()}
+        onAddPhotos={vi.fn()}
+        onRegisterAssetBlob={vi.fn()}
+        onApplyPhotoAnalysis={onApplyPhotoAnalysis}
+        runPhotoAnalysis={runPhotoAnalysis}
+        onDone={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText(/Scale: 1" = 30' \(PDF\) · Model: gemini-3\.5-flash-lite · 2-pass \+ CAD/i)).toBeInTheDocument();
+    const refineCheckbox = screen.getByLabelText(/Refine alignment \(extra pass\)/i) as HTMLInputElement;
+    expect(refineCheckbox).toBeChecked();
+    expect(screen.getByRole('button', { name: /Analyze Site Photos/i })).toBeDisabled();
+
+    // Refine checkbox is hidden when using cloud BYOK or offline-fixture
+    rerender(
+      <SiteReviewDrawer
+        site={{
+          ...INITIAL_SITE_BASE,
+          propertySurvey: {
+            assetId: 's1',
+            fileName: 'plat.pdf',
+            mimeType: 'image/png',
+            sourceType: 'pdf',
+            pageCount: 1,
+            selectedPage: 1,
+            widthPx: 1836,
+            heightPx: 2376,
+            pdfRenderScale: 3,
+            opacity: 0.68,
+            visible: true,
+          },
+        }}
+        visionSettings={{
+          ...getDefaultVisionSettings(),
+          mode: 'byok',
+          byokProvider: 'gemini',
+        }}
+        selectedPhotoId={null}
+        onSelectPhoto={vi.fn()}
+        onSetSurvey={vi.fn()}
+        onUpdateSurvey={vi.fn()}
+        onAddPhotos={vi.fn()}
+        onRegisterAssetBlob={vi.fn()}
+        onApplyPhotoAnalysis={onApplyPhotoAnalysis}
+        runPhotoAnalysis={runPhotoAnalysis}
+        onDone={vi.fn()}
+      />,
+    );
+    expect(screen.queryByLabelText(/Refine alignment \(extra pass\)/i)).not.toBeInTheDocument();
+
+    rerender(
+      <SiteReviewDrawer
+        site={INITIAL_SITE_BASE}
+        selectedPhotoId={null}
+        onSelectPhoto={vi.fn()}
+        onSetSurvey={vi.fn()}
+        onUpdateSurvey={vi.fn()}
+        onAddPhotos={vi.fn()}
+        onRegisterAssetBlob={vi.fn()}
+        onApplyPhotoAnalysis={onApplyPhotoAnalysis}
+        runPhotoAnalysis={runPhotoAnalysis}
+        onDone={vi.fn()}
+      />,
+    );
+
+    const analyzeBtn = screen.getByRole('button', { name: /Analyze Site Photos/i });
+    expect(analyzeBtn).toBeEnabled();
+    fireEvent.click(analyzeBtn);
+
+    await waitFor(() => expect(onApplyPhotoAnalysis).toHaveBeenCalledTimes(1));
+    expect(runPhotoAnalysis).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/refined 1 Obstacle heights/i)).toBeInTheDocument();
   });
 
   it('spreads multi-upload Site Photos, shows clamped GPS hint, batch-deletes photos, and clears Site Base with confirmation', async () => {

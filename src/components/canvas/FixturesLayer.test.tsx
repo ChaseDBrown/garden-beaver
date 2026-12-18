@@ -111,4 +111,45 @@ describe('FixturesLayer unlock/lock and vertex editing', () => {
     fireEvent.keyDown(vertexBtn, { key: 'Delete' });
     expect(onDeleteObstacleVertex).toHaveBeenCalledWith(customObstacles[0]!.id, 1);
   });
+
+  it('renders translucent obstacle fills while preserving crisp strokes in Property Survey overlay mode', () => {
+    const { container, rerender } = render(
+      <svg>
+        <FixturesLayer
+          lotBoundary={INITIAL_SITE_BASE.lotBoundary}
+          obstacles={INITIAL_SITE_BASE.obstacles}
+          existingFeatures={INITIAL_SITE_BASE.existingFeatures}
+          featureStatuses={INITIAL_SCENARIOS[0]!.featureStatuses}
+          activeTab="site-review"
+          translucentOverlay
+        />
+      </svg>,
+    );
+
+    const obstaclesLayer = container.querySelector('[data-layer="obstacles"]');
+    expect(obstaclesLayer).toHaveAttribute('data-translucent', 'true');
+    const firstPoly = container.querySelector('[data-obstacle-id] polygon');
+    expect(firstPoly).toHaveAttribute('fill-opacity', '0.35');
+
+    rerender(
+      <svg>
+        <FixturesLayer
+          lotBoundary={INITIAL_SITE_BASE.lotBoundary}
+          obstacles={INITIAL_SITE_BASE.obstacles}
+          existingFeatures={INITIAL_SITE_BASE.existingFeatures}
+          featureStatuses={INITIAL_SCENARIOS[0]!.featureStatuses}
+          activeTab="site-review"
+          translucentOverlay={false}
+        />
+      </svg>,
+    );
+
+    expect(container.querySelector('[data-layer="obstacles"]')).not.toHaveAttribute(
+      'data-translucent',
+    );
+    expect(container.querySelector('[data-obstacle-id] polygon')).toHaveAttribute(
+      'fill-opacity',
+      '1',
+    );
+  });
 });

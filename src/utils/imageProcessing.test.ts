@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   estimateBase64Bytes,
+  findStrongestAxisLine,
   fitImagesToPayloadBudget,
   isUsableLotBoundingBox,
   normalizeImageOrientation,
+  snapPolygonEdgesToCadSegments,
 } from './imageProcessing';
 
 describe('imageProcessing orientation and payload budget helpers', () => {
@@ -93,5 +95,67 @@ describe('imageProcessing orientation and payload budget helpers', () => {
     expect(isUsableLotBoundingBox({ xMin: 10, yMin: 10, xMax: 990, yMax: 990 })).toBe(false); // almost whole sheet (>92%)
     expect(isUsableLotBoundingBox({ xMin: 800, yMin: 100, xMax: 200, yMax: 700 })).toBe(false); // inverted
     expect(isUsableLotBoundingBox(undefined)).toBe(false);
+  });
+
+  it('finds the strongest horizontal and vertical dark lines and breaks ties closer to center', () => {
+    const w = 100;
+    const h = 100;
+    const buf = new Uint8Array(w * h).fill(255);
+
+    // Draw dark horizontal line at y = 24 from x = 10..90
+    for (let x = 10; x <= 90; x++) {
+      buf[24 * w + x] = 20;
+    }
+    // Draw a weaker dashed line at y = 20 and a sheet border inside edge margin at y = 1
+    for (let x = 10; x <= 90; x += 2) {
+      buf[20 * w + x] = 20;
+    }
+    for (let x = 0; x < w; x++) {
+      buf[1 * w + x] = 0;
+    }
+
+    expect(findStrongestAxisLine(buf, w, h, 'horizontal', 10, 90, 22, 10)).toBe(24);
+    expect(findStrongestAxisLine(buf, w, h, 'horizontal', 10, 90, 3, 2)).toBeNull();
+
+    // Vertical tie-breaking: two equally solid lines at x = 30 and x = 40; center 38 picks 40
+    for (let y = 15; y <= 85; y++) {
+      buf[y * w + 30] = 10;
+      buf[y * w + 40] = 10;
+    }
+    expect(findStrongestAxisLine(buf, w, h, 'vertical', 15, 85, 38, 12)).toBe(40);
+    expect(findStrongestAxisLine(buf, w, h, 'vertical', 15, 85, 70, 5)).toBeNull();
+
+    // 3-px wide CAD stroke at x = 60, 61, 62 snaps to stroke center 61 even when center is near outer edge
+    for (let y = 15; y <= 85; y++) {
+      buf[y * w + 60] = 15;
+      buf[y * w + 61] = 15;
+      buf[y * w + 62] = 15;
+    }
+    expect(findStrongestAxisLine(buf, w, h, 'vertical', 15, 85, 59, 6)).toBe(61);
+  });
+
+  it('snaps slightly offset straight polygon edges onto matching CAD segments and ignores distant or tilted ones', () => {
+    const snapped = snapPolygonEdgesToCadSegments(
+      [
+        { x: 10.7, y: 20.6 },
+        { x: 30.8, y: 20.6 },
+        { x: 30.8, y: 50.0 },
+        { x: 10.7, y: 50.0 },
+      ],
+      [
+        // Matches top edge (0.6 ft off) and left edge (0.7 ft off)
+        { x1: 8, y1: 20, x2: 35, y2: 20 },
+        { x1: 10, y1: 18, x2: 10, y2: 52 },
+        // Too far (5 ft from right edge)
+        { x1: 35.8, y1: 18, x2: 35.8, y2: 52 },
+        // Too tilted (25 deg off horizontal near bottom edge)
+        { x1: 10, y1: 50, x2: 30, y2: 59 },
+      ],
+    );
+
+    expect(snapped[0]).toEqual({ x: 10, y: 20 });
+    expect(snapped[1]).toEqual({ x: 30.8, y: 20 });
+    expect(snapped[2]).toEqual({ x: 30.8, y: 50 });
+    expect(snapped[3]).toEqual({ x: 10, y: 50 });
   });
 });

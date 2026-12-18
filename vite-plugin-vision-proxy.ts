@@ -1,6 +1,7 @@
 import type { Connect, Plugin } from 'vite';
 import {
   buildOfflineFixtureExtraction,
+  buildOfflineFixturePhotoAnalysis,
   extractTextFromProviderResponse,
   formatProviderExtractRequest,
   formatProviderPlantLookupRequest,
@@ -279,9 +280,11 @@ export function createVisionProxyMiddleware(
           return;
         }
         if (pathname === '/api/vision/extract') {
-          const fixture = buildOfflineFixtureExtraction(
-            body.siteContext as VisionExtractionRequestPayload['siteContext'],
-          );
+          const siteContext = body.siteContext as VisionExtractionRequestPayload['siteContext'];
+          const fixture =
+            body.task === 'analyze-photos'
+              ? buildOfflineFixturePhotoAnalysis(siteContext)
+              : buildOfflineFixtureExtraction(siteContext);
           sendJson(res, 200, {
             ok: true,
             provider: 'offline-fixture',
@@ -325,7 +328,12 @@ export function createVisionProxyMiddleware(
           } satisfies VisionPlantLookupRequestPayload);
         } else {
           const task =
-            body.task === 'locate-lot' || body.task === 'extract' ? body.task : undefined;
+            body.task === 'locate-lot' ||
+            body.task === 'extract' ||
+            body.task === 'refine' ||
+            body.task === 'analyze-photos'
+              ? body.task
+              : undefined;
           const mediaResolution =
             body.mediaResolution === 'MEDIA_RESOLUTION_HIGH'
               ? body.mediaResolution

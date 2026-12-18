@@ -7,6 +7,7 @@ export interface SlopeZonesLayerProps {
   slopeZones: readonly SlopeZone[];
   interactive?: boolean;
   selectedSlopeZoneId?: string | null;
+  translucentOverlay?: boolean;
   onSelectSlopeZone?: (zoneId: string) => void;
 }
 
@@ -20,6 +21,7 @@ export const SlopeZonesLayer: React.FC<SlopeZonesLayerProps> = ({
   slopeZones,
   interactive = false,
   selectedSlopeZoneId = null,
+  translucentOverlay = false,
   onSelectSlopeZone,
 }) => {
   const patternId = useId();
@@ -31,6 +33,7 @@ export const SlopeZonesLayer: React.FC<SlopeZonesLayerProps> = ({
     <g
       data-layer="slope-zones"
       data-interactive={interactive ? 'true' : 'false'}
+      opacity={translucentOverlay ? 0.75 : undefined}
       pointerEvents={interactive ? 'auto' : 'none'}
     >
       <defs>
@@ -74,6 +77,7 @@ export const SlopeZonesLayer: React.FC<SlopeZonesLayerProps> = ({
             <polygon
               points={pts}
               fill={`url(#${patternId})`}
+              fillOpacity={translucentOverlay ? 0.35 : 1}
               stroke={isSelected ? 'var(--accent)' : stroke}
               strokeWidth={isSelected ? 0.55 : 0.28}
               strokeDasharray="1.4 0.9"

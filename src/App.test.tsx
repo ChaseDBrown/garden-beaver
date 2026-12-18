@@ -338,7 +338,7 @@ describe('GardenBeaver App Shell and Calibrated Site Canvas', () => {
       fireEvent.click(screen.getByRole('button', { name: /Save Settings/i }));
 
       // Run extraction into Site Review -> defaults to Extracted Site Base view
-      fireEvent.click(screen.getByRole('button', { name: /Extract from Survey & Photos/i }));
+      fireEvent.click(screen.getByRole('button', { name: /Extract Survey Geometry/i }));
       await waitFor(() =>
         expect(screen.getByText(/Foundation Burford Holly · Editable/i)).toBeInTheDocument(),
       );
@@ -350,10 +350,13 @@ describe('GardenBeaver App Shell and Calibrated Site Canvas', () => {
       expect(container.querySelector('[data-layer="existing-features"]')).toBeInTheDocument();
       expect(container.querySelector('[data-layer="slope-zones"]')).toBeInTheDocument();
 
-      // Toggle to Overlay mode shows Property Survey underlay + extracted Obstacles + Existing Features + Slope Zones
+      // Toggle to Overlay mode shows Property Survey underlay + translucent extracted Obstacles + Existing Features + Slope Zones
       fireEvent.click(screen.getByRole('button', { name: 'Overlay' }));
       expect(container.querySelector('[data-layer="property-survey-underlay"]')).toBeInTheDocument();
-      expect(container.querySelector('[data-layer="obstacles"]')).toBeInTheDocument();
+      expect(container.querySelector('[data-layer="obstacles"]')).toHaveAttribute(
+        'data-translucent',
+        'true',
+      );
       expect(container.querySelector('[data-layer="existing-features"]')).toBeInTheDocument();
       expect(container.querySelector('[data-layer="slope-zones"]')).toBeInTheDocument();
 

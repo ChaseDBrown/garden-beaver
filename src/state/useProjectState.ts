@@ -15,7 +15,7 @@ import {
   saveProjectRecord,
   type PersistedProjectRecord,
 } from '../services/persistence';
-import type { VisionExtractionOutput } from '../services/visionExtraction';
+import type { SitePhotoAnalysisOutput, VisionExtractionOutput } from '../services/visionExtraction';
 import type {
   CanvasTool,
   ClearanceSettings,
@@ -38,7 +38,9 @@ import type {
 } from '../types/domain';
 import {
   compassHeadingToScreenHeading,
+  computeMedianGps,
   gpsToPropertyPosition,
+  isDefaultBlankCoordinates,
   normalizeDegrees,
   spreadOverlappingPinPosition,
   type SiteProjectionReference,
@@ -133,6 +135,7 @@ export type ProjectAction =
   | { type: 'MOVE_BED_CUTOUT_VERTEX'; bedId: string; cutoutIndex: number; vertexIndex: number; point: Point }
   | { type: 'DELETE_BED_CUTOUT'; bedId: string; cutoutIndex: number }
   | { type: 'APPLY_VISION_EXTRACTION'; extraction: Partial<VisionExtractionOutput> }
+  | { type: 'APPLY_SITE_PHOTO_ANALYSIS'; analysis: SitePhotoAnalysisOutput }
   | { type: 'ADD_CUSTOM_SPECIES'; species: PlantSpecies }
   | { type: 'SELECT_PLACEMENT'; placementId: string | null }
   | { type: 'ADD_PLANT_PLACEMENT'; placement: PlantPlacement }
@@ -466,11 +469,41 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
     }
     case 'ADD_SITE_PHOTOS': {
       if (action.photos.length === 0) return state;
+      const combinedPhotos = [...state.site.sitePhotos, ...action.photos];
+      if (isDefaultBlankCoordinates(state.site.latitude, state.site.longitude)) {
+        const medianGps = computeMedianGps(combinedPhotos);
+        if (medianGps) {
+          const derivedZone = deriveUsdaZoneFromLatitude(medianGps.latitude);
+          const nextSitePhotos = reprojectUnmovedGpsPhotos(
+            combinedPhotos,
+            {
+              latitude: medianGps.latitude,
+              longitude: medianGps.longitude,
+              lotWidthFt: state.site.lotWidthFt,
+              lotHeightFt: state.site.lotHeightFt,
+              northAngleDeg: state.site.northAngleDeg,
+            },
+            state.site.northAngleDeg,
+            state.site.northAngleDeg,
+          );
+          return {
+            ...state,
+            site: {
+              ...state.site,
+              latitude: medianGps.latitude,
+              longitude: medianGps.longitude,
+              usdaZone: derivedZone.usdaZone,
+              usdaSubzone: derivedZone.usdaSubzone,
+              sitePhotos: nextSitePhotos,
+            },
+          };
+        }
+      }
       return {
         ...state,
         site: {
           ...state.site,
-          sitePhotos: [...state.site.sitePhotos, ...action.photos],
+          sitePhotos: combinedPhotos,
         },
       };
     }
@@ -1091,9 +1124,19 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
           : state.site.northAngleDeg;
       const northDelta = nextNorth - state.site.northAngleDeg;
 
+      const medianSeedGps =
+        ext.latitude === undefined &&
+        ext.longitude === undefined &&
+        isDefaultBlankCoordinates(state.site.latitude, state.site.longitude)
+          ? computeMedianGps(state.site.sitePhotos)
+          : null;
+
+      const resolvedLatInput = ext.latitude ?? medianSeedGps?.latitude;
+      const resolvedLonInput = ext.longitude ?? medianSeedGps?.longitude;
+
       const derivedZone =
-        ext.latitude !== undefined && ext.usdaZone === undefined
-          ? deriveUsdaZoneFromLatitude(ext.latitude)
+        resolvedLatInput !== undefined && ext.usdaZone === undefined
+          ? deriveUsdaZoneFromLatitude(resolvedLatInput)
           : undefined;
 
       const nextObstacles: Obstacle[] = ext.obstacles
@@ -1103,7 +1146,7 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
             kind: obs.kind,
             points: obs.points.map((pt) => ({ x: pt.x, y: pt.y })),
             heightFt: obs.heightFt,
-            castsShadow: obs.castsShadow ?? (obs.kind !== 'hardscape' && obs.heightFt > 0),
+            castsShadow: obs.heightFt > 0 ? true : (obs.castsShadow ?? false),
             isFoundation: obs.isFoundation ?? (obs.kind === 'house' || obs.kind === 'porch'),
             isHardscape: obs.isHardscape ?? obs.kind === 'hardscape',
           }))
@@ -1146,13 +1189,13 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
         insightsByPhoto.set(feat.sourcePhotoId, existing);
       }
 
-      const nextLat = ext.latitude ?? state.site.latitude;
-      const nextLon = ext.longitude ?? state.site.longitude;
+      const nextLat = resolvedLatInput ?? state.site.latitude;
+      const nextLon = resolvedLonInput ?? state.site.longitude;
       const nextLotWidthFt = ext.lotWidthFt ?? state.site.lotWidthFt;
       const nextLotHeightFt = ext.lotHeightFt ?? state.site.lotHeightFt;
       const shouldReprojectGps =
-        ext.latitude !== undefined ||
-        ext.longitude !== undefined ||
+        resolvedLatInput !== undefined ||
+        resolvedLonInput !== undefined ||
         ext.lotWidthFt !== undefined ||
         ext.lotHeightFt !== undefined;
 
@@ -1235,6 +1278,101 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
         scenarios: nextScenarios,
         selectedSiteItem: null,
         draftPoints: [],
+      };
+    }
+    case 'APPLY_SITE_PHOTO_ANALYSIS': {
+      const analysis = action.analysis;
+      const heightMap = new Map(
+        analysis.heightUpdates.map((entry) => [entry.obstacleId, entry.heightFt]),
+      );
+
+      const updatedObstacles: Obstacle[] = state.site.obstacles.map((obs) => {
+        const nextHeight = heightMap.get(obs.id);
+        if (nextHeight === undefined) return obs;
+        return {
+          ...obs,
+          heightFt: nextHeight,
+          castsShadow: nextHeight > 0,
+        };
+      });
+
+      const appendedObstacles: Obstacle[] = analysis.newObstacles
+        .filter((obs) => obs.kind !== 'house')
+        .map((obs, idx) => ({
+          id: obs.id ?? generateId(`obs-photo-${idx + 1}`),
+          name: obs.name,
+          kind: obs.kind,
+          points: obs.points.map((pt) => ({ x: pt.x, y: pt.y })),
+          heightFt: obs.heightFt,
+          castsShadow: obs.heightFt > 0 ? true : (obs.castsShadow ?? false),
+          isFoundation: obs.isFoundation ?? obs.kind === 'porch',
+          isHardscape: obs.isHardscape ?? obs.kind === 'hardscape',
+        }));
+
+      const appendedFeatures: ExistingFeature[] = analysis.newExistingFeatures.map((feat, idx) => ({
+        id: feat.id ?? generateId(`feat-photo-${idx + 1}`),
+        name: feat.name,
+        kind: feat.kind,
+        stratum: feat.stratum,
+        center: { x: feat.center.x, y: feat.center.y },
+        canopyRadiusFt: feat.canopyRadiusFt,
+        trunkRadiusFt: feat.trunkRadiusFt,
+        heightFt: feat.heightFt,
+        transmission: feat.transmission,
+        sourcePhotoId: feat.sourcePhotoId,
+        notes: feat.notes ?? 'Detected from placed Site Photo.',
+      }));
+
+      const appendedSlopeZones: SlopeZone[] = analysis.newSlopeZones.map((zone, idx) => ({
+        id: zone.id ?? generateId(`slope-photo-${idx + 1}`),
+        name: zone.name,
+        points: zone.points.map((pt) => ({ x: pt.x, y: pt.y })),
+        steepness: zone.steepness,
+        drainage: zone.drainage,
+        flowAngleDeg: zone.flowAngleDeg,
+        notes: zone.notes ?? '',
+      }));
+
+      const insightsByPhoto = new Map<string, string[]>();
+      for (const feat of appendedFeatures) {
+        if (!feat.sourcePhotoId) continue;
+        const summary = `${feat.name} (${feat.stratum}, ~${Math.round(feat.canopyRadiusFt * 2)} ft spread, ~${Math.round(feat.heightFt)} ft tall)`;
+        const existing = insightsByPhoto.get(feat.sourcePhotoId) ?? [];
+        existing.push(summary);
+        insightsByPhoto.set(feat.sourcePhotoId, existing);
+      }
+
+      const nextSitePhotos = state.site.sitePhotos.map((photo) => {
+        const newInsights = insightsByPhoto.get(photo.id);
+        if (!newInsights || newInsights.length === 0) return photo;
+        return {
+          ...photo,
+          extractedInsights: Array.from(new Set([...photo.extractedInsights, ...newInsights])),
+        };
+      });
+
+      const nextScenarios = state.scenarios.map((sc) => {
+        if (appendedFeatures.length === 0) return sc;
+        const nextStatuses = { ...sc.featureStatuses };
+        for (const feat of appendedFeatures) {
+          nextStatuses[feat.id] = nextStatuses[feat.id] ?? 'Keep';
+        }
+        return {
+          ...sc,
+          featureStatuses: nextStatuses,
+        };
+      });
+
+      return {
+        ...state,
+        site: {
+          ...state.site,
+          obstacles: [...updatedObstacles, ...appendedObstacles],
+          existingFeatures: [...state.site.existingFeatures, ...appendedFeatures],
+          slopeZones: [...state.site.slopeZones, ...appendedSlopeZones],
+          sitePhotos: nextSitePhotos,
+        },
+        scenarios: nextScenarios,
       };
     }
     case 'ADD_CUSTOM_SPECIES':
@@ -1694,6 +1832,11 @@ export function useProjectState(options: UseProjectStateOptions = {}) {
       dispatch({ type: 'APPLY_VISION_EXTRACTION', extraction }),
     [dispatch],
   );
+  const applySitePhotoAnalysis = useCallback(
+    (analysis: SitePhotoAnalysisOutput) =>
+      dispatch({ type: 'APPLY_SITE_PHOTO_ANALYSIS', analysis }),
+    [dispatch],
+  );
 
   const addCustomSpecies = useCallback(
     (species: PlantSpecies) => dispatch({ type: 'ADD_CUSTOM_SPECIES', species }),
@@ -1812,6 +1955,7 @@ export function useProjectState(options: UseProjectStateOptions = {}) {
     moveBedCutoutVertex,
     deleteBedCutout,
     applyVisionExtraction,
+    applySitePhotoAnalysis,
     addCustomSpecies,
     selectPlacement,
     addPlantPlacement,

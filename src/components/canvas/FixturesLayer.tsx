@@ -23,6 +23,7 @@ export interface FixturesLayerProps {
   activeTab: WorkflowTab;
   canvasTool?: CanvasTool;
   selectedSiteItem?: SelectedSiteItem | null;
+  translucentOverlay?: boolean;
   onSelectSiteItem?: (item: SelectedSiteItem | null) => void;
   onStartObstacleVertexDrag?: (obstacleId: string, index: number, e: React.PointerEvent) => void;
   onInsertObstacleVertex?: (obstacleId: string, afterIndex: number, pt: Point) => void;
@@ -39,6 +40,7 @@ export const FixturesLayer: React.FC<FixturesLayerProps> = ({
   activeTab,
   canvasTool = 'select',
   selectedSiteItem = null,
+  translucentOverlay = false,
   onSelectSiteItem,
   onStartObstacleVertexDrag,
   onInsertObstacleVertex,
@@ -129,6 +131,7 @@ export const FixturesLayer: React.FC<FixturesLayerProps> = ({
       <g
         data-layer="obstacles"
         data-interactive={fixturesInteractive ? 'true' : 'false'}
+        data-translucent={translucentOverlay ? 'true' : undefined}
         pointerEvents={fixturesInteractive ? 'auto' : 'none'}
       >
         {obstacles.map((obs) => {
@@ -156,6 +159,7 @@ export const FixturesLayer: React.FC<FixturesLayerProps> = ({
               <polygon
                 points={pointsToAttr(obs.points)}
                 fill={fill}
+                fillOpacity={translucentOverlay ? 0.35 : 1}
                 stroke={isSelected ? 'var(--accent)' : canvas.structureStroke}
                 strokeWidth={isSelected ? 0.55 : obs.kind === 'fence' ? 0.22 : 0.34}
               />
@@ -163,6 +167,7 @@ export const FixturesLayer: React.FC<FixturesLayerProps> = ({
                 <polygon
                   points={pointsToAttr(obs.points)}
                   fill="url(#house-roof-hatch)"
+                  fillOpacity={translucentOverlay ? 0.35 : 1}
                   pointerEvents="none"
                 />
               )}
@@ -173,6 +178,7 @@ export const FixturesLayer: React.FC<FixturesLayerProps> = ({
                   textAnchor="middle"
                   dominantBaseline="central"
                   fill={labelFill}
+                  opacity={translucentOverlay ? 0.72 : 1}
                   fontSize={obs.kind === 'house' ? 1.8 : 1.35}
                   fontWeight={600}
                   paintOrder="stroke"
@@ -288,7 +294,7 @@ export const FixturesLayer: React.FC<FixturesLayerProps> = ({
               key={feat.id}
               data-feature-id={feat.id}
               data-fixed={fixturesInteractive ? 'false' : 'true'}
-              opacity={isRemoved && !isSiteReview ? 0.36 : 0.88}
+              opacity={isRemoved && !isSiteReview ? 0.36 : translucentOverlay ? 0.65 : 0.88}
               style={{ cursor: fixturesInteractive ? 'grab' : undefined }}
               onPointerDown={(e) => {
                 if (!fixturesInteractive) return;
@@ -303,7 +309,15 @@ export const FixturesLayer: React.FC<FixturesLayerProps> = ({
                 cy={feat.center.y}
                 r={feat.canopyRadiusFt}
                 fill={feat.color ? feat.color : 'url(#fixed-canopy-hatch)'}
-                fillOpacity={feat.color ? 0.14 : 1}
+                fillOpacity={
+                  feat.color
+                    ? translucentOverlay
+                      ? 0.08
+                      : 0.14
+                    : translucentOverlay
+                      ? 0.45
+                      : 1
+                }
                 stroke={strokeColor}
                 strokeWidth={isSelected ? 0.5 : 0.28}
                 strokeDasharray={
