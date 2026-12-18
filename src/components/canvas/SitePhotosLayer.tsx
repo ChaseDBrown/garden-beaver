@@ -70,7 +70,7 @@ function buildFovArcPath(
   return `M ${x1} ${y1} A ${radiusFt} ${radiusFt} 0 ${largeArc} 1 ${x2} ${y2}`;
 }
 
-export const SitePhotosLayer: React.FC<SitePhotosLayerProps> = ({
+export const SitePhotosLayer: React.FC<SitePhotosLayerProps> = React.memo(({
   sitePhotos,
   selectedPhotoId,
   rotatingPhotoId = null,
@@ -305,4 +305,4 @@ export const SitePhotosLayer: React.FC<SitePhotosLayerProps> = ({
       })}
     </g>
   );
-};
+});

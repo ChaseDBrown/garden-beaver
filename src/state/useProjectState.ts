@@ -148,6 +148,11 @@ export type ProjectAction =
 export interface UseProjectStateOptions {
   dbName?: string;
   persistDebounceMs?: number;
+  persistPaused?: boolean;
+}
+
+function pointsEqual(a: Point | undefined, b: Point): boolean {
+  return Boolean(a && a.x === b.x && a.y === b.y);
 }
 
 let bedIdSeq = 1;
@@ -597,6 +602,9 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
       };
     }
     case 'MOVE_CALIBRATION_POINT':
+      if (pointsEqual(state.site.calibration[action.which], action.point)) {
+        return state;
+      }
       return {
         ...state,
         site: {
@@ -636,6 +644,9 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
       };
     }
     case 'MOVE_LOT_VERTEX':
+      if (pointsEqual(state.site.lotBoundary[action.index], action.point)) {
+        return state;
+      }
       return {
         ...state,
         site: {
@@ -680,7 +691,11 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
             ? null
             : state.selectedSiteItem,
       };
-    case 'MOVE_OBSTACLE_VERTEX':
+    case 'MOVE_OBSTACLE_VERTEX': {
+      const targetObs = state.site.obstacles.find((obs) => obs.id === action.obstacleId);
+      if (!targetObs || pointsEqual(targetObs.points[action.index], action.point)) {
+        return state;
+      }
       return {
         ...state,
         site: {
@@ -697,6 +712,7 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
           ),
         },
       };
+    }
     case 'INSERT_OBSTACLE_VERTEX':
       return {
         ...state,
@@ -805,7 +821,11 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
             ? null
             : state.selectedSiteItem,
       };
-    case 'MOVE_SLOPE_ZONE_VERTEX':
+    case 'MOVE_SLOPE_ZONE_VERTEX': {
+      const targetZone = state.site.slopeZones.find((zone) => zone.id === action.zoneId);
+      if (!targetZone || pointsEqual(targetZone.points[action.index], action.point)) {
+        return state;
+      }
       return {
         ...state,
         site: {
@@ -822,6 +842,7 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
           ),
         },
       };
+    }
     case 'INSERT_SLOPE_ZONE_VERTEX':
       return {
         ...state,
@@ -1056,7 +1077,12 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
             ? 'select'
             : state.canvasTool,
       };
-    case 'MOVE_BED_VERTEX':
+    case 'MOVE_BED_VERTEX': {
+      const active = state.scenarios.find((s) => s.id === state.activeScenarioId);
+      const targetBed = active?.gardenBeds.find((b) => b.id === action.bedId);
+      if (!targetBed || pointsEqual(targetBed.vertices[action.index], action.point)) {
+        return state;
+      }
       return updateActiveScenario(state, (sc) =>
         updateBedInScenario(sc, action.bedId, (bed) => ({
           ...bed,
@@ -1065,6 +1091,7 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
           ),
         })),
       );
+    }
     case 'TOGGLE_BED_VERTEX_SMOOTH':
       return updateActiveScenario(state, (sc) =>
         updateBedInScenario(sc, action.bedId, (bed) => ({
@@ -1096,7 +1123,13 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
           };
         }),
       );
-    case 'MOVE_BED_CUTOUT_VERTEX':
+    case 'MOVE_BED_CUTOUT_VERTEX': {
+      const active = state.scenarios.find((s) => s.id === state.activeScenarioId);
+      const targetBed = active?.gardenBeds.find((b) => b.id === action.bedId);
+      const targetPt = targetBed?.cutouts[action.cutoutIndex]?.[action.vertexIndex];
+      if (!targetBed || pointsEqual(targetPt, action.point)) {
+        return state;
+      }
       return updateActiveScenario(state, (sc) =>
         updateBedInScenario(sc, action.bedId, (bed) => ({
           ...bed,
@@ -1109,6 +1142,7 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
           ),
         })),
       );
+    }
     case 'DELETE_BED_CUTOUT':
       return updateActiveScenario(state, (sc) =>
         updateBedInScenario(sc, action.bedId, (bed) => ({
@@ -1393,7 +1427,12 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
         })),
         selectedPlacementId: action.placement.id,
       };
-    case 'MOVE_PLANT_PLACEMENT':
+    case 'MOVE_PLANT_PLACEMENT': {
+      const active = state.scenarios.find((s) => s.id === state.activeScenarioId);
+      const targetPlacement = active?.plantPlacements.find((p) => p.id === action.placementId);
+      if (!targetPlacement || pointsEqual(targetPlacement, action.point)) {
+        return state;
+      }
       return updateActiveScenario(state, (sc) => {
         const containingBed = findContainingBed(action.point, sc.gardenBeds);
         return {
@@ -1410,6 +1449,7 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
           ),
         };
       });
+    }
     case 'UPDATE_PLANT_PLACEMENT':
       return updateActiveScenario(state, (sc) => ({
         ...sc,
@@ -1463,12 +1503,14 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
 export function useProjectState(options: UseProjectStateOptions = {}) {
   const dbName = options.dbName ?? DEFAULT_DB_NAME;
   const persistDebounceMs = options.persistDebounceMs ?? 150;
+  const persistPaused = options.persistPaused ?? false;
 
   const [state, rawDispatch] = useReducer(projectReducer, undefined, createInitialProjectState);
   const [isHydrated, setIsHydrated] = useState(false);
 
   const hasUserMutatedRef = useRef(false);
   const skipNextPersistRef = useRef(false);
+  const lastPersistedStateRef = useRef<ProjectState | null>(null);
   const latestStateRef = useRef(state);
   latestStateRef.current = state;
 
@@ -1506,12 +1548,16 @@ export function useProjectState(options: UseProjectStateOptions = {}) {
     if (!isHydrated && !hasUserMutatedRef.current) return;
     if (skipNextPersistRef.current) {
       skipNextPersistRef.current = false;
+      lastPersistedStateRef.current = state;
       return;
     }
     if (!hasUserMutatedRef.current) return;
+    if (persistPaused) return;
+    if (lastPersistedStateRef.current === state) return;
 
     const persistNow = () => {
       const s = latestStateRef.current;
+      lastPersistedStateRef.current = s;
       void saveProjectRecord(
         {
           site: s.site,
@@ -1535,7 +1581,7 @@ export function useProjectState(options: UseProjectStateOptions = {}) {
     return () => {
       window.clearTimeout(timer);
     };
-  }, [state, isHydrated, dbName, persistDebounceMs]);
+  }, [state, isHydrated, dbName, persistDebounceMs, persistPaused]);
 
   const activeScenario = useMemo(
     () => state.scenarios.find((s) => s.id === state.activeScenarioId) ?? state.scenarios[0]!,

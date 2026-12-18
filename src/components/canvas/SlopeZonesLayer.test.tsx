@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { INITIAL_SITE_BASE } from '../../data/sampleSite';
-import { SlopeZonesCuesLayer, SlopeZonesLayer } from './SlopeZonesLayer';
+import { SlopeZoneHandlesLayer, SlopeZonesCuesLayer, SlopeZonesLayer } from './SlopeZonesLayer';
 
 describe('SlopeZonesLayer and SlopeZonesCuesLayer', () => {
   it('renders drainage/steepness metadata, directional arrows, and toggles Area labels cleanly', () => {
@@ -46,5 +46,34 @@ describe('SlopeZonesLayer and SlopeZonesCuesLayer', () => {
     );
     expect(screen.getByText('Front Slope to Street')).toBeInTheDocument();
     expect(screen.getByText(/Slope: Gentle · Average/i)).toBeInTheDocument();
+  });
+
+  it('renders translucent Slope Zone vertex and midpoint (+) handles with active-drag opacity', () => {
+    const zone = INITIAL_SITE_BASE.slopeZones[0]!;
+    const { container, rerender } = render(
+      <svg viewBox="0 0 100 120">
+        <SlopeZoneHandlesLayer selectedZone={zone} interactive draggingVertexIndex={null} />
+      </svg>,
+    );
+
+    const vertex1 = screen.getByRole('button', { name: /Slope zone vertex 1/i });
+    expect(vertex1).toHaveAttribute('fill-opacity', '0.3');
+    expect(vertex1).not.toHaveAttribute('data-dragging');
+
+    const midpoint1 = screen.getByRole('button', { name: /Insert slope zone vertex on edge 1/i });
+    expect(midpoint1.querySelector('circle')).toHaveAttribute('fill-opacity', '0.3');
+    expect(container.querySelectorAll('[data-handle-center="true"]').length).toBe(
+      zone.points.length,
+    );
+
+    rerender(
+      <svg viewBox="0 0 100 120">
+        <SlopeZoneHandlesLayer selectedZone={zone} interactive draggingVertexIndex={0} />
+      </svg>,
+    );
+
+    const draggedVertex = screen.getByRole('button', { name: /Slope zone vertex 1/i });
+    expect(draggedVertex).toHaveAttribute('fill-opacity', '0.18');
+    expect(draggedVertex).toHaveAttribute('data-dragging', 'true');
   });
 });

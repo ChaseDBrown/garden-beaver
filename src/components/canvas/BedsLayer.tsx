@@ -14,6 +14,13 @@ import type {
   WorkflowTab,
 } from '../../types/domain';
 import { formatArea } from '../../utils/units';
+import { HandleCenterDot, HandleCircleHalo, HandleRectHalo } from './HandleMarks';
+import {
+  type BedDraggingHandle,
+  getHandleFillOpacity,
+  HANDLE_FILL_OPACITY,
+  HANDLE_STROKE_OPACITY,
+} from './handleStyles';
 
 export interface BedsLayerProps {
   gardenBeds: readonly GardenBed[];
@@ -26,7 +33,7 @@ export interface BedsLayerProps {
   onSelectBed: (bedId: string) => void;
 }
 
-export const BedsLayer: React.FC<BedsLayerProps> = ({
+export const BedsLayer: React.FC<BedsLayerProps> = React.memo(({
   gardenBeds,
   selectedBedId,
   activeTab,
@@ -123,7 +130,7 @@ export const BedsLayer: React.FC<BedsLayerProps> = ({
       })}
     </g>
   );
-};
+});
 
 export interface BedHandlesLayerProps {
   selectedBed: GardenBed | null;
@@ -132,6 +139,7 @@ export interface BedHandlesLayerProps {
   draftPoints: readonly Point[];
   hoverWorld: Point | null;
   activeVertexIndex: number | null;
+  draggingHandle?: BedDraggingHandle;
   onStartVertexDrag: (bedId: string, index: number, e: React.PointerEvent) => void;
   onInsertBedVertex: (bedId: string, afterIndex: number, point: Point) => void;
   onDeleteBedVertex: (bedId: string, index: number) => void;
@@ -144,13 +152,14 @@ export interface BedHandlesLayerProps {
   onDeleteBedCutout: (bedId: string, cutoutIndex: number) => void;
 }
 
-export const BedHandlesLayer: React.FC<BedHandlesLayerProps> = ({
+export const BedHandlesLayer: React.FC<BedHandlesLayerProps> = React.memo(({
   selectedBed,
   activeTab,
   canvasTool,
   draftPoints,
   hoverWorld,
   activeVertexIndex,
+  draggingHandle = null,
   onStartVertexDrag,
   onInsertBedVertex,
   onDeleteBedVertex,
@@ -179,31 +188,43 @@ export const BedHandlesLayer: React.FC<BedHandlesLayerProps> = ({
                   strokeDasharray="1.1 0.7"
                   pointerEvents="none"
                 />
-                {cutout.map((pt, vIdx) => (
-                  <rect
-                    key={`cutout-${cIdx}-v-${vIdx}`}
-                    x={pt.x - 0.85}
-                    y={pt.y - 0.85}
-                    width={1.7}
-                    height={1.7}
-                    fill="#F7F5EE"
-                    stroke="var(--accent)"
-                    strokeWidth={0.28}
-                    style={{ cursor: 'move' }}
-                    role="button"
-                    tabIndex={0}
-                    aria-label={`Cutout ${cIdx + 1} corner ${vIdx + 1}`}
-                    onPointerDown={(e) => {
-                      e.stopPropagation();
-                      onStartCutoutDrag(selectedBed.id, cIdx, vIdx, e);
-                    }}
-                    onContextMenu={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      onDeleteBedCutout(selectedBed.id, cIdx);
-                    }}
-                  />
-                ))}
+                {cutout.map((pt, vIdx) => {
+                  const isDragging =
+                    draggingHandle?.kind === 'cutout-vertex' &&
+                    draggingHandle.cutoutIndex === cIdx &&
+                    draggingHandle.vertexIndex === vIdx;
+                  return (
+                    <React.Fragment key={`cutout-${cIdx}-v-${vIdx}`}>
+                      <rect
+                        x={pt.x - 0.85}
+                        y={pt.y - 0.85}
+                        width={1.7}
+                        height={1.7}
+                        fill="#F7F5EE"
+                        fillOpacity={getHandleFillOpacity(isDragging)}
+                        stroke="var(--accent)"
+                        strokeOpacity={HANDLE_STROKE_OPACITY}
+                        strokeWidth={0.28}
+                        pointerEvents="all"
+                        data-dragging={isDragging ? 'true' : undefined}
+                        style={{ cursor: 'move' }}
+                        role="button"
+                        tabIndex={0}
+                        aria-label={`Cutout ${cIdx + 1} corner ${vIdx + 1}`}
+                        onPointerDown={(e) => {
+                          e.stopPropagation();
+                          onStartCutoutDrag(selectedBed.id, cIdx, vIdx, e);
+                        }}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          onDeleteBedCutout(selectedBed.id, cIdx);
+                        }}
+                      />
+                      <HandleCenterDot cx={pt.x} cy={pt.y} color="var(--accent)" />
+                    </React.Fragment>
+                  );
+                })}
               </g>
             );
           })}
@@ -239,72 +260,123 @@ export const BedHandlesLayer: React.FC<BedHandlesLayerProps> = ({
                   <circle
                     r={0.95}
                     fill="#F7F5EE"
+                    fillOpacity={HANDLE_FILL_OPACITY}
                     stroke="#B85D3B"
+                    strokeOpacity={HANDLE_STROKE_OPACITY}
                     strokeWidth={0.22}
-                    opacity={0.92}
+                    pointerEvents="all"
                   />
-                  <line x1={-0.45} y1={0} x2={0.45} y2={0} stroke="#B85D3B" strokeWidth={0.22} />
-                  <line x1={0} y1={-0.45} x2={0} y2={0.45} stroke="#B85D3B" strokeWidth={0.22} />
+                  <line
+                    x1={-0.45}
+                    y1={0}
+                    x2={0.45}
+                    y2={0}
+                    stroke="#B85D3B"
+                    strokeOpacity={HANDLE_STROKE_OPACITY}
+                    strokeWidth={0.22}
+                  />
+                  <line
+                    x1={0}
+                    y1={-0.45}
+                    x2={0}
+                    y2={0.45}
+                    stroke="#B85D3B"
+                    strokeOpacity={HANDLE_STROKE_OPACITY}
+                    strokeWidth={0.22}
+                  />
                 </g>
 
                 {/* Outer vertex handle: circle = smooth curved, square = sharp straight */}
                 {v.smooth ? (
-                  <circle
-                    cx={v.x}
-                    cy={v.y}
-                    r={isActive ? 1.45 : 1.2}
-                    fill="#B85D3B"
-                    stroke={isActive ? '#1C3429' : '#F7F5EE'}
-                    strokeWidth={isActive ? 0.38 : 0.32}
-                    style={{ cursor: 'move' }}
-                    role="button"
-                    tabIndex={0}
-                    aria-label={`Bed vertex ${idx + 1} (curved)`}
-                    onPointerDown={(e) => {
-                      e.stopPropagation();
-                      onStartVertexDrag(selectedBed.id, idx, e);
-                    }}
-                    onContextMenu={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      onDeleteBedVertex(selectedBed.id, idx);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Delete' || e.key === 'Backspace') {
-                        e.preventDefault();
-                        onDeleteBedVertex(selectedBed.id, idx);
-                      }
-                    }}
-                  />
+                  (() => {
+                    const r = isActive ? 1.45 : 1.2;
+                    const strokeColor = isActive ? '#1C3429' : '#B85D3B';
+                    const isDragging =
+                      draggingHandle?.kind === 'bed-vertex' && draggingHandle.index === idx;
+                    return (
+                      <>
+                        <HandleCircleHalo cx={v.x} cy={v.y} r={r} />
+                        <circle
+                          cx={v.x}
+                          cy={v.y}
+                          r={r}
+                          fill="#B85D3B"
+                          fillOpacity={getHandleFillOpacity(isDragging)}
+                          stroke={strokeColor}
+                          strokeOpacity={HANDLE_STROKE_OPACITY}
+                          strokeWidth={isActive ? 0.38 : 0.32}
+                          pointerEvents="all"
+                          data-dragging={isDragging ? 'true' : undefined}
+                          style={{ cursor: 'move' }}
+                          role="button"
+                          tabIndex={0}
+                          aria-label={`Bed vertex ${idx + 1} (curved)`}
+                          onPointerDown={(e) => {
+                            e.stopPropagation();
+                            onStartVertexDrag(selectedBed.id, idx, e);
+                          }}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            onDeleteBedVertex(selectedBed.id, idx);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Delete' || e.key === 'Backspace') {
+                              e.preventDefault();
+                              onDeleteBedVertex(selectedBed.id, idx);
+                            }
+                          }}
+                        />
+                        <HandleCenterDot cx={v.x} cy={v.y} color={strokeColor} />
+                      </>
+                    );
+                  })()
                 ) : (
-                  <rect
-                    x={v.x - (isActive ? 1.25 : 1.05)}
-                    y={v.y - (isActive ? 1.25 : 1.05)}
-                    width={isActive ? 2.5 : 2.1}
-                    height={isActive ? 2.5 : 2.1}
-                    fill="#1C3429"
-                    stroke={isActive ? '#B85D3B' : '#F7F5EE'}
-                    strokeWidth={isActive ? 0.38 : 0.32}
-                    style={{ cursor: 'move' }}
-                    role="button"
-                    tabIndex={0}
-                    aria-label={`Bed vertex ${idx + 1} (sharp)`}
-                    onPointerDown={(e) => {
-                      e.stopPropagation();
-                      onStartVertexDrag(selectedBed.id, idx, e);
-                    }}
-                    onContextMenu={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      onDeleteBedVertex(selectedBed.id, idx);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Delete' || e.key === 'Backspace') {
-                        e.preventDefault();
-                        onDeleteBedVertex(selectedBed.id, idx);
-                      }
-                    }}
-                  />
+                  (() => {
+                    const half = isActive ? 1.25 : 1.05;
+                    const size = half * 2;
+                    const strokeColor = isActive ? '#B85D3B' : '#1C3429';
+                    const isDragging =
+                      draggingHandle?.kind === 'bed-vertex' && draggingHandle.index === idx;
+                    return (
+                      <>
+                        <HandleRectHalo x={v.x - half} y={v.y - half} width={size} height={size} />
+                        <rect
+                          x={v.x - half}
+                          y={v.y - half}
+                          width={size}
+                          height={size}
+                          fill="#1C3429"
+                          fillOpacity={getHandleFillOpacity(isDragging)}
+                          stroke={strokeColor}
+                          strokeOpacity={HANDLE_STROKE_OPACITY}
+                          strokeWidth={isActive ? 0.38 : 0.32}
+                          pointerEvents="all"
+                          data-dragging={isDragging ? 'true' : undefined}
+                          style={{ cursor: 'move' }}
+                          role="button"
+                          tabIndex={0}
+                          aria-label={`Bed vertex ${idx + 1} (sharp)`}
+                          onPointerDown={(e) => {
+                            e.stopPropagation();
+                            onStartVertexDrag(selectedBed.id, idx, e);
+                          }}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            onDeleteBedVertex(selectedBed.id, idx);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Delete' || e.key === 'Backspace') {
+                              e.preventDefault();
+                              onDeleteBedVertex(selectedBed.id, idx);
+                            }
+                          }}
+                        />
+                        <HandleCenterDot cx={v.x} cy={v.y} color={strokeColor} />
+                      </>
+                    );
+                  })()
                 )}
               </React.Fragment>
             );
@@ -335,17 +407,25 @@ export const BedHandlesLayer: React.FC<BedHandlesLayerProps> = ({
               stroke="none"
             />
           )}
-          {draftPoints.map((pt, idx) => (
-            <circle
-              key={`draft-${idx}`}
-              cx={pt.x}
-              cy={pt.y}
-              r={idx === 0 ? 1.1 : 0.85}
-              fill={idx === 0 ? 'var(--accent)' : '#F7F5EE'}
-              stroke={idx === 0 ? '#FFFFFF' : 'var(--accent)'}
-              strokeWidth={0.28}
-            />
-          ))}
+          {draftPoints.map((pt, idx) => {
+            const r = idx === 0 ? 1.1 : 0.85;
+            return (
+              <React.Fragment key={`draft-${idx}`}>
+                {idx === 0 && <HandleCircleHalo cx={pt.x} cy={pt.y} r={r} />}
+                <circle
+                  cx={pt.x}
+                  cy={pt.y}
+                  r={r}
+                  fill={idx === 0 ? 'var(--accent)' : '#F7F5EE'}
+                  fillOpacity={HANDLE_FILL_OPACITY}
+                  stroke="var(--accent)"
+                  strokeOpacity={HANDLE_STROKE_OPACITY}
+                  strokeWidth={0.28}
+                />
+                <HandleCenterDot cx={pt.x} cy={pt.y} color="var(--accent)" r={0.18} />
+              </React.Fragment>
+            );
+          })}
           {draftPoints.length >= 3 && draftPoints[0] && (
             <circle
               cx={draftPoints[0].x}
@@ -361,4 +441,4 @@ export const BedHandlesLayer: React.FC<BedHandlesLayerProps> = ({
       )}
     </g>
   );
-};
+});

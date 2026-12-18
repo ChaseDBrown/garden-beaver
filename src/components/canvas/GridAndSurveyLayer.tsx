@@ -17,7 +17,7 @@ export interface GridAndSurveyLayerProps {
   surveyComparisonMode?: 'overlay' | 'original-survey' | 'extracted-base';
 }
 
-export const GridAndSurveyLayer: React.FC<GridAndSurveyLayerProps> = ({
+export const GridAndSurveyLayer: React.FC<GridAndSurveyLayerProps> = React.memo(({
   lotBoundary,
   lotWidthFt,
   lotHeightFt,
@@ -50,18 +50,30 @@ export const GridAndSurveyLayer: React.FC<GridAndSurveyLayerProps> = ({
   const startY = Math.floor(viewBox.y / minorStepFt) * minorStepFt;
   const endY = Math.ceil((viewBox.y + viewBox.height) / minorStepFt) * minorStepFt;
 
-  const verticalLines: { x: number; isMajor: boolean }[] = [];
+  const yMin = viewBox.y - 20 * strokeScale;
+  const yMax = viewBox.y + viewBox.height + 20 * strokeScale;
+  const xMin = viewBox.x - 20 * strokeScale;
+  const xMax = viewBox.x + viewBox.width + 20 * strokeScale;
+
+  let minorPath = '';
+  let majorPath = '';
   for (let i = Math.round(startX / minorStepFt); i <= Math.round(endX / minorStepFt); i++) {
     const x = i * minorStepFt;
-    const isMajor = i % 5 === 0;
-    verticalLines.push({ x, isMajor });
+    const seg = `M${x} ${yMin}V${yMax}`;
+    if (i % 5 === 0) {
+      majorPath += seg;
+    } else {
+      minorPath += seg;
+    }
   }
-
-  const horizontalLines: { y: number; isMajor: boolean }[] = [];
   for (let i = Math.round(startY / minorStepFt); i <= Math.round(endY / minorStepFt); i++) {
     const y = i * minorStepFt;
-    const isMajor = i % 5 === 0;
-    horizontalLines.push({ y, isMajor });
+    const seg = `M${xMin} ${y}H${xMax}`;
+    if (i % 5 === 0) {
+      majorPath += seg;
+    } else {
+      minorPath += seg;
+    }
   }
 
   const majorTicksX: { x: number; label: string }[] = [];
@@ -118,32 +130,28 @@ export const GridAndSurveyLayer: React.FC<GridAndSurveyLayerProps> = ({
       })()}
 
       {/* Minor Coordinate Grid lines */}
-      <g stroke={canvas.gridMinor} strokeWidth={0.06 * strokeScale} strokeOpacity={0.35} pointerEvents="none">
-        {verticalLines
-          .filter((l) => !l.isMajor)
-          .map((l, idx) => (
-            <line key={`vx-${idx}`} x1={l.x} y1={viewBox.y - 20 * strokeScale} x2={l.x} y2={viewBox.y + viewBox.height + 20 * strokeScale} />
-          ))}
-        {horizontalLines
-          .filter((l) => !l.isMajor)
-          .map((l, idx) => (
-            <line key={`hy-${idx}`} x1={viewBox.x - 20 * strokeScale} y1={l.y} x2={viewBox.x + viewBox.width + 20 * strokeScale} y2={l.y} />
-          ))}
-      </g>
+      {minorPath && (
+        <path
+          d={minorPath}
+          fill="none"
+          stroke={canvas.gridMinor}
+          strokeWidth={0.06 * strokeScale}
+          strokeOpacity={0.35}
+          pointerEvents="none"
+        />
+      )}
 
       {/* Major Coordinate Grid lines */}
-      <g stroke={canvas.gridMajor} strokeWidth={0.12 * strokeScale} strokeOpacity={0.48} pointerEvents="none">
-        {verticalLines
-          .filter((l) => l.isMajor)
-          .map((l, idx) => (
-            <line key={`MVx-${idx}`} x1={l.x} y1={viewBox.y - 20 * strokeScale} x2={l.x} y2={viewBox.y + viewBox.height + 20 * strokeScale} />
-          ))}
-        {horizontalLines
-          .filter((l) => l.isMajor)
-          .map((l, idx) => (
-            <line key={`MHy-${idx}`} x1={viewBox.x - 20 * strokeScale} y1={l.y} x2={viewBox.x + viewBox.width + 20 * strokeScale} y2={l.y} />
-          ))}
-      </g>
+      {majorPath && (
+        <path
+          d={majorPath}
+          fill="none"
+          stroke={canvas.gridMajor}
+          strokeWidth={0.12 * strokeScale}
+          strokeOpacity={0.48}
+          pointerEvents="none"
+        />
+      )}
 
       {/* Calibrated axis tick labels */}
       <g
@@ -182,4 +190,4 @@ export const GridAndSurveyLayer: React.FC<GridAndSurveyLayerProps> = ({
       </g>
     </g>
   );
-};
+});

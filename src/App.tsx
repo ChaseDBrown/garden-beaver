@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, X } from 'lucide-react';
 import { type CanopyViewMode } from './components/canvas/PlacementsLayer';
 import { SiteCanvas } from './components/canvas/SiteCanvas';
@@ -25,7 +25,12 @@ import { buildSpeciesMap } from './data/plantCatalog';
 import { computeSiteBounds } from './engine/geometry';
 import { evaluateScenarioPlacements, findContainingBed } from './engine/placementEngine';
 import { buildPlantSchedule, formatPlantScheduleCsv } from './engine/plantSchedule';
-import { computeSunMap } from './engine/solarEngine';
+import {
+  applySunOverrides,
+  type BaseSolarInput,
+  buildBaseSolarInputKey,
+  computeBaseSunMap,
+} from './engine/solarEngine';
 import { useAssetUrls } from './hooks/useAssetUrls';
 import { useCanvasViewport } from './hooks/useCanvasViewport';
 import {
@@ -47,6 +52,7 @@ import {
 } from './services/visionExtraction';
 import { useProjectState } from './state/useProjectState';
 import type {
+  PlacementDiagnostics,
   PlantColorMode,
   Point,
   SelectedSiteItem,
@@ -54,8 +60,14 @@ import type {
   SunTimeframe,
   WorkflowTab,
 } from './types/domain';
+import { createCursorStore } from './utils/cursorStore';
+
+const EMPTY_DIAGNOSTICS: Record<string, PlacementDiagnostics> = {};
 
 export function App(): React.ReactElement {
+  const [isDraggingCanvas, setIsDraggingCanvas] = useState(false);
+  const [cursorStore] = useState(() => createCursorStore());
+
   const {
     site,
     scenarios,
@@ -142,7 +154,7 @@ export function App(): React.ReactElement {
     deletePlantPlacement,
     setClearanceSettings,
     hydrateProject,
-  } = useProjectState();
+  } = useProjectState({ persistPaused: isDraggingCanvas });
 
   const [surveyComparisonMode, setSurveyComparisonMode] =
     useState<SurveyComparisonMode>('overlay');
@@ -180,7 +192,6 @@ export function App(): React.ReactElement {
   const assetRegistry = useAssetUrls(site);
   const pendingFitRef = useRef(false);
 
-  const [cursorWorld, setCursorWorld] = useState<Point | null>(null);
   const [selectedPhotoId, setSelectedPhotoId] = useState<string | null>(null);
   const [placingPhotoId, setPlacingPhotoId] = useState<string | null>(null);
   const [activeVertexIndex, setActiveVertexIndex] = useState<number | null>(null);
@@ -215,9 +226,26 @@ export function App(): React.ReactElement {
     [site.lotHeightFt, site.lotWidthFt],
   );
 
+  const needsSunMap = activeTab !== 'site-review';
+  const baseSolarKey = useMemo(
+    () =>
+      needsSunMap
+        ? buildBaseSolarInputKey(site, activeScenario, sunTimeframe, sunCellSizeFt)
+        : '',
+    [activeScenario, needsSunMap, site, sunCellSizeFt, sunTimeframe],
+  );
+
+  const baseSunMapGrid = useMemo(
+    () => (baseSolarKey ? computeBaseSunMap(JSON.parse(baseSolarKey) as BaseSolarInput) : undefined),
+    [baseSolarKey],
+  );
+
   const sunMapGrid = useMemo(
-    () => computeSunMap(site, activeScenario, sunTimeframe, sunCellSizeFt),
-    [activeScenario, site, sunCellSizeFt, sunTimeframe],
+    () =>
+      baseSunMapGrid
+        ? applySunOverrides(baseSunMapGrid, activeScenario.sunOverrides)
+        : undefined,
+    [activeScenario.sunOverrides, baseSunMapGrid],
   );
 
   useEffect(() => {
@@ -231,14 +259,16 @@ export function App(): React.ReactElement {
 
   const diagnosticsById = useMemo(
     () =>
-      evaluateScenarioPlacements(
-        site,
-        activeScenario,
-        allSpecies,
-        sunMapGrid,
-        clearanceSettings,
-      ),
-    [activeScenario, allSpecies, clearanceSettings, site, sunMapGrid],
+      !needsSunMap || !sunMapGrid
+        ? EMPTY_DIAGNOSTICS
+        : evaluateScenarioPlacements(
+            site,
+            activeScenario,
+            allSpecies,
+            sunMapGrid,
+            clearanceSettings,
+          ),
+    [activeScenario, allSpecies, clearanceSettings, needsSunMap, site, sunMapGrid],
   );
 
   const totalPlacementWarnings = useMemo(
@@ -252,13 +282,16 @@ export function App(): React.ReactElement {
 
   const armedSpecies = armedSpeciesId ? speciesMap.get(armedSpeciesId) ?? null : null;
 
-  const handleSelectBed = (bedId: string | null) => {
-    selectBed(bedId);
-    setActiveVertexIndex(null);
-    if (bedId !== null) {
-      setActiveDockPopover('none');
-    }
-  };
+  const handleSelectBed = useCallback(
+    (bedId: string | null) => {
+      selectBed(bedId);
+      setActiveVertexIndex(null);
+      if (bedId !== null) {
+        setActiveDockPopover('none');
+      }
+    },
+    [selectBed],
+  );
 
   const handleSelectTab = (tab: WorkflowTab) => {
     setActiveVertexIndex(null);
@@ -420,16 +453,19 @@ export function App(): React.ReactElement {
     setArchiveError(null);
   };
 
-  const handlePlaceArmedPlant = (pt: Point) => {
-    if (!armedSpecies) return;
-    const containingBed = findContainingBed(pt, activeScenario.gardenBeds);
-    addPlantPlacement({
-      bedId: containingBed?.id ?? '',
-      speciesId: armedSpecies.id,
-      x: pt.x,
-      y: pt.y,
-    });
-  };
+  const handlePlaceArmedPlant = useCallback(
+    (pt: Point) => {
+      if (!armedSpecies) return;
+      const containingBed = findContainingBed(pt, activeScenario.gardenBeds);
+      addPlantPlacement({
+        bedId: containingBed?.id ?? '',
+        speciesId: armedSpecies.id,
+        x: pt.x,
+        y: pt.y,
+      });
+    },
+    [activeScenario.gardenBeds, addPlantPlacement, armedSpecies],
+  );
 
   const handleChangeViewPrefs = (patch: Partial<CanvasViewPrefs>) => {
     setCanvasViewPrefs((prev) => {
@@ -494,31 +530,83 @@ export function App(): React.ReactElement {
     setCanvasTool(tool);
   };
 
-  const handlePaintSunBrush = (pt: Point) => {
-    addSunOverrideStroke({
-      id: `stroke-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      x: pt.x,
-      y: pt.y,
-      radiusFt: brushRadiusFt,
-      hours: brushHours,
-    });
-  };
+  const handlePaintSunBrush = useCallback(
+    (pt: Point) => {
+      addSunOverrideStroke({
+        id: `stroke-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        x: pt.x,
+        y: pt.y,
+        radiusFt: brushRadiusFt,
+        hours: brushHours,
+      });
+    },
+    [addSunOverrideStroke, brushHours, brushRadiusFt],
+  );
 
-  const handleSelectPhoto = (photoId: string | null) => {
-    if (photoId) {
-      selectSiteItem(null);
-      setActiveDockPopover('none');
-    }
-    setSelectedPhotoId(photoId);
-  };
+  const handleSelectPhoto = useCallback(
+    (photoId: string | null) => {
+      if (photoId) {
+        selectSiteItem(null);
+        setActiveDockPopover('none');
+      }
+      setSelectedPhotoId(photoId);
+    },
+    [selectSiteItem],
+  );
 
-  const handleSelectSiteItem = (item: SelectedSiteItem | null) => {
-    if (item) {
-      setSelectedPhotoId(null);
-      setActiveDockPopover('none');
-    }
-    selectSiteItem(item);
-  };
+  const handleSelectSiteItem = useCallback(
+    (item: SelectedSiteItem | null) => {
+      if (item) {
+        setSelectedPhotoId(null);
+        setActiveDockPopover('none');
+      }
+      selectSiteItem(item);
+    },
+    [selectSiteItem],
+  );
+
+  const handlePlacePhotoAt = useCallback(
+    (photoId: string, pt: Point) => {
+      updateSitePhoto(photoId, {
+        position: pt,
+        manualPosition: true,
+        exifClamped: false,
+      });
+      setPlacingPhotoId(null);
+    },
+    [updateSitePhoto],
+  );
+
+  const handleCancelPlacePhoto = useCallback(() => setPlacingPhotoId(null), []);
+
+  const handleMoveExistingFeature = useCallback(
+    (id: string, pt: Point) => updateExistingFeature(id, { center: pt }),
+    [updateExistingFeature],
+  );
+
+  const handleUpdateObstacleLabelOffset = useCallback(
+    (id: string, labelOffset: Point) => updateObstacle(id, { labelOffset }),
+    [updateObstacle],
+  );
+
+  const handleUpdateExistingFeatureLabelOffset = useCallback(
+    (id: string, labelOffset: Point) => updateExistingFeature(id, { labelOffset }),
+    [updateExistingFeature],
+  );
+
+  const handleSelectPlacement = useCallback(
+    (id: string | null) => {
+      selectPlacement(id);
+      if (id !== null) {
+        setActiveDockPopover('none');
+        setShowBuffersPopover(false);
+        setShowScheduleDrawer(false);
+      }
+    },
+    [selectPlacement],
+  );
+
+  const handleDisarmSpecies = useCallback(() => setArmedSpeciesId(null), []);
 
   // Clear photo selection when leaving Site Review or if selected photo is removed
   useEffect(() => {
@@ -620,15 +708,8 @@ export function App(): React.ReactElement {
             placingPhotoId={placingPhotoId}
             onSelectPhoto={handleSelectPhoto}
             onUpdatePhoto={updateSitePhoto}
-            onPlacePhotoAt={(photoId, pt) => {
-              updateSitePhoto(photoId, {
-                position: pt,
-                manualPosition: true,
-                exifClamped: false,
-              });
-              setPlacingPhotoId(null);
-            }}
-            onCancelPlacePhoto={() => setPlacingPhotoId(null)}
+            onPlacePhotoAt={handlePlacePhotoAt}
+            onCancelPlacePhoto={handleCancelPlacePhoto}
             selectedSiteItem={selectedSiteItem}
             onSelectSiteItem={handleSelectSiteItem}
             onMoveCalibrationPoint={moveCalibrationPoint}
@@ -636,13 +717,9 @@ export function App(): React.ReactElement {
             onMoveObstacleVertex={moveObstacleVertex}
             onInsertObstacleVertex={insertObstacleVertex}
             onDeleteObstacleVertex={deleteObstacleVertex}
-            onMoveExistingFeature={(id, pt) => updateExistingFeature(id, { center: pt })}
-            onUpdateObstacleLabelOffset={(id, labelOffset) =>
-              updateObstacle(id, { labelOffset })
-            }
-            onUpdateExistingFeatureLabelOffset={(id, labelOffset) =>
-              updateExistingFeature(id, { labelOffset })
-            }
+            onMoveExistingFeature={handleMoveExistingFeature}
+            onUpdateObstacleLabelOffset={handleUpdateObstacleLabelOffset}
+            onUpdateExistingFeatureLabelOffset={handleUpdateExistingFeatureLabelOffset}
             onAddExistingFeatureAt={addExistingFeatureAt}
             onMoveSlopeZoneVertex={moveSlopeZoneVertex}
             onInsertSlopeZoneVertex={insertSlopeZoneVertex}
@@ -650,7 +727,8 @@ export function App(): React.ReactElement {
             selectedBedId={selectedBedId}
             activeVertexIndex={activeVertexIndex}
             draftPoints={draftPoints}
-            onCursorMove={setCursorWorld}
+            cursorStore={cursorStore}
+            onDragStateChange={setIsDraggingCanvas}
             sunMapGrid={sunMapGrid}
             showSunMap={canvasViewPrefs.showSunMap}
             sunDisplayMode={sunDisplayMode}
@@ -680,17 +758,10 @@ export function App(): React.ReactElement {
             canopyViewMode={canopyViewMode}
             selectedPlacementId={selectedPlacementId}
             armedSpecies={armedSpecies}
-            onSelectPlacement={(id) => {
-              selectPlacement(id);
-              if (id !== null) {
-                setActiveDockPopover('none');
-                setShowBuffersPopover(false);
-                setShowScheduleDrawer(false);
-              }
-            }}
+            onSelectPlacement={handleSelectPlacement}
             onPlaceArmedPlant={handlePlaceArmedPlant}
             onMovePlacement={movePlantPlacement}
-            onDisarmSpecies={() => setArmedSpeciesId(null)}
+            onDisarmSpecies={handleDisarmSpecies}
           />
 
           {activeTab === 'planting' && !showCatalog && (
@@ -1005,7 +1076,7 @@ export function App(): React.ReactElement {
           activeScenario={activeScenario}
           units={units}
           snapToGrid={snapToGrid}
-          cursorWorld={cursorWorld}
+          cursorStore={cursorStore}
           sunMapGrid={sunMapGrid}
         />
       </div>

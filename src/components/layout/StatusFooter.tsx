@@ -1,14 +1,19 @@
-import React from 'react';
+import React, { useSyncExternalStore } from 'react';
 import { Compass } from 'lucide-react';
 import { classifySunBand, sampleSunHoursAt } from '../../engine/solarEngine';
 import type { DesignScenario, Point, SunMapGrid, UnitSystem } from '../../types/domain';
+import type { CursorStore } from '../../utils/cursorStore';
 import { formatLength } from '../../utils/units';
+
+const NOOP_SUBSCRIBE = () => () => {};
+const NOOP_SNAPSHOT = (): Point | null => null;
 
 export interface StatusFooterProps {
   activeScenario: DesignScenario;
   units: UnitSystem;
   snapToGrid: boolean;
-  cursorWorld: Point | null;
+  cursorWorld?: Point | null;
+  cursorStore?: CursorStore;
   sunMapGrid?: SunMapGrid;
 }
 
@@ -17,8 +22,15 @@ export const StatusFooter: React.FC<StatusFooterProps> = ({
   units,
   snapToGrid,
   cursorWorld,
+  cursorStore,
   sunMapGrid,
 }) => {
+  const storeCursor = useSyncExternalStore(
+    cursorStore ? cursorStore.subscribe : NOOP_SUBSCRIBE,
+    cursorStore ? cursorStore.getSnapshot : NOOP_SNAPSHOT,
+  );
+  const effectiveCursor = cursorStore ? storeCursor : (cursorWorld ?? null);
+
   const snapLabel = snapToGrid
     ? units === 'imperial'
       ? 'Snap 1 ft'
@@ -26,14 +38,14 @@ export const StatusFooter: React.FC<StatusFooterProps> = ({
     : 'Free';
 
   const cursorSun =
-    cursorWorld && sunMapGrid ? sampleSunHoursAt(sunMapGrid, cursorWorld) : null;
+    effectiveCursor && sunMapGrid ? sampleSunHoursAt(sunMapGrid, effectiveCursor) : null;
   const cursorSunBand = cursorSun !== null ? classifySunBand(cursorSun) : null;
 
   return (
     <footer className="status-bar">
       <div className="status-group">
         <Compass size={13} aria-hidden="true" />
-        <span>
+        <span className="status-summary">
           {activeScenario.name} · {activeScenario.gardenBeds.length} beds ·{' '}
           {activeScenario.plantPlacements.length} plants
         </span>
@@ -46,10 +58,11 @@ export const StatusFooter: React.FC<StatusFooterProps> = ({
       </div>
 
       <div className="status-group mono-val">
-        {cursorWorld ? (
+        {effectiveCursor ? (
           <>
             <span data-testid="cursor-coords">
-              {formatLength(cursorWorld.x, units, 1)}, {formatLength(cursorWorld.y, units, 1)}
+              {formatLength(effectiveCursor.x, units, 1)},{' '}
+              {formatLength(effectiveCursor.y, units, 1)}
             </span>
             {cursorSun !== null && cursorSunBand !== null && (
               <>

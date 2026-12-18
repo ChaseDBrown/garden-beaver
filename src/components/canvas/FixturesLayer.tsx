@@ -23,6 +23,13 @@ import {
   resolveObstacleLabelColors,
   wrapLabelLines,
 } from '../../utils/labelLayout';
+import { HandleCenterDot, HandleCircleHalo } from './HandleMarks';
+import {
+  type FixtureDraggingHandle,
+  getHandleFillOpacity,
+  HANDLE_FILL_OPACITY,
+  HANDLE_STROKE_OPACITY,
+} from './handleStyles';
 import { SvgWrappedLabel } from './SvgWrappedLabel';
 
 export interface FixturesLayerProps {
@@ -38,6 +45,7 @@ export interface FixturesLayerProps {
   hoveredObstacleId?: string | null;
   hoveredFeatureId?: string | null;
   draggingLabel?: { kind: 'obstacle' | 'existing'; id: string } | null;
+  draggingHandle?: FixtureDraggingHandle;
   translucentOverlay?: boolean;
   onSelectSiteItem?: (item: SelectedSiteItem | null) => void;
   onStartObstacleVertexDrag?: (obstacleId: string, index: number, e: React.PointerEvent) => void;
@@ -49,7 +57,7 @@ export interface FixturesLayerProps {
   onStartLotVertexDrag?: (index: number, e: React.PointerEvent) => void;
 }
 
-export const FixturesLayer: React.FC<FixturesLayerProps> = ({
+export const FixturesLayer: React.FC<FixturesLayerProps> = React.memo(({
   lotBoundary,
   obstacles,
   existingFeatures,
@@ -62,6 +70,7 @@ export const FixturesLayer: React.FC<FixturesLayerProps> = ({
   hoveredObstacleId = null,
   hoveredFeatureId = null,
   draggingLabel = null,
+  draggingHandle = null,
   translucentOverlay = false,
   onSelectSiteItem,
   onStartObstacleVertexDrag,
@@ -127,27 +136,36 @@ export const FixturesLayer: React.FC<FixturesLayerProps> = ({
             pointerEvents="none"
           />
           {fixturesInteractive &&
-            lotBoundary.map((pt, idx) => (
-              <rect
-                key={`lot-corner-${idx}`}
-                x={pt.x - 1.1}
-                y={pt.y - 1.1}
-                width={2.2}
-                height={2.2}
-                rx={0.3}
-                fill="#F7F5EE"
-                stroke={canvas.lotStroke}
-                strokeWidth={0.35}
-                style={{ cursor: 'move' }}
-                role="button"
-                tabIndex={0}
-                aria-label={`Lot corner ${idx + 1}`}
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  onStartLotVertexDrag?.(idx, e);
-                }}
-              />
-            ))}
+            lotBoundary.map((pt, idx) => {
+              const isDragging = draggingHandle?.kind === 'lot' && draggingHandle.index === idx;
+              return (
+                <React.Fragment key={`lot-corner-${idx}`}>
+                  <rect
+                    x={pt.x - 1.1}
+                    y={pt.y - 1.1}
+                    width={2.2}
+                    height={2.2}
+                    rx={0.3}
+                    fill="#F7F5EE"
+                    fillOpacity={getHandleFillOpacity(isDragging)}
+                    stroke={canvas.lotStroke}
+                    strokeOpacity={HANDLE_STROKE_OPACITY}
+                    strokeWidth={0.35}
+                    pointerEvents="all"
+                    data-dragging={isDragging ? 'true' : undefined}
+                    style={{ cursor: 'move' }}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`Lot corner ${idx + 1}`}
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      onStartLotVertexDrag?.(idx, e);
+                    }}
+                  />
+                  <HandleCenterDot cx={pt.x} cy={pt.y} color={canvas.lotStroke} />
+                </React.Fragment>
+              );
+            })}
         </g>
       )}
 
@@ -261,41 +279,75 @@ export const FixturesLayer: React.FC<FixturesLayerProps> = ({
                           <circle
                             r={0.95}
                             fill="#F7F5EE"
+                            fillOpacity={HANDLE_FILL_OPACITY}
                             stroke="#B85D3B"
+                            strokeOpacity={HANDLE_STROKE_OPACITY}
                             strokeWidth={0.22}
-                            opacity={0.94}
+                            pointerEvents="all"
                           />
-                          <line x1={-0.42} y1={0} x2={0.42} y2={0} stroke="#B85D3B" strokeWidth={0.22} />
-                          <line x1={0} y1={-0.42} x2={0} y2={0.42} stroke="#B85D3B" strokeWidth={0.22} />
+                          <line
+                            x1={-0.42}
+                            y1={0}
+                            x2={0.42}
+                            y2={0}
+                            stroke="#B85D3B"
+                            strokeOpacity={HANDLE_STROKE_OPACITY}
+                            strokeWidth={0.22}
+                          />
+                          <line
+                            x1={0}
+                            y1={-0.42}
+                            x2={0}
+                            y2={0.42}
+                            stroke="#B85D3B"
+                            strokeOpacity={HANDLE_STROKE_OPACITY}
+                            strokeWidth={0.22}
+                          />
                         </g>
 
-                        <circle
-                          cx={pt.x}
-                          cy={pt.y}
-                          r={1.15}
-                          fill="#B85D3B"
-                          stroke="#F7F5EE"
-                          strokeWidth={0.32}
-                          style={{ cursor: 'move' }}
-                          role="button"
-                          tabIndex={0}
-                          aria-label={`Obstacle vertex ${idx + 1}`}
-                          onPointerDown={(e) => {
-                            e.stopPropagation();
-                            onStartObstacleVertexDrag?.(obs.id, idx, e);
-                          }}
-                          onContextMenu={(e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            onDeleteObstacleVertex?.(obs.id, idx);
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Delete' || e.key === 'Backspace') {
-                              e.preventDefault();
-                              onDeleteObstacleVertex?.(obs.id, idx);
-                            }
-                          }}
-                        />
+                        {(() => {
+                          const isDragging =
+                            draggingHandle?.kind === 'obstacle' &&
+                            draggingHandle.obstacleId === obs.id &&
+                            draggingHandle.index === idx;
+                          return (
+                            <>
+                              <HandleCircleHalo cx={pt.x} cy={pt.y} r={1.15} />
+                              <circle
+                                cx={pt.x}
+                                cy={pt.y}
+                                r={1.15}
+                                fill="#B85D3B"
+                                fillOpacity={getHandleFillOpacity(isDragging)}
+                                stroke="#B85D3B"
+                                strokeOpacity={HANDLE_STROKE_OPACITY}
+                                strokeWidth={0.32}
+                                pointerEvents="all"
+                                data-dragging={isDragging ? 'true' : undefined}
+                                style={{ cursor: 'move' }}
+                                role="button"
+                                tabIndex={0}
+                                aria-label={`Obstacle vertex ${idx + 1}`}
+                                onPointerDown={(e) => {
+                                  e.stopPropagation();
+                                  onStartObstacleVertexDrag?.(obs.id, idx, e);
+                                }}
+                                onContextMenu={(e) => {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  onDeleteObstacleVertex?.(obs.id, idx);
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Delete' || e.key === 'Backspace') {
+                                    e.preventDefault();
+                                    onDeleteObstacleVertex?.(obs.id, idx);
+                                  }
+                                }}
+                              />
+                              <HandleCenterDot cx={pt.x} cy={pt.y} color="#B85D3B" />
+                            </>
+                          );
+                        })()}
                       </React.Fragment>
                     );
                   })}
@@ -432,4 +484,4 @@ export const FixturesLayer: React.FC<FixturesLayerProps> = ({
       </g>
     </g>
   );
-};
+});

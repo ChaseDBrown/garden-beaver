@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { DesignScenario, SiteBase } from '../types/domain';
 import {
+  applySunOverrides,
+  type BaseSolarInput,
+  buildBaseSolarInputKey,
   buildSolarRays,
   classifySunBand,
+  computeBaseSunMap,
   computeSunMap,
   evaluateCanopySunExposure,
   sampleSunHoursAt,
@@ -385,5 +389,205 @@ describe('solarEngine', () => {
     // SiteBase remains untouched
     expect(site.obstacles[0]!.heightFt).toBe(6);
     expect(site.existingFeatures[0]!.heightFt).toBe(2);
+  });
+
+  it('buildBaseSolarInputKey ignores non-solar edits and reacts to shadow-casting changes', () => {
+    const site = createOpenTestSite({
+      lotWidthFt: 40,
+      lotHeightFt: 40,
+      obstacles: [
+        {
+          id: 'house',
+          name: 'House',
+          kind: 'house',
+          points: [
+            { x: 10, y: 15 },
+            { x: 25, y: 15 },
+            { x: 25, y: 25 },
+            { x: 10, y: 25 },
+          ],
+          heightFt: 20,
+          castsShadow: true,
+        },
+        {
+          id: 'patio',
+          name: 'Patio',
+          kind: 'hardscape',
+          points: [
+            { x: 10, y: 25 },
+            { x: 20, y: 25 },
+            { x: 20, y: 32 },
+            { x: 10, y: 32 },
+          ],
+          heightFt: 0,
+          castsShadow: false,
+        },
+      ],
+      existingFeatures: [
+        {
+          id: 'maple',
+          name: 'Maple',
+          kind: 'tree',
+          stratum: 'Tree',
+          center: { x: 30, y: 30 },
+          canopyRadiusFt: 6,
+          trunkRadiusFt: 0.6,
+          heightFt: 22,
+          transmission: 'Dappled',
+          notes: '',
+        },
+        {
+          id: 'cypress',
+          name: 'Removed Cypress',
+          kind: 'tree',
+          stratum: 'Tree',
+          center: { x: 6, y: 8 },
+          canopyRadiusFt: 5,
+          trunkRadiusFt: 0.5,
+          heightFt: 18,
+          transmission: 'Full Shade',
+          notes: '',
+        },
+      ],
+    });
+    const scenario = createEmptyScenario({
+      featureStatuses: { maple: 'Keep', cypress: 'Remove' },
+    });
+
+    const baseKey = buildBaseSolarInputKey(site, scenario, 'growing-season', 1);
+
+    // Non-solar edits produce the exact same key
+    const nonSolarSite: SiteBase = {
+      ...site,
+      lotBoundary: [
+        { x: 1, y: 1 },
+        { x: 39, y: 1 },
+        { x: 39, y: 39 },
+        { x: 1, y: 39 },
+      ],
+      slopeZones: [
+        {
+          id: 'sz-1',
+          name: 'Front',
+          points: [
+            { x: 0, y: 0 },
+            { x: 10, y: 0 },
+            { x: 10, y: 10 },
+          ],
+          steepness: 'Gentle',
+          drainage: 'Average',
+          flowAngleDeg: 180,
+          notes: '',
+        },
+      ],
+      obstacles: [
+        {
+          ...site.obstacles[0]!,
+          name: 'Renamed House',
+          color: '#123456',
+          labelOffset: { x: 3, y: -2 },
+        },
+        {
+          ...site.obstacles[1]!,
+          points: site.obstacles[1]!.points.map((p) => ({ x: p.x + 2, y: p.y + 1 })),
+        },
+      ],
+      existingFeatures: [
+        site.existingFeatures[0]!,
+        { ...site.existingFeatures[1]!, center: { x: 12, y: 12 } },
+      ],
+    };
+    const nonSolarScenario = createEmptyScenario({
+      featureStatuses: { maple: 'Keep', cypress: 'Remove' },
+      gardenBeds: [
+        {
+          id: 'bed-1',
+          name: 'Bed',
+          vertices: [
+            { x: 2, y: 2, smooth: true },
+            { x: 8, y: 2, smooth: true },
+            { x: 8, y: 8, smooth: true },
+          ],
+          cutouts: [],
+          mulchType: 'Bark',
+          mulchDepthInches: 3,
+          defaultSpacingMode: 'Natural Touch',
+        },
+      ],
+      plantPlacements: [{ id: 'pl-1', bedId: 'bed-1', speciesId: 'coneflower', x: 5, y: 5 }],
+      sunOverrides: [{ id: 'ov-1', x: 5, y: 5, radiusFt: 4, hours: 3 }],
+    });
+    expect(buildBaseSolarInputKey(nonSolarSite, nonSolarScenario, 'growing-season', 1)).toBe(
+      baseKey,
+    );
+
+    // Shadow-affecting edits invalidate the key
+    const movedHouseSite: SiteBase = {
+      ...site,
+      obstacles: [
+        {
+          ...site.obstacles[0]!,
+          points: site.obstacles[0]!.points.map((p) => ({ x: p.x + 1, y: p.y })),
+        },
+        site.obstacles[1]!,
+      ],
+    };
+    expect(buildBaseSolarInputKey(movedHouseSite, scenario, 'growing-season', 1)).not.toBe(
+      baseKey,
+    );
+    expect(
+      buildBaseSolarInputKey(
+        site,
+        { ...scenario, obstacleHeightOverrides: { house: 28 } },
+        'growing-season',
+        1,
+      ),
+    ).not.toBe(baseKey);
+    expect(
+      buildBaseSolarInputKey(
+        {
+          ...site,
+          existingFeatures: [
+            { ...site.existingFeatures[0]!, center: { x: 31, y: 30 } },
+            site.existingFeatures[1]!,
+          ],
+        },
+        scenario,
+        'growing-season',
+        1,
+      ),
+    ).not.toBe(baseKey);
+    expect(
+      buildBaseSolarInputKey(
+        { ...site, northAngleDeg: 45 },
+        scenario,
+        'growing-season',
+        1,
+      ),
+    ).not.toBe(baseKey);
+    expect(buildBaseSolarInputKey(site, scenario, 'october', 1)).not.toBe(baseKey);
+  });
+
+  it('applySunOverrides preserves base grid immutability and matches computeSunMap', () => {
+    const site = createOpenTestSite({ lotWidthFt: 24, lotHeightFt: 24 });
+    const scenario = createEmptyScenario({
+      sunOverrides: [{ id: 'ov-1', x: 12, y: 12, radiusFt: 5, hours: 2 }],
+    });
+
+    const key = buildBaseSolarInputKey(site, scenario, 'growing-season', 1);
+    const baseGrid = computeBaseSunMap(JSON.parse(key) as BaseSolarInput);
+    const baseHoursSnapshot = new Float32Array(baseGrid.hours);
+
+    // Empty overrides return exact reference
+    expect(applySunOverrides(baseGrid, [])).toBe(baseGrid);
+
+    const applied = applySunOverrides(baseGrid, scenario.sunOverrides);
+    const full = computeSunMap(site, scenario, 'growing-season', 1);
+
+    expect(applied).not.toBe(baseGrid);
+    expect(baseGrid.hours).toEqual(baseHoursSnapshot);
+    expect(applied.hours).toEqual(full.hours);
+    expect(applied.minHours).toBe(full.minHours);
+    expect(applied.maxHours).toBe(full.maxHours);
   });
 });

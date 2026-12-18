@@ -2,12 +2,12 @@ import type {
   CanopySunExposure,
   DesignScenario,
   ExistingFeature,
-  Obstacle,
   Point,
   SiteBase,
   SunBand,
   SunDisplayMode,
   SunMapGrid,
+  SunOverrideStroke,
   SunTimeframe,
 } from '../types/domain';
 import { pointInPolygon, rayPolygonMinDistance } from './geometry';
@@ -21,8 +21,34 @@ export interface SolarRay {
   weightHours: number;
 }
 
+export interface BaseSolarObstacleInput {
+  id: string;
+  heightFt: number;
+  points: readonly Point[];
+}
+
+export interface BaseSolarCanopyInput {
+  id: string;
+  center: Point;
+  canopyRadiusFt: number;
+  heightFt: number;
+  isTree: boolean;
+  transmission: ExistingFeature['transmission'];
+}
+
+export interface BaseSolarInput {
+  lotWidthFt: number;
+  lotHeightFt: number;
+  latitude: number;
+  northAngleDeg: number;
+  timeframe: SunTimeframe;
+  cellSizeFt: number;
+  obstacles: readonly BaseSolarObstacleInput[];
+  canopies: readonly BaseSolarCanopyInput[];
+}
+
 interface ShadowObstacle {
-  obstacle: Obstacle;
+  points: readonly Point[];
   heightFt: number;
   minX: number;
   minY: number;
@@ -30,14 +56,10 @@ interface ShadowObstacle {
   maxY: number;
 }
 
-function buildShadowObstacles(
-  obstacles: readonly Obstacle[],
-  scenario: DesignScenario,
-): ShadowObstacle[] {
+function buildShadowObstacles(obstacles: readonly BaseSolarObstacleInput[]): ShadowObstacle[] {
   const shadowObstacles: ShadowObstacle[] = [];
   for (const obstacle of obstacles) {
-    const heightFt = scenario.obstacleHeightOverrides?.[obstacle.id] ?? obstacle.heightFt;
-    if (!obstacle.castsShadow || heightFt <= 0 || obstacle.points.length < 3) continue;
+    if (obstacle.heightFt <= 0 || obstacle.points.length < 3) continue;
     let minX = Infinity;
     let minY = Infinity;
     let maxX = -Infinity;
@@ -48,7 +70,14 @@ function buildShadowObstacles(
       if (pt.x > maxX) maxX = pt.x;
       if (pt.y > maxY) maxY = pt.y;
     }
-    shadowObstacles.push({ obstacle, heightFt, minX, minY, maxX, maxY });
+    shadowObstacles.push({
+      points: obstacle.points,
+      heightFt: obstacle.heightFt,
+      minX,
+      minY,
+      maxX,
+      maxY,
+    });
   }
   return shadowObstacles;
 }
@@ -128,50 +157,107 @@ export function buildSolarRays(
 }
 
 interface ShadowCanopy {
-  feature: ExistingFeature;
+  center: Point;
   radiusSq: number;
   trunkClearanceFt: number;
   canopyTopFt: number;
   passFactor: number;
 }
 
-function buildShadowCanopies(
-  features: readonly ExistingFeature[],
-  scenario: DesignScenario,
-): ShadowCanopy[] {
+function buildShadowCanopies(canopiesInput: readonly BaseSolarCanopyInput[]): ShadowCanopy[] {
   const canopies: ShadowCanopy[] = [];
-  for (const feature of features) {
-    const status = scenario.featureStatuses[feature.id] ?? 'Keep';
-    if (status !== 'Keep') continue;
-    const heightFt = scenario.featureHeightOverrides?.[feature.id] ?? feature.heightFt;
-    if (feature.canopyRadiusFt <= 0 || heightFt <= 0) continue;
+  for (const canopy of canopiesInput) {
+    if (canopy.canopyRadiusFt <= 0 || canopy.heightFt <= 0) continue;
     canopies.push({
-      feature,
-      radiusSq: feature.canopyRadiusFt * feature.canopyRadiusFt,
-      trunkClearanceFt: feature.stratum === 'Tree' ? heightFt * 0.28 : 0,
-      canopyTopFt: heightFt,
-      passFactor: feature.transmission === 'Dappled' ? 0.42 : 0.12,
+      center: canopy.center,
+      radiusSq: canopy.canopyRadiusFt * canopy.canopyRadiusFt,
+      trunkClearanceFt: canopy.isTree ? canopy.heightFt * 0.28 : 0,
+      canopyTopFt: canopy.heightFt,
+      passFactor: canopy.transmission === 'Dappled' ? 0.42 : 0.12,
     });
   }
   return canopies;
 }
 
-/** Computes a ~1 ft scalar Sun Map grid for the given SiteBase, DesignScenario, and timeframe. */
-export function computeSunMap(
+/** Extracts only shadow-affecting geometry and site parameters into a JSON-serializable input. */
+export function buildBaseSolarInput(
   site: SiteBase,
   scenario: DesignScenario,
   timeframe: SunTimeframe = 'growing-season',
   cellSizeFt = 1,
-): SunMapGrid {
-  const widthCells = Math.max(1, Math.ceil(site.lotWidthFt / cellSizeFt));
-  const heightCells = Math.max(1, Math.ceil(site.lotHeightFt / cellSizeFt));
-  const hours = new Float32Array(widthCells * heightCells);
-  const rays = buildSolarRays(site.latitude, site.northAngleDeg, timeframe);
-  const shadowObstacles = buildShadowObstacles(site.obstacles, scenario);
-  const shadowCanopies = buildShadowCanopies(site.existingFeatures, scenario);
+): BaseSolarInput {
+  const obstacles: BaseSolarObstacleInput[] = [];
+  for (const obstacle of site.obstacles) {
+    const heightFt = scenario.obstacleHeightOverrides?.[obstacle.id] ?? obstacle.heightFt;
+    if (!obstacle.castsShadow || heightFt <= 0 || obstacle.points.length < 3) continue;
+    obstacles.push({
+      id: obstacle.id,
+      heightFt,
+      points: obstacle.points.map((pt) => ({ x: pt.x, y: pt.y })),
+    });
+  }
 
+  const canopies: BaseSolarCanopyInput[] = [];
+  for (const feature of site.existingFeatures) {
+    const status = scenario.featureStatuses[feature.id] ?? 'Keep';
+    if (status !== 'Keep') continue;
+    const heightFt = scenario.featureHeightOverrides?.[feature.id] ?? feature.heightFt;
+    if (feature.canopyRadiusFt <= 0 || heightFt <= 0) continue;
+    canopies.push({
+      id: feature.id,
+      center: { x: feature.center.x, y: feature.center.y },
+      canopyRadiusFt: feature.canopyRadiusFt,
+      heightFt,
+      isTree: feature.stratum === 'Tree',
+      transmission: feature.transmission,
+    });
+  }
+
+  return {
+    lotWidthFt: site.lotWidthFt,
+    lotHeightFt: site.lotHeightFt,
+    latitude: site.latitude,
+    northAngleDeg: site.northAngleDeg,
+    timeframe,
+    cellSizeFt,
+    obstacles,
+    canopies,
+  };
+}
+
+/** Serializes shadow-affecting inputs so non-solar edits do not invalidate the base Sun Map. */
+export function buildBaseSolarInputKey(
+  site: SiteBase,
+  scenario: DesignScenario,
+  timeframe: SunTimeframe = 'growing-season',
+  cellSizeFt = 1,
+): string {
+  return JSON.stringify(buildBaseSolarInput(site, scenario, timeframe, cellSizeFt));
+}
+
+function computeHoursMinMax(hours: Float32Array): { minHours: number; maxHours: number } {
   let minHours = Infinity;
   let maxHours = -Infinity;
+  for (let i = 0; i < hours.length; i++) {
+    const v = hours[i] ?? 0;
+    if (v < minHours) minHours = v;
+    if (v > maxHours) maxHours = v;
+  }
+  return {
+    minHours: Number.isFinite(minHours) ? minHours : 0,
+    maxHours: Number.isFinite(maxHours) ? maxHours : 0,
+  };
+}
+
+/** Computes the base scalar Sun Map grid (without manual sun-brush overrides). */
+export function computeBaseSunMap(input: BaseSolarInput): SunMapGrid {
+  const { lotWidthFt, lotHeightFt, latitude, northAngleDeg, timeframe, cellSizeFt } = input;
+  const widthCells = Math.max(1, Math.ceil(lotWidthFt / cellSizeFt));
+  const heightCells = Math.max(1, Math.ceil(lotHeightFt / cellSizeFt));
+  const hours = new Float32Array(widthCells * heightCells);
+  const rays = buildSolarRays(latitude, northAngleDeg, timeframe);
+  const shadowObstacles = buildShadowObstacles(input.obstacles);
+  const shadowCanopies = buildShadowCanopies(input.canopies);
 
   for (let row = 0; row < heightCells; row++) {
     const wy = (row + 0.5) * cellSizeFt;
@@ -186,7 +272,7 @@ export function computeSunMap(
           wx <= shadowObs.maxX &&
           wy >= shadowObs.minY &&
           wy <= shadowObs.maxY &&
-          pointInPolygon(pt, shadowObs.obstacle.points)
+          pointInPolygon(pt, shadowObs.points)
         ) {
           insideOpaqueObstacle = true;
           break;
@@ -215,7 +301,7 @@ export function computeSunMap(
               continue;
             }
 
-            const hitT = rayPolygonMinDistance(pt, rayDir, shadowObs.obstacle.points);
+            const hitT = rayPolygonMinDistance(pt, rayDir, shadowObs.points);
             if (hitT !== null && hitT <= maxShadowDist) {
               transmission = 0;
               break;
@@ -224,8 +310,8 @@ export function computeSunMap(
 
           if (transmission > 0) {
             for (const canopy of shadowCanopies) {
-              const tox = canopy.feature.center.x - wx;
-              const toy = canopy.feature.center.y - wy;
+              const tox = canopy.center.x - wx;
+              const toy = canopy.center.y - wy;
               const proj = tox * ray.dx + toy * ray.dy;
               const perpSq = tox * tox + toy * toy - proj * proj;
               if (perpSq > canopy.radiusSq) continue;
@@ -255,7 +341,29 @@ export function computeSunMap(
     }
   }
 
-  for (const stroke of scenario.sunOverrides) {
+  const { minHours, maxHours } = computeHoursMinMax(hours);
+
+  return {
+    widthCells,
+    heightCells,
+    cellSizeFt,
+    hours,
+    minHours,
+    maxHours,
+  };
+}
+
+/** Applies manual sun-brush override strokes onto a cached base Sun Map without mutating it. */
+export function applySunOverrides(
+  baseGrid: SunMapGrid,
+  sunOverrides: readonly SunOverrideStroke[],
+): SunMapGrid {
+  if (sunOverrides.length === 0) return baseGrid;
+
+  const { widthCells, heightCells, cellSizeFt } = baseGrid;
+  const hours = new Float32Array(baseGrid.hours);
+
+  for (const stroke of sunOverrides) {
     if (stroke.radiusFt <= 0) continue;
     const minCol = Math.max(0, Math.floor((stroke.x - stroke.radiusFt) / cellSizeFt));
     const maxCol = Math.min(widthCells - 1, Math.ceil((stroke.x + stroke.radiusFt) / cellSizeFt));
@@ -279,20 +387,27 @@ export function computeSunMap(
     }
   }
 
-  for (let i = 0; i < hours.length; i++) {
-    const v = hours[i] ?? 0;
-    if (v < minHours) minHours = v;
-    if (v > maxHours) maxHours = v;
-  }
+  const { minHours, maxHours } = computeHoursMinMax(hours);
 
   return {
-    widthCells,
-    heightCells,
-    cellSizeFt,
+    ...baseGrid,
     hours,
-    minHours: Number.isFinite(minHours) ? minHours : 0,
-    maxHours: Number.isFinite(maxHours) ? maxHours : 0,
+    minHours,
+    maxHours,
   };
+}
+
+/** Computes a ~1 ft scalar Sun Map grid for the given SiteBase, DesignScenario, and timeframe. */
+export function computeSunMap(
+  site: SiteBase,
+  scenario: DesignScenario,
+  timeframe: SunTimeframe = 'growing-season',
+  cellSizeFt = 1,
+): SunMapGrid {
+  return applySunOverrides(
+    computeBaseSunMap(buildBaseSolarInput(site, scenario, timeframe, cellSizeFt)),
+    scenario.sunOverrides,
+  );
 }
 
 /** Samples interpolated or nearest scalar sun hours from the Sun Map grid at a world point. */
