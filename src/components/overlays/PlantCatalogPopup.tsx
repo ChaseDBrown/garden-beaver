@@ -9,6 +9,8 @@ export interface PlantCatalogPopupProps {
   speciesCatalog: readonly PlantSpecies[];
   armedSpeciesId: string | null;
   units: UnitSystem;
+  /** USDA hardiness zone of the site; the Zone filter defaults to it. */
+  siteZone?: number;
   onArmSpecies: (speciesId: string | null) => void;
   onOpenCustomModal: () => void;
   onClose: () => void;
@@ -30,25 +32,33 @@ const SUN_FILTERS: readonly ('All' | SunBand)[] = [
   'Full Sun',
 ];
 
+const ZONE_OPTIONS: readonly number[] = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+
 export const PlantCatalogPopup: React.FC<PlantCatalogPopupProps> = ({
   speciesCatalog,
   armedSpeciesId,
   units,
+  siteZone,
   onArmSpecies,
   onOpenCustomModal,
   onClose,
 }) => {
   const searchId = useId();
   const sunFilterId = useId();
+  const zoneFilterId = useId();
   const [query, setQuery] = useState('');
   const [stratumFilter, setStratumFilter] = useState<'All' | VerticalStratum>('All');
   const [sunFilter, setSunFilter] = useState<'All' | SunBand>('All');
+  const [zoneFilter, setZoneFilter] = useState<'All' | number>(siteZone ?? 'All');
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return speciesCatalog.filter((sp) => {
       if (stratumFilter !== 'All' && sp.stratum !== stratumFilter) return false;
       if (sunFilter !== 'All' && getSunRequirementBand(sp).band !== sunFilter) return false;
+      if (zoneFilter !== 'All' && (zoneFilter < sp.zoneMin || zoneFilter > sp.zoneMax)) {
+        return false;
+      }
       if (!q) return true;
       return (
         sp.commonName.toLowerCase().includes(q) ||
@@ -57,7 +67,7 @@ export const PlantCatalogPopup: React.FC<PlantCatalogPopupProps> = ({
         sp.notes.toLowerCase().includes(q)
       );
     });
-  }, [query, speciesCatalog, stratumFilter, sunFilter]);
+  }, [query, speciesCatalog, stratumFilter, sunFilter, zoneFilter]);
 
   return (
     <aside
@@ -126,6 +136,27 @@ export const PlantCatalogPopup: React.FC<PlantCatalogPopupProps> = ({
           {SUN_FILTERS.map((sf) => (
             <option key={sf} value={sf}>
               {sf}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      <div className="catalog-sun-row">
+        <label className="control-label" htmlFor={zoneFilterId}>
+          Hardiness Zone
+        </label>
+        <select
+          id={zoneFilterId}
+          value={String(zoneFilter)}
+          onChange={(e) =>
+            setZoneFilter(e.target.value === 'All' ? 'All' : Number(e.target.value))
+          }
+        >
+          <option value="All">All zones</option>
+          {ZONE_OPTIONS.map((z) => (
+            <option key={z} value={z}>
+              Zone {z}
+              {z === siteZone ? ' (your site)' : ''}
             </option>
           ))}
         </select>

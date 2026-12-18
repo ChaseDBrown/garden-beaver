@@ -974,6 +974,7 @@ export function App(): React.ReactElement {
               speciesCatalog={allSpecies}
               armedSpeciesId={armedSpeciesId}
               units={units}
+              siteZone={site.usdaZone}
               onArmSpecies={(id) => {
                 setArmedSpeciesId(id);
                 if (id !== null) {

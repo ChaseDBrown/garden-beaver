@@ -7,11 +7,42 @@ import {
   STARTER_PLANT_CATALOG,
   STRATUM_ORDER,
 } from './plantCatalog';
+import { ZONE_7_STARTER_SPECIES } from './plantCatalogZone7';
 
 describe('Starter Plant Species Catalog', () => {
-  it('contains between 100 and 200 curated North American suburban Plant Species', () => {
-    expect(STARTER_PLANT_CATALOG.length).toBeGreaterThanOrEqual(100);
-    expect(STARTER_PLANT_CATALOG.length).toBeLessThanOrEqual(200);
+  it('contains between 300 and 400 curated North American suburban Plant Species', () => {
+    expect(STARTER_PLANT_CATALOG.length).toBeGreaterThanOrEqual(300);
+    expect(STARTER_PLANT_CATALOG.length).toBeLessThanOrEqual(400);
+  });
+
+  it('has unique architectural codes, common names, and botanical names across the catalog', () => {
+    const codes = new Set<string>();
+    const names = new Set<string>();
+    const botanical = new Set<string>();
+    for (const plant of STARTER_PLANT_CATALOG) {
+      expect(codes.has(plant.code)).toBe(false);
+      codes.add(plant.code);
+      const name = plant.commonName.toLowerCase();
+      expect(names.has(name)).toBe(false);
+      names.add(name);
+      // Cultivar-level duplicates of one species are allowed; exact repeats are not.
+      const key = `${plant.botanicalName}|${plant.commonName}`.toLowerCase();
+      expect(botanical.has(key)).toBe(false);
+      botanical.add(key);
+    }
+  });
+
+  it('adds about 200 Zone 7-hardy Plant Species spanning every Vertical Stratum', () => {
+    expect(ZONE_7_STARTER_SPECIES.length).toBeGreaterThanOrEqual(190);
+    const strata = new Set<string>();
+    for (const plant of ZONE_7_STARTER_SPECIES) {
+      expect(plant.zoneMin).toBeLessThanOrEqual(7);
+      expect(plant.zoneMax).toBeGreaterThanOrEqual(7);
+      strata.add(plant.stratum);
+    }
+    expect(strata).toEqual(new Set(['Tree', 'Shrub', 'Perennial', 'Groundcover']));
+    // Some narrow ranges (e.g. Zones 6–8 or 7–9) keep the Zone filter meaningful.
+    expect(ZONE_7_STARTER_SPECIES.some((p) => p.zoneMax - p.zoneMin <= 3)).toBe(true);
   });
 
   it('has unique IDs, valid 3-letter architectural codes, hex colors, and consistent dimensions/ranges', () => {
