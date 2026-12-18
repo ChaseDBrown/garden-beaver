@@ -1,4 +1,5 @@
 import { VISION_SETTINGS_STORAGE_KEY } from '../constants/storageKeys';
+import { readStorageItem, writeStorageItem, type StorageLike } from '../utils/storage';
 import type {
   ByokProvider,
   ProviderTargetConfig,
@@ -23,8 +24,6 @@ export interface VisionTestResult {
   latencyMs?: number;
   message: string;
 }
-
-const inMemorySettingsFallback = new Map<string, string>();
 
 export const DEFAULT_BYOK_MODELS: Record<ByokProvider, string> = {
   gemini: 'gemini-4-hydrogen',
@@ -69,38 +68,9 @@ export function getDefaultVisionSettings(): VisionSettings {
   };
 }
 
-function resolveBrowserStorage(
-  storage?: Pick<Storage, 'getItem' | 'setItem'>,
-): Pick<Storage, 'getItem' | 'setItem'> | null {
-  if (storage) return storage;
-  try {
-    if (
-      typeof globalThis.localStorage !== 'undefined' &&
-      typeof globalThis.localStorage?.getItem === 'function' &&
-      typeof globalThis.localStorage?.setItem === 'function'
-    ) {
-      return globalThis.localStorage;
-    }
-  } catch {
-    // Ignore restricted storage access
-  }
-  return null;
-}
-
-export function loadVisionSettings(
-  storage?: Pick<Storage, 'getItem' | 'setItem'>,
-): VisionSettings {
+export function loadVisionSettings(storage?: StorageLike): VisionSettings {
   const defaults = getDefaultVisionSettings();
-  const target = resolveBrowserStorage(storage);
-  const raw = target
-    ? (() => {
-        try {
-          return target.getItem(VISION_SETTINGS_STORAGE_KEY);
-        } catch {
-          return null;
-        }
-      })()
-    : (inMemorySettingsFallback.get(VISION_SETTINGS_STORAGE_KEY) ?? null);
+  const raw = readStorageItem(VISION_SETTINGS_STORAGE_KEY, storage);
 
   if (!raw) return defaults;
 
@@ -170,21 +140,8 @@ export function loadVisionSettings(
   }
 }
 
-export function saveVisionSettings(
-  settings: VisionSettings,
-  storage?: Pick<Storage, 'getItem' | 'setItem'>,
-): void {
-  const serialized = JSON.stringify(settings);
-  const target = resolveBrowserStorage(storage);
-  if (target) {
-    try {
-      target.setItem(VISION_SETTINGS_STORAGE_KEY, serialized);
-      return;
-    } catch {
-      // Fall back to in-memory map if quota/security blocks localStorage
-    }
-  }
-  inMemorySettingsFallback.set(VISION_SETTINGS_STORAGE_KEY, serialized);
+export function saveVisionSettings(settings: VisionSettings, storage?: StorageLike): void {
+  writeStorageItem(VISION_SETTINGS_STORAGE_KEY, JSON.stringify(settings), storage);
 }
 
 export function toProviderTargetConfig(settings: VisionSettings): ProviderTargetConfig {

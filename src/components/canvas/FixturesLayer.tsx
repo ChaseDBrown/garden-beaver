@@ -7,7 +7,6 @@ import {
 import {
   BOTANICAL_ATLAS_THEME,
   getObstacleFill,
-  getReadableInkForFill,
 } from '../../theme/botanicalAtlas';
 import type {
   CanvasTool,
@@ -21,9 +20,10 @@ import type {
 import {
   computeFeatureLabelMaxWidthFt,
   computeObstacleLabelMaxWidthFt,
-  estimateLabelBox,
+  resolveObstacleLabelColors,
   wrapLabelLines,
 } from '../../utils/labelLayout';
+import { SvgWrappedLabel } from './SvgWrappedLabel';
 
 export interface FixturesLayerProps {
   lotBoundary: readonly Point[];
@@ -48,110 +48,6 @@ export interface FixturesLayerProps {
   onStartExistingFeatureLabelDrag?: (featureId: string, e: React.PointerEvent<SVGElement>) => void;
   onStartLotVertexDrag?: (index: number, e: React.PointerEvent) => void;
 }
-
-interface MovableLabelProps {
-  idAttr: 'obstacle' | 'feature';
-  itemId: string;
-  x: number;
-  y: number;
-  lines: readonly string[];
-  fontSize: number;
-  fontWeight: number;
-  fill: string;
-  halo: string;
-  strokeWidth?: number;
-  opacity?: number;
-  canDrag: boolean;
-  isDragging: boolean;
-  onStartDrag?: (e: React.PointerEvent<SVGElement>) => void;
-}
-
-const MovableSvgLabel: React.FC<MovableLabelProps> = ({
-  idAttr,
-  itemId,
-  x,
-  y,
-  lines,
-  fontSize,
-  fontWeight,
-  fill,
-  halo,
-  strokeWidth = 0.35,
-  opacity = 1,
-  canDrag,
-  isDragging,
-  onStartDrag,
-}) => {
-  const box = estimateLabelBox(lines, fontSize);
-  const firstY = y - ((lines.length - 1) * box.lineHeight) / 2;
-  const cursor = canDrag ? (isDragging ? 'grabbing' : 'grab') : undefined;
-  const handlePointerDown = (e: React.PointerEvent<SVGElement>) => {
-    if (!canDrag) return;
-    e.stopPropagation();
-    onStartDrag?.(e);
-  };
-
-  const boxProps =
-    idAttr === 'obstacle'
-      ? { 'data-obstacle-label-box': itemId }
-      : { 'data-feature-label-box': itemId };
-  const textProps =
-    idAttr === 'obstacle'
-      ? { 'data-obstacle-label': itemId }
-      : { 'data-feature-label': itemId };
-
-  return (
-    <>
-      {canDrag && (
-        <rect
-          {...boxProps}
-          x={x - box.width / 2}
-          y={y - box.height / 2}
-          width={box.width}
-          height={box.height}
-          rx={0.5}
-          fill="transparent"
-          stroke="var(--accent)"
-          strokeOpacity={0.75}
-          strokeWidth={0.22}
-          strokeDasharray="0.7 0.5"
-          style={{ cursor }}
-          onPointerDown={handlePointerDown}
-        />
-      )}
-      <text
-        {...textProps}
-        x={x}
-        y={y}
-        textAnchor="middle"
-        dominantBaseline="central"
-        fill={fill}
-        opacity={opacity}
-        fontSize={fontSize}
-        fontWeight={fontWeight}
-        paintOrder="stroke"
-        stroke={halo}
-        strokeWidth={strokeWidth}
-        pointerEvents={canDrag ? 'auto' : 'none'}
-        style={canDrag ? { cursor, userSelect: 'none' } : undefined}
-        onPointerDown={handlePointerDown}
-      >
-        {lines.length === 1
-          ? lines[0]
-          : lines.map((line, idx) => (
-              <tspan
-                key={idx}
-                x={x}
-                y={firstY + idx * box.lineHeight}
-                dominantBaseline="central"
-              >
-                {line}
-              </tspan>
-            ))}
-      </text>
-    </>
-  );
-};
 
 export const FixturesLayer: React.FC<FixturesLayerProps> = ({
   lotBoundary,
@@ -275,9 +171,12 @@ export const FixturesLayer: React.FC<FixturesLayerProps> = ({
           const isHovered = hoveredObstacleId === obs.id;
           const showLabel = obs.kind !== 'fence' && (showStructureLabels || isSelected || isHovered);
           const labelInside = pointInPolygon({ x: labelX, y: labelY }, obs.points);
-          const labelFill =
-            obs.color && labelInside ? getReadableInkForFill(obs.color) : canvas.structureText;
-          const labelHalo = obs.color && labelInside ? obs.color : canvas.labelHalo;
+          const { fill: labelFill, halo: labelHalo } = resolveObstacleLabelColors(
+            obs.color,
+            labelInside,
+            canvas.structureText,
+            canvas.labelHalo,
+          );
           const lines = obs.wrapLabel
             ? wrapLabelLines(
                 obs.name,
@@ -316,8 +215,8 @@ export const FixturesLayer: React.FC<FixturesLayerProps> = ({
                 />
               )}
               {showLabel && (
-                <MovableSvgLabel
-                  idAttr="obstacle"
+                <SvgWrappedLabel
+                  labelDataAttr="obstacle"
                   itemId={obs.id}
                   x={labelX}
                   y={labelY}
@@ -512,8 +411,8 @@ export const FixturesLayer: React.FC<FixturesLayerProps> = ({
               />
 
               {showLabel && (
-                <MovableSvgLabel
-                  idAttr="feature"
+                <SvgWrappedLabel
+                  labelDataAttr="feature"
                   itemId={feat.id}
                   x={labelX}
                   y={labelY}

@@ -355,7 +355,7 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 12px;
+  padding: 12px 14px;
   border-radius: var(--radius-md);
   background: var(--floating-bg);
   border: 1px solid var(--border);
@@ -377,10 +377,15 @@
 }
 
 .right-popup {
+  position: absolute;
   top: 88px;
   right: 14px;
   inline-size: min(304px, calc(100% - 28px));
+  width: 304px;
+  max-inline-size: calc(100% - 28px);
   max-block-size: calc(100% - 158px);
+  overflow-y: auto;
+  z-index: 20;
 }
 
 .right-popup.has-chip-bar {
@@ -557,8 +562,11 @@
 
 .control-row {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
+  min-inline-size: 0;
+  flex: 1;
   font-size: 0.75rem;
 }
 
@@ -570,8 +578,11 @@
 
 .control-label {
   flex-shrink: 0;
+  font-size: 0.6875rem;
   font-weight: 600;
   color: var(--ink-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
 }
 
 .control-val {
@@ -1166,33 +1177,6 @@ dialog::backdrop {
   border-color: rgba(184, 93, 59, 0.45);
 }
 
-.floating-card {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px 14px;
-  border-radius: var(--radius-md);
-  background: var(--floating-bg);
-  border: 1px solid var(--border);
-  box-shadow: var(--shadow-hud);
-  backdrop-filter: blur(10px);
-}
-
-.right-popup {
-  position: absolute;
-  top: 88px;
-  right: 14px;
-  width: 304px;
-  max-inline-size: calc(100% - 28px);
-  max-block-size: calc(100% - 158px);
-  overflow-y: auto;
-  z-index: 20;
-}
-
-.right-popup.has-chip-bar {
-  max-block-size: calc(100% - 200px);
-}
-
 .color-swatch-row {
   display: flex;
   align-items: center;
@@ -1259,27 +1243,11 @@ dialog::backdrop {
   color: var(--ink-secondary);
 }
 
-.control-row {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-inline-size: 0;
-  flex: 1;
-}
-
 .control-label-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-}
-
-.control-label {
-  font-size: 0.6875rem;
-  font-weight: 600;
-  color: var(--ink-secondary);
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
 }
 
 .depth-readout {
@@ -1572,13 +1540,6 @@ dialog::backdrop {
 
 .layers-popover {
   inline-size: min(256px, calc(100% - 28px));
-}
-
-@container (width >= 760px) {
-  .layers-popover.in-site-review {
-    left: calc(50% + 185px);
-    max-inline-size: min(256px, calc(100% - 400px));
-  }
 }
 
 .layers-group {
@@ -2542,7 +2503,17 @@ dialog.gb-dialog::backdrop {
   border-top: 1px solid var(--border);
 }
 
-/* Strict HUD No-Overlap Contract */
+/* ==========================================================================
+   Floating HUD No-Overlap Breakpoints
+   ========================================================================== */
+
+@container (width >= 760px) {
+  .layers-popover.in-site-review {
+    left: calc(50% + 185px);
+    max-inline-size: min(256px, calc(100% - 400px));
+  }
+}
+
 @media (max-width: 1520px) {
   .floating-legend {
     bottom: 64px;
@@ -3009,4 +2980,57 @@ dialog.gb-dialog-wide {
   .rail-util {
     transition: none;
   }
+}
+
+.error-boundary-shell {
+  min-block-size: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--bg-canvas);
+}
+
+.error-boundary-card {
+  inline-size: min(480px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px;
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-hud);
+}
+
+.error-boundary-card h1 {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 1.25rem;
+  color: var(--ink-primary);
+}
+
+.error-boundary-card p {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.45;
+  color: var(--ink-secondary);
+}
+
+.error-boundary-detail {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--warn-ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.error-boundary-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }

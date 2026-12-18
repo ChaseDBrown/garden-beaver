@@ -2,6 +2,7 @@ import {
   pointInPolygon,
   polygonHorizontalSpanAtY,
 } from '../engine/geometry';
+import { getReadableInkForFill } from '../theme/botanicalAtlas';
 import type { Point } from '../types/domain';
 
 function polygonBoundingWidth(points: readonly Point[]): number {
@@ -86,4 +87,23 @@ export function estimateLabelBox(
     height: lines.length * lineHeight + fontSizeFt * 0.6,
     lineHeight,
   };
+}
+
+/**
+ * Resolves fill and halo colors for an Obstacle label, keeping adaptive contrast
+ * when inside a custom-colored obstacle and standard backdrop ink when outside.
+ */
+export function resolveObstacleLabelColors(
+  obstacleColor: string | undefined,
+  isInsideObstacle: boolean,
+  defaultFill: string,
+  defaultHalo: string,
+): { fill: string; halo: string } {
+  if (obstacleColor && isInsideObstacle) {
+    return {
+      fill: getReadableInkForFill(obstacleColor),
+      halo: obstacleColor,
+    };
+  }
+  return { fill: defaultFill, halo: defaultHalo };
 }

@@ -1,4 +1,10 @@
 import { CANVAS_VIEW_PREFS_STORAGE_KEY } from '../constants/storageKeys';
+import {
+  readStorageItem,
+  removeStorageItem,
+  writeStorageItem,
+  type StorageLike,
+} from '../utils/storage';
 
 export interface CanvasViewPrefs {
   showSunMap: boolean;
@@ -16,41 +22,10 @@ export const DEFAULT_CANVAS_VIEW_PREFS: CanvasViewPrefs = {
   showAreaLabels: false,
 };
 
-const inMemoryPrefsFallback = new Map<string, string>();
-
-function resolveBrowserStorage(
-  storage?: Pick<Storage, 'getItem' | 'setItem'> & Partial<Pick<Storage, 'removeItem'>>,
-): (Pick<Storage, 'getItem' | 'setItem'> & Partial<Pick<Storage, 'removeItem'>>) | null {
-  if (storage) return storage;
-  try {
-    if (
-      typeof globalThis.localStorage !== 'undefined' &&
-      typeof globalThis.localStorage?.getItem === 'function' &&
-      typeof globalThis.localStorage?.setItem === 'function'
-    ) {
-      return globalThis.localStorage;
-    }
-  } catch {
-    // Ignore restricted storage access
-  }
-  return null;
-}
-
 /** Load persisted canvas overlay and label visibility preferences. */
-export function loadCanvasViewPrefs(
-  storage?: Pick<Storage, 'getItem' | 'setItem'>,
-): CanvasViewPrefs {
+export function loadCanvasViewPrefs(storage?: StorageLike): CanvasViewPrefs {
   const defaults = { ...DEFAULT_CANVAS_VIEW_PREFS };
-  const target = resolveBrowserStorage(storage);
-  const raw = target
-    ? (() => {
-        try {
-          return target.getItem(CANVAS_VIEW_PREFS_STORAGE_KEY);
-        } catch {
-          return null;
-        }
-      })()
-    : (inMemoryPrefsFallback.get(CANVAS_VIEW_PREFS_STORAGE_KEY) ?? null);
+  const raw = readStorageItem(CANVAS_VIEW_PREFS_STORAGE_KEY, storage);
 
   if (!raw) return defaults;
 
@@ -83,34 +58,11 @@ export function loadCanvasViewPrefs(
 }
 
 /** Persist canvas overlay and label visibility preferences. */
-export function saveCanvasViewPrefs(
-  prefs: CanvasViewPrefs,
-  storage?: Pick<Storage, 'getItem' | 'setItem'>,
-): void {
-  const serialized = JSON.stringify(prefs);
-  const target = resolveBrowserStorage(storage);
-  if (target) {
-    try {
-      target.setItem(CANVAS_VIEW_PREFS_STORAGE_KEY, serialized);
-      return;
-    } catch {
-      // Fall back to in-memory map if quota/security blocks localStorage
-    }
-  }
-  inMemoryPrefsFallback.set(CANVAS_VIEW_PREFS_STORAGE_KEY, serialized);
+export function saveCanvasViewPrefs(prefs: CanvasViewPrefs, storage?: StorageLike): void {
+  writeStorageItem(CANVAS_VIEW_PREFS_STORAGE_KEY, JSON.stringify(prefs), storage);
 }
 
 /** Reset persisted canvas overlay and label visibility preferences. */
-export function clearCanvasViewPrefs(
-  storage?: Pick<Storage, 'getItem' | 'setItem'> & Partial<Pick<Storage, 'removeItem'>>,
-): void {
-  inMemoryPrefsFallback.delete(CANVAS_VIEW_PREFS_STORAGE_KEY);
-  const target = resolveBrowserStorage(storage);
-  if (target && typeof target.removeItem === 'function') {
-    try {
-      target.removeItem(CANVAS_VIEW_PREFS_STORAGE_KEY);
-    } catch {
-      // Ignore restricted storage access
-    }
-  }
+export function clearCanvasViewPrefs(storage?: StorageLike): void {
+  removeStorageItem(CANVAS_VIEW_PREFS_STORAGE_KEY, storage);
 }

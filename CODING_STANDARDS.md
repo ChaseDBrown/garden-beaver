@@ -6,5 +6,5 @@ Review-time judgement calls and domain invariants not covered by ESLint or TypeS
 - **Archive import safety (`src/services/projectArchive.ts`)**: Enforce entry-count and uncompressed-byte caps on `.gardenbeaver` ZIP imports, verify every asset path starts with `assets/` with `Object.hasOwn` and no traversal segments, and validate `project.json` manifests with Zod.
 - **Site Base immutability**: Mutate `SiteBase` only inside **Site Review**. Scenario-level what-if adjustments (such as `Keep`/`Remove` states and height overrides in **Sun & Beds**) live on `DesignScenario`.
 - **Unassigned plant placements**: Store `''` for `PlantPlacement.bedId` when placed or dragged outside all **Garden Beds**, and preserve outside-bed placements when deleting a bed.
-- **Shared constants & contracts**: Define `localStorage` keys exclusively in `src/constants/storageKeys.ts` and keep sun-band cutoffs aligned with `src/engine/solarEngine.ts` (`<3h`, `3–4h`, `4–6h`, `6+h`).
+- **Sun-band contracts**: Keep sun-band cutoffs aligned with `src/engine/solarEngine.ts` (`<3h`, `3–4h`, `4–6h`, `6+h`).
 - **Vision extraction budget (`src/services/visionExtraction.ts`, `src/services/visionProviders.ts`)**: Prefer deterministic geometry and PDF vector post-processing over adding extra vision API calls; gate optional refinement passes to `local-openai` models unless explicitly approved.

@@ -19,7 +19,6 @@ import { triggerBlobDownload } from '../../services/projectArchive';
 import {
   BOTANICAL_ATLAS_THEME,
   getObstacleFill,
-  getReadableInkForFill,
 } from '../../theme/botanicalAtlas';
 import type {
   DesignScenario,
@@ -31,8 +30,10 @@ import type {
 import {
   computeFeatureLabelMaxWidthFt,
   computeObstacleLabelMaxWidthFt,
+  resolveObstacleLabelColors,
   wrapLabelLines,
 } from '../../utils/labelLayout';
+import { SvgWrappedLabel } from '../canvas/SvgWrappedLabel';
 import { getPlantColor, STRATUM_COLORS, SUN_NEED_COLORS } from '../../utils/plantColors';
 import { formatLength, FT_TO_M } from '../../utils/units';
 import { PlantSchedulePanel } from '../overlays/PlantSchedulePanel';
@@ -307,9 +308,12 @@ export const PlantingPlanModal: React.FC<PlantingPlanModalProps> = ({
                 const labelY = anchor.y + (obs.labelOffset?.y ?? 0);
                 const fontSize = obs.kind === 'house' ? 1.75 : 1.3;
                 const labelInside = pointInPolygon({ x: labelX, y: labelY }, obs.points);
-                const labelFill =
-                  obs.color && labelInside ? getReadableInkForFill(obs.color) : canvas.structureText;
-                const labelHalo = obs.color && labelInside ? obs.color : '#FCFBF7';
+                const { fill: labelFill, halo: labelHalo } = resolveObstacleLabelColors(
+                  obs.color,
+                  labelInside,
+                  canvas.structureText,
+                  '#FCFBF7',
+                );
                 const lines = obs.wrapLabel
                   ? wrapLabelLines(
                       obs.name,
@@ -317,8 +321,6 @@ export const PlantingPlanModal: React.FC<PlantingPlanModalProps> = ({
                       fontSize,
                     )
                   : [obs.name];
-                const lineHeight = fontSize * 1.18;
-                const firstY = labelY - ((lines.length - 1) * lineHeight) / 2;
 
                 return (
                   <g key={obs.id}>
@@ -329,31 +331,16 @@ export const PlantingPlanModal: React.FC<PlantingPlanModalProps> = ({
                       strokeWidth={obs.kind === 'fence' ? 0.24 : 0.36}
                     />
                     {obs.kind !== 'fence' && (
-                      <text
+                      <SvgWrappedLabel
                         x={labelX}
                         y={labelY}
-                        textAnchor="middle"
-                        dominantBaseline="central"
-                        fill={labelFill}
+                        lines={lines}
                         fontSize={fontSize}
                         fontWeight={600}
-                        paintOrder="stroke"
-                        stroke={labelHalo}
+                        fill={labelFill}
+                        halo={labelHalo}
                         strokeWidth={0.32}
-                      >
-                        {lines.length === 1
-                          ? lines[0]
-                          : lines.map((line, idx) => (
-                              <tspan
-                                key={idx}
-                                x={labelX}
-                                y={firstY + idx * lineHeight}
-                                dominantBaseline="central"
-                              >
-                                {line}
-                              </tspan>
-                            ))}
-                      </text>
+                      />
                     )}
                   </g>
                 );
@@ -375,8 +362,6 @@ export const PlantingPlanModal: React.FC<PlantingPlanModalProps> = ({
                       fontSize,
                     )
                   : [fullText];
-                const lineHeight = fontSize * 1.18;
-                const firstY = labelY - ((lines.length - 1) * lineHeight) / 2;
 
                 return (
                   <g
@@ -402,31 +387,15 @@ export const PlantingPlanModal: React.FC<PlantingPlanModalProps> = ({
                       stroke={strokeColor}
                       strokeWidth={0.24}
                     />
-                    <text
+                    <SvgWrappedLabel
                       x={labelX}
                       y={labelY}
-                      textAnchor="middle"
-                      dominantBaseline="central"
+                      lines={lines}
                       fontSize={fontSize}
                       fontWeight={700}
                       fill={isRemoved ? '#9E260E' : '#3E4B43'}
-                      paintOrder="stroke"
-                      stroke="#FCFBF7"
-                      strokeWidth={0.35}
-                    >
-                      {lines.length === 1
-                        ? lines[0]
-                        : lines.map((line, idx) => (
-                            <tspan
-                              key={idx}
-                              x={labelX}
-                              y={firstY + idx * lineHeight}
-                              dominantBaseline="central"
-                            >
-                              {line}
-                            </tspan>
-                          ))}
-                    </text>
+                      halo="#FCFBF7"
+                    />
                   </g>
                 );
               })}
