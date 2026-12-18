@@ -167,4 +167,86 @@ describe('SiteFixtureInspector', () => {
     fireEvent.click(screen.getByRole('button', { name: /Delete Slope Zone/i }));
     expect(onDeleteSlopeZone).toHaveBeenCalledWith(zone.id);
   });
+
+  it('toggles Wrap label and resets custom label position for non-fence Obstacles and Existing Features', () => {
+    const onUpdateObstacle = vi.fn();
+    const onUpdateExisting = vi.fn();
+    const house = INITIAL_SITE_BASE.obstacles[0]!;
+    const fence = INITIAL_SITE_BASE.obstacles.find((o) => o.kind === 'fence')!;
+    const maple = INITIAL_SITE_BASE.existingFeatures[0]!;
+
+    const { rerender } = render(
+      <SiteFixtureInspector
+        selectedItem={{ kind: 'obstacle', id: house.id }}
+        obstacles={[house, fence]}
+        existingFeatures={[maple]}
+        units="imperial"
+        onUpdateObstacle={onUpdateObstacle}
+        onDeleteObstacle={vi.fn()}
+        onUpdateExisting={onUpdateExisting}
+        onDeleteExisting={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const wrapCheckbox = screen.getByLabelText(/Wrap label/i);
+    expect(wrapCheckbox).not.toBeChecked();
+    expect(screen.queryByRole('button', { name: /Reset label position/i })).not.toBeInTheDocument();
+
+    fireEvent.click(wrapCheckbox);
+    expect(onUpdateObstacle).toHaveBeenCalledWith(house.id, { wrapLabel: true });
+
+    // With labelOffset set, Reset label position appears and clears offset
+    rerender(
+      <SiteFixtureInspector
+        selectedItem={{ kind: 'obstacle', id: house.id }}
+        obstacles={[{ ...house, wrapLabel: true, labelOffset: { x: 4, y: -2 } }, fence]}
+        existingFeatures={[maple]}
+        units="imperial"
+        onUpdateObstacle={onUpdateObstacle}
+        onDeleteObstacle={vi.fn()}
+        onUpdateExisting={onUpdateExisting}
+        onDeleteExisting={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.getByLabelText(/Wrap label/i)).toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: /Reset label position/i }));
+    expect(onUpdateObstacle).toHaveBeenCalledWith(house.id, { labelOffset: undefined });
+
+    // Fences omit label controls
+    rerender(
+      <SiteFixtureInspector
+        selectedItem={{ kind: 'obstacle', id: fence.id }}
+        obstacles={[house, fence]}
+        existingFeatures={[maple]}
+        units="imperial"
+        onUpdateObstacle={onUpdateObstacle}
+        onDeleteObstacle={vi.fn()}
+        onUpdateExisting={onUpdateExisting}
+        onDeleteExisting={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.queryByLabelText(/Wrap label/i)).not.toBeInTheDocument();
+
+    // Existing Feature supports Wrap label and Reset label position
+    rerender(
+      <SiteFixtureInspector
+        selectedItem={{ kind: 'existing', id: maple.id }}
+        obstacles={[house, fence]}
+        existingFeatures={[{ ...maple, labelOffset: { x: 2, y: 3 } }]}
+        units="imperial"
+        onUpdateObstacle={onUpdateObstacle}
+        onDeleteObstacle={vi.fn()}
+        onUpdateExisting={onUpdateExisting}
+        onDeleteExisting={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByLabelText(/Wrap label/i));
+    expect(onUpdateExisting).toHaveBeenCalledWith(maple.id, { wrapLabel: true });
+    fireEvent.click(screen.getByRole('button', { name: /Reset label position/i }));
+    expect(onUpdateExisting).toHaveBeenCalledWith(maple.id, { labelOffset: undefined });
+  });
 });

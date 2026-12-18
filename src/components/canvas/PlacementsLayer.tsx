@@ -25,6 +25,8 @@ export interface PlacementsLayerProps {
   colorMode: PlantColorMode;
   canopyViewMode: CanopyViewMode;
   activeTab: WorkflowTab;
+  showPlantLabels?: boolean;
+  hoveredPlacementId?: string | null;
   selectedPlacementId: string | null;
   draggingPlacementId: string | null;
   armedSpecies: PlantSpecies | null;
@@ -42,6 +44,8 @@ export const PlacementsLayer: React.FC<PlacementsLayerProps> = ({
   colorMode,
   canopyViewMode,
   activeTab,
+  showPlantLabels = false,
+  hoveredPlacementId = null,
   selectedPlacementId,
   draggingPlacementId,
   armedSpecies,
@@ -105,6 +109,8 @@ export const PlacementsLayer: React.FC<PlacementsLayerProps> = ({
         const swatch = getPlantColor(species, colorMode);
         const isTree = species.stratum === 'Tree';
         const isSelected = interactive && selectedPlacementId === pl.id;
+        const isHovered = hoveredPlacementId === pl.id;
+        const showLabel = showPlantLabels || isSelected || isHovered;
         const isDragging = draggingPlacementId === pl.id;
         const diag = diagnosticsById[pl.id];
         const hasWarning = diag?.violations.some((v) => v.severity === 'warning') ?? false;
@@ -208,22 +214,24 @@ export const PlacementsLayer: React.FC<PlacementsLayerProps> = ({
             )}
 
             {/* 3-letter architectural species code */}
-            <text
-              x={pl.x}
-              y={pl.y}
-              textAnchor="middle"
-              dominantBaseline="central"
-              fontFamily="var(--font-mono)"
-              fontSize={Math.max(0.7, Math.min(1.25, displayRadius * 0.62))}
-              fontWeight={700}
-              fill={isTree ? '#0C4223' : swatch.textColor}
-              paintOrder={isTree ? 'stroke' : undefined}
-              stroke={isTree ? '#FFFFFF' : undefined}
-              strokeWidth={isTree ? 0.32 : undefined}
-              pointerEvents="none"
-            >
-              {species.code}
-            </text>
+            {showLabel && (
+              <text
+                x={pl.x}
+                y={pl.y}
+                textAnchor="middle"
+                dominantBaseline="central"
+                fontFamily="var(--font-mono)"
+                fontSize={Math.max(0.7, Math.min(1.25, displayRadius * 0.62))}
+                fontWeight={700}
+                fill={isTree ? '#0C4223' : swatch.textColor}
+                paintOrder={isTree ? 'stroke' : undefined}
+                stroke={isTree ? '#FFFFFF' : undefined}
+                strokeWidth={isTree ? 0.32 : undefined}
+                pointerEvents="none"
+              >
+                {species.code}
+              </text>
+            )}
 
             {/* Non-blocking soft warning (!) or mixed-sun info (i) rim badge */}
             {(hasWarning || hasInfo) && (

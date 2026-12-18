@@ -171,7 +171,14 @@ describe('.gardenbeaver ZIP Project Archive', () => {
       ...INITIAL_SITE_BASE,
       propertyName: '904 Cedar Creek',
       obstacles: INITIAL_SITE_BASE.obstacles.map((obs, idx) =>
-        idx === 0 ? { ...obs, color: '#33443B' } : obs,
+        idx === 0
+          ? { ...obs, color: '#33443B', labelOffset: { x: 3.5, y: -2 }, wrapLabel: true }
+          : obs,
+      ),
+      existingFeatures: INITIAL_SITE_BASE.existingFeatures.map((feat, idx) =>
+        idx === 0
+          ? { ...feat, labelOffset: { x: -1.5, y: 4 }, wrapLabel: true }
+          : feat,
       ),
       propertySurvey: {
         assetId: 'survey-asset-rt',
@@ -239,6 +246,10 @@ describe('.gardenbeaver ZIP Project Archive', () => {
     expect(reloadedRecord).not.toBeNull();
     expect(reloadedRecord?.site.propertyName).toBe('904 Cedar Creek');
     expect(reloadedRecord?.site.obstacles[0]?.color).toBe('#33443B');
+    expect(reloadedRecord?.site.obstacles[0]?.labelOffset).toEqual({ x: 3.5, y: -2 });
+    expect(reloadedRecord?.site.obstacles[0]?.wrapLabel).toBe(true);
+    expect(reloadedRecord?.site.existingFeatures[0]?.labelOffset).toEqual({ x: -1.5, y: 4 });
+    expect(reloadedRecord?.site.existingFeatures[0]?.wrapLabel).toBe(true);
     expect(reloadedRecord?.site.propertySurvey?.pdfRenderScale).toBe(2.5);
     expect(reloadedRecord?.site.propertySurvey?.lastExtraction?.scaleSource).toBe('1" = 30\' (PDF)');
     expect(reloadedRecord?.site.propertySurvey?.lastExtraction?.model).toBe('gemini-3.5-flash-lite');

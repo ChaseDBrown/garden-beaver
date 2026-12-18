@@ -108,6 +108,118 @@ export function signedDistanceToPolygon(pt: Point, polygon: readonly Point[]): n
   return pointInPolygon(pt, polygon) ? -edgeDist : edgeDist;
 }
 
+/**
+ * Computes the horizontal interior span width of `polygon` at scanline `y`.
+ * When `targetX` is provided, returns the span containing `targetX`; otherwise
+ * returns the widest span at `y`, or `null` if the scanline misses the polygon.
+ */
+export function polygonHorizontalSpanAtY(
+  points: readonly Point[],
+  y: number,
+  targetX?: number,
+): number | null {
+  if (points.length < 3) return null;
+  const xs: number[] = [];
+  for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+    const a = points[j];
+    const b = points[i];
+    if (!a || !b) continue;
+    if ((a.y <= y && b.y > y) || (b.y <= y && a.y > y)) {
+      xs.push(a.x + ((y - a.y) / (b.y - a.y)) * (b.x - a.x));
+    }
+  }
+  if (xs.length < 2) return null;
+  xs.sort((u, v) => u - v);
+
+  let widest: number | null = null;
+  for (let i = 0; i + 1 < xs.length; i += 2) {
+    const x0 = xs[i]!;
+    const x1 = xs[i + 1]!;
+    const width = x1 - x0;
+    if (targetX !== undefined) {
+      if (x0 - 1e-6 <= targetX && targetX <= x1 + 1e-6) {
+        return width;
+      }
+    } else if (widest === null || width > widest) {
+      widest = width;
+    }
+  }
+  return widest;
+}
+
+/**
+ * Returns `polygonCentroid(points)` when it lies inside the polygon, or an interior
+ * pole-like anchor maximizing edge clearance for concave shapes (e.g. L-shaped houses).
+ */
+export function polygonLabelAnchor(points: readonly Point[]): Point {
+  const centroid = polygonCentroid(points);
+  if (points.length < 3 || pointInPolygon(centroid, points)) {
+    return centroid;
+  }
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const pt of points) {
+    if (pt.x < minX) minX = pt.x;
+    if (pt.y < minY) minY = pt.y;
+    if (pt.x > maxX) maxX = pt.x;
+    if (pt.y > maxY) maxY = pt.y;
+  }
+  const spanX = maxX - minX;
+  const spanY = maxY - minY;
+  if (spanX <= 0 || spanY <= 0) return centroid;
+
+  let best: Point | null = null;
+  let bestDist = -1;
+
+  const consider = (pt: Point) => {
+    if (!pointInPolygon(pt, points)) return;
+    const d = distancePointToPolygonEdges(pt, points);
+    if (d > bestDist) {
+      bestDist = d;
+      best = pt;
+    }
+  };
+
+  for (let r = 0; r < 9; r++) {
+    const y = minY + ((r + 0.5) / 9) * spanY;
+    for (let c = 0; c < 9; c++) {
+      consider({ x: minX + ((c + 0.5) / 9) * spanX, y });
+    }
+    const xs: number[] = [];
+    for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+      const a = points[j];
+      const b = points[i];
+      if (!a || !b) continue;
+      if ((a.y <= y && b.y > y) || (b.y <= y && a.y > y)) {
+        xs.push(a.x + ((y - a.y) / (b.y - a.y)) * (b.x - a.x));
+      }
+    }
+    xs.sort((u, v) => u - v);
+    for (let i = 0; i + 1 < xs.length; i += 2) {
+      consider({ x: (xs[i]! + xs[i + 1]!) / 2, y });
+    }
+  }
+
+  if (!best) return centroid;
+
+  const center = best as Point;
+  const halfStepX = spanX / 18;
+  const halfStepY = spanY / 18;
+  for (let r = -2; r <= 2; r++) {
+    for (let c = -2; c <= 2; c++) {
+      consider({
+        x: center.x + (c / 2) * halfStepX,
+        y: center.y + (r / 2) * halfStepY,
+      });
+    }
+  }
+
+  return best ?? centroid;
+}
+
 export function sampleBedOutline(vertices: readonly BedVertex[], curveSteps = 8): Point[] {
   const n = vertices.length;
   if (n < 3) return vertices.map((v) => ({ x: v.x, y: v.y }));

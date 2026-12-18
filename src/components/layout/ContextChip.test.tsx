@@ -111,4 +111,32 @@ describe('ContextChip Design Scenario CRUD', () => {
     expect(onCreateBlankSite).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('region', { name: /Design Scenario management/i })).not.toBeInTheDocument();
   });
+
+  it('exposes full property and long Design Scenario names via title tooltips', () => {
+    const longName =
+      'Native Pollinator Meadow With Drought-Tolerant Perennials and Autumn Border';
+    render(
+      <ContextChip
+        site={INITIAL_SITE_BASE}
+        scenarios={[
+          {
+            ...INITIAL_SCENARIOS[0]!,
+            name: longName,
+          },
+        ]}
+        activeScenarioId={INITIAL_SCENARIOS[0]!.id}
+        onSelectScenario={vi.fn()}
+        onCreateScenario={vi.fn()}
+        onDuplicateScenario={vi.fn()}
+        onRenameScenario={vi.fn()}
+        onDeleteScenario={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText(INITIAL_SITE_BASE.propertyName)).toHaveAttribute(
+      'title',
+      INITIAL_SITE_BASE.propertyName,
+    );
+    expect(screen.getByLabelText('Active Design Scenario')).toHaveAttribute('title', longName);
+  });
 });

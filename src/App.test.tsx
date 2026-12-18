@@ -1,10 +1,12 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
+import { clearCanvasViewPrefs } from './services/canvasViewPrefs';
 import { clearProjectDb } from './services/persistence';
 
 describe('GardenBeaver App Shell and Calibrated Site Canvas', () => {
   beforeEach(async () => {
+    clearCanvasViewPrefs();
     await clearProjectDb();
   });
 
@@ -25,12 +27,22 @@ describe('GardenBeaver App Shell and Calibrated Site Canvas', () => {
     expect(within(leftRail).getByRole('button', { name: /Plants/i })).toBeInTheDocument();
     expect(within(leftRail).getByRole('button', { name: /Site/i })).toBeInTheDocument();
 
-    // Site Base obstacles and non-interactive monochrome Fixed existing features
-    expect(screen.getByText('Main Residence (2-Story)')).toBeInTheDocument();
-    const fixedTreeLabel = screen.getByText(/Mature Red Maple · Fixed/i);
-    expect(fixedTreeLabel).toBeInTheDocument();
+    // Site Base obstacles and non-interactive monochrome Fixed existing features (labels default off until toggled or hovered)
+    expect(container.querySelector('[data-obstacle-id="house-main"]')).toBeInTheDocument();
+    expect(container.querySelector('[data-feature-id="front-red-maple"]')).toBeInTheDocument();
+    expect(screen.queryByText('Main Residence (2-Story)')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Mature Red Maple · Fixed/i)).not.toBeInTheDocument();
     const existingFeaturesLayer = container.querySelector('[data-layer="existing-features"]');
     expect(existingFeaturesLayer).toHaveAttribute('data-interactive', 'false');
+
+    // Enabling Structures and Plants labels via Layers reveals them
+    fireEvent.click(screen.getByRole('button', { name: 'Layers' }));
+    const layersPopover = container.querySelector('[data-hud="layers-popover"]') as HTMLElement;
+    expect(layersPopover).toBeInTheDocument();
+    fireEvent.click(within(layersPopover).getByLabelText('Structures'));
+    fireEvent.click(within(layersPopover).getByLabelText('Plants'));
+    expect(screen.getByText('Main Residence (2-Story)')).toBeInTheDocument();
+    expect(screen.getByText(/Mature Red Maple · Fixed/i)).toBeInTheDocument();
   });
 
   it('toggles Imperial/Metric units, grid snapping, pan mode, and zoom controls', () => {
@@ -77,6 +89,12 @@ describe('GardenBeaver App Shell and Calibrated Site Canvas', () => {
 
     const scenarioSelect = screen.getByLabelText('Active Design Scenario');
     fireEvent.change(scenarioSelect, { target: { value: 'scenario-cypress-removed' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Layers' }));
+    fireEvent.click(
+      within(container.querySelector('[data-hud="layers-popover"]') as HTMLElement).getByLabelText(
+        'Plants',
+      ),
+    );
     expect(screen.getByText(/Overgrown Leyland Cypress · Removed/i)).toBeInTheDocument();
 
     const existingLayer = container.querySelector('[data-layer="existing-features"]');
@@ -130,7 +148,15 @@ describe('GardenBeaver App Shell and Calibrated Site Canvas', () => {
   it('authors a new curved Garden Bed, reshapes/toggles/inserts/deletes vertices, punches a cutout, and updates Bed Inspector live', () => {
     const { container } = render(<App />);
 
-    // Starter beds render in Sun & Beds mode
+    // Starter beds render in Sun & Beds mode, and Area labels appear when toggled in Layers
+    expect(container.querySelectorAll('[data-bed-id]').length).toBeGreaterThanOrEqual(4);
+    expect(screen.queryByText('Maple Shade & Woodland Ring')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Layers' }));
+    fireEvent.click(
+      within(container.querySelector('[data-hud="layers-popover"]') as HTMLElement).getByLabelText(
+        'Areas',
+      ),
+    );
     expect(screen.getByText('Maple Shade & Woodland Ring')).toBeInTheDocument();
 
     // Start drawing a new bed via BottomDock
@@ -291,6 +317,12 @@ describe('GardenBeaver App Shell and Calibrated Site Canvas', () => {
       'data-interactive',
       'false',
     );
+    fireEvent.click(screen.getByRole('button', { name: 'Layers' }));
+    fireEvent.click(
+      within(container.querySelector('[data-hud="layers-popover"]') as HTMLElement).getByLabelText(
+        'Structures',
+      ),
+    );
     expect(screen.getByText('Main Residence (2-Story)')).toHaveAttribute('fill', '#ffffff');
 
     // Site button remains tucked in the bottom-left utility rail
@@ -340,7 +372,7 @@ describe('GardenBeaver App Shell and Calibrated Site Canvas', () => {
       // Run extraction into Site Review -> defaults to Extracted Site Base view
       fireEvent.click(screen.getByRole('button', { name: /Extract Survey Geometry/i }));
       await waitFor(() =>
-        expect(screen.getByText(/Foundation Burford Holly · Editable/i)).toBeInTheDocument(),
+        expect(container.querySelector('[data-feature-id="feat-extracted-holly"]')).toBeInTheDocument(),
       );
 
       expect(
@@ -439,5 +471,65 @@ describe('GardenBeaver App Shell and Calibrated Site Canvas', () => {
       'false',
     );
     expect(container.querySelector('[data-layer="slope-zone-handles"]')).not.toBeInTheDocument();
+  });
+
+  it('toggles Slope Zones and Sun Map across tabs via Layers and persists preferences in localStorage', () => {
+    const { container, unmount } = render(<App />);
+
+    // Switch to Planting: both Sun Map and Slope Zones render by default, and plant badges remain even with labels off
+    fireEvent.click(screen.getByRole('button', { name: /Plants/i }));
+    expect(container.querySelector('[data-layer="sun-map"]')).toBeInTheDocument();
+    expect(container.querySelector('[data-layer="slope-zones"]')).toBeInTheDocument();
+    expect(container.querySelector('[data-layer="slope-zones-cues"]')).toBeInTheDocument();
+    expect(screen.queryByText('Maple Shade & Woodland Ring')).not.toBeInTheDocument();
+
+    // Open Layers in Planting and toggle Sun Map off, Slope Zones off, and Areas on
+    fireEvent.click(screen.getByRole('button', { name: 'Layers' }));
+    const layers = container.querySelector('[data-hud="layers-popover"]') as HTMLElement;
+    expect(within(layers).getByLabelText('Sun Map')).toBeInTheDocument();
+    fireEvent.click(within(layers).getByLabelText('Sun Map'));
+    fireEvent.click(within(layers).getByLabelText('Slope Zones'));
+    fireEvent.click(within(layers).getByLabelText('Areas'));
+
+    expect(container.querySelector('[data-layer="sun-map"]')).not.toBeInTheDocument();
+    expect(container.querySelector('[data-layer="slope-zones"]')).not.toBeInTheDocument();
+    expect(container.querySelector('[data-layer="slope-zones-cues"]')).not.toBeInTheDocument();
+    expect(screen.getByText('Maple Shade & Woodland Ring')).toBeInTheDocument();
+
+    // In Site Review, Sun Map toggle is omitted from Layers while Slope Zones remains toggleable
+    fireEvent.click(screen.getByRole('button', { name: /Site/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Layers' }));
+    const siteLayers = container.querySelector('[data-hud="layers-popover"]') as HTMLElement;
+    expect(within(siteLayers).queryByLabelText('Sun Map')).not.toBeInTheDocument();
+    expect(within(siteLayers).getByLabelText('Slope Zones')).not.toBeChecked();
+    fireEvent.click(within(siteLayers).getByLabelText('Slope Zones'));
+    expect(container.querySelector('[data-layer="slope-zones"]')).toBeInTheDocument();
+
+    // Remounting preserves persisted Layer preferences from localStorage
+    unmount();
+    const remounted = render(<App />);
+    expect(remounted.container.querySelector('[data-layer="sun-map"]')).not.toBeInTheDocument();
+    expect(remounted.container.querySelector('[data-layer="slope-zones"]')).toBeInTheDocument();
+    expect(remounted.getByText('Maple Shade & Woodland Ring')).toBeInTheDocument();
+
+    // Turning Slope Zones off and clicking the Sun tab turns both Sun Map and Slope Zones back on
+    fireEvent.click(remounted.getByRole('button', { name: 'Layers' }));
+    fireEvent.click(
+      within(
+        remounted.container.querySelector('[data-hud="layers-popover"]') as HTMLElement,
+      ).getByLabelText('Slope Zones'),
+    );
+    expect(remounted.container.querySelector('[data-layer="slope-zones"]')).not.toBeInTheDocument();
+
+    const rail = remounted.container.querySelector('[data-hud="left-rail"]') as HTMLElement;
+    fireEvent.click(within(rail).getByRole('button', { name: /Sun/i }));
+    expect(remounted.container.querySelector('[data-layer="sun-map"]')).toBeInTheDocument();
+    expect(remounted.container.querySelector('[data-layer="slope-zones"]')).toBeInTheDocument();
+    expect(remounted.container.querySelector('[data-layer="slope-zones-cues"]')).toBeInTheDocument();
+
+    fireEvent.click(remounted.getByRole('button', { name: 'Layers' }));
+    const sunLayers = remounted.container.querySelector('[data-hud="layers-popover"]') as HTMLElement;
+    expect(within(sunLayers).getByLabelText('Sun Map')).toBeChecked();
+    expect(within(sunLayers).getByLabelText('Slope Zones')).toBeChecked();
   });
 });

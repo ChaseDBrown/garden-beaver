@@ -10,6 +10,8 @@ import {
   pointInPolygon,
   polygonArea,
   polygonCentroid,
+  polygonHorizontalSpanAtY,
+  polygonLabelAnchor,
   rayPolygonMinDistance,
   raySegmentIntersect,
   sampleBedOutline,
@@ -223,5 +225,42 @@ describe('geometry engine', () => {
       width: 80,
       height: 110,
     });
+  });
+
+  it('keeps polygonLabelAnchor at centroid for convex polygons and snaps inside concave polygons', () => {
+    const rect = [
+      { x: 10, y: 10 },
+      { x: 30, y: 10 },
+      { x: 30, y: 20 },
+      { x: 10, y: 20 },
+    ];
+    expect(polygonLabelAnchor(rect)).toEqual(polygonCentroid(rect));
+
+    // Thin L-shape whose vertex centroid (10, 10) lies outside in the concave notch
+    const lShape = [
+      { x: 0, y: 0 },
+      { x: 24, y: 0 },
+      { x: 24, y: 6 },
+      { x: 6, y: 6 },
+      { x: 6, y: 24 },
+      { x: 0, y: 24 },
+    ];
+    expect(pointInPolygon(polygonCentroid(lShape), lShape)).toBe(false);
+    const anchor = polygonLabelAnchor(lShape);
+    expect(pointInPolygon(anchor, lShape)).toBe(true);
+  });
+
+  it('computes polygonHorizontalSpanAtY for target interior points and misses', () => {
+    const lShape = [
+      { x: 0, y: 0 },
+      { x: 24, y: 0 },
+      { x: 24, y: 8 },
+      { x: 10, y: 8 },
+      { x: 10, y: 20 },
+      { x: 0, y: 20 },
+    ];
+    expect(polygonHorizontalSpanAtY(lShape, 4, 15)).toBeCloseTo(24, 5);
+    expect(polygonHorizontalSpanAtY(lShape, 14, 5)).toBeCloseTo(10, 5);
+    expect(polygonHorizontalSpanAtY(lShape, 25, 5)).toBeNull();
   });
 });

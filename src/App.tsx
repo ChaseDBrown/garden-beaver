@@ -11,6 +11,7 @@ import { BedInspectorPopup } from './components/overlays/BedInspectorPopup';
 import { BottomDock, type SunBedsDockPopover } from './components/overlays/BottomDock';
 import { BuffersPopup } from './components/overlays/BuffersPopup';
 import { ExistingTreesPopup } from './components/overlays/ExistingTreesPopup';
+import { LayersPopup } from './components/overlays/LayersPopup';
 import { PlantCatalogPopup } from './components/overlays/PlantCatalogPopup';
 import { PlantColorLegend } from './components/overlays/PlantColorLegend';
 import { PlantInspectorPopup } from './components/overlays/PlantInspectorPopup';
@@ -33,6 +34,11 @@ import {
   importProjectArchiveFile,
   triggerBlobDownload,
 } from './services/projectArchive';
+import {
+  type CanvasViewPrefs,
+  loadCanvasViewPrefs,
+  saveCanvasViewPrefs,
+} from './services/canvasViewPrefs';
 import {
   loadVisionSettings,
   saveVisionSettings,
@@ -180,11 +186,12 @@ export function App(): React.ReactElement {
   const [activeVertexIndex, setActiveVertexIndex] = useState<number | null>(null);
   const [showCalibrationRuler, setShowCalibrationRuler] = useState(true);
 
-  const [showSunMap, setShowSunMap] = useState(true);
+  const [canvasViewPrefs, setCanvasViewPrefs] = useState<CanvasViewPrefs>(() =>
+    loadCanvasViewPrefs(),
+  );
   const [sunDisplayMode, setSunDisplayMode] = useState<SunDisplayMode>('continuous');
   const [sunTimeframe, setSunTimeframe] = useState<SunTimeframe>('growing-season');
   const [sunMapOpacity, setSunMapOpacity] = useState(0.62);
-  const [showSlopeZones, setShowSlopeZones] = useState(true);
   const [activeDockPopover, setActiveDockPopover] = useState<SunBedsDockPopover>('none');
   const [brushHours, setBrushHours] = useState(6);
   const [brushRadiusFt, setBrushRadiusFt] = useState(6);
@@ -260,6 +267,9 @@ export function App(): React.ReactElement {
     setArmedSpeciesId(null);
     setShowBuffersPopover(false);
     setShowScheduleDrawer(false);
+    if (tab === 'sun-beds') {
+      handleChangeViewPrefs({ showSunMap: true, showSlopeZones: true });
+    }
     setActiveTab(tab);
   };
 
@@ -277,6 +287,7 @@ export function App(): React.ReactElement {
 
   const handleToggleCatalog = () => {
     setCanvasTool('select');
+    setActiveDockPopover('none');
     setShowBuffersPopover(false);
     setShowScheduleDrawer(false);
     setShowCatalog((prev) => !prev);
@@ -284,6 +295,7 @@ export function App(): React.ReactElement {
 
   const handleToggleBuffersPopover = () => {
     setCanvasTool('select');
+    setActiveDockPopover('none');
     setShowCatalog(false);
     setShowScheduleDrawer(false);
     selectPlacement(null);
@@ -419,6 +431,23 @@ export function App(): React.ReactElement {
     });
   };
 
+  const handleChangeViewPrefs = (patch: Partial<CanvasViewPrefs>) => {
+    setCanvasViewPrefs((prev) => {
+      const next = { ...prev, ...patch };
+      if (
+        next.showSunMap === prev.showSunMap &&
+        next.showSlopeZones === prev.showSlopeZones &&
+        next.showPlantLabels === prev.showPlantLabels &&
+        next.showStructureLabels === prev.showStructureLabels &&
+        next.showAreaLabels === prev.showAreaLabels
+      ) {
+        return prev;
+      }
+      saveCanvasViewPrefs(next);
+      return next;
+    });
+  };
+
   const handleToggleSunPopover = () => {
     setCanvasTool('select');
     handleSelectBed(null);
@@ -431,13 +460,35 @@ export function App(): React.ReactElement {
     setActiveDockPopover((prev) => (prev === 'trees' ? 'none' : 'trees'));
   };
 
+  const handleToggleLayersPopover = () => {
+    setCanvasTool('select');
+    handleSelectBed(null);
+    setShowCatalog(false);
+    setShowBuffersPopover(false);
+    setShowScheduleDrawer(false);
+    selectPlacement(null);
+    if (activeTab === 'site-review') {
+      setSelectedPhotoId(null);
+      setPlacingPhotoId(null);
+      selectSiteItem(null);
+    }
+    setActiveDockPopover((prev) => (prev === 'layers' ? 'none' : 'layers'));
+  };
+
   const handleToggleSunBrush = () => {
     setActiveDockPopover('none');
     setCanvasTool(canvasTool === 'sun-brush' ? 'select' : 'sun-brush');
   };
 
   const handleSetCanvasTool = (tool: typeof canvasTool) => {
-    if (tool === 'draw-bed' || tool === 'draw-cutout' || tool === 'sun-brush') {
+    if (
+      tool === 'draw-bed' ||
+      tool === 'draw-cutout' ||
+      tool === 'sun-brush' ||
+      tool === 'draw-obstacle' ||
+      tool === 'draw-slope-zone' ||
+      tool === 'add-existing'
+    ) {
       setActiveDockPopover('none');
     }
     setCanvasTool(tool);
@@ -456,6 +507,7 @@ export function App(): React.ReactElement {
   const handleSelectPhoto = (photoId: string | null) => {
     if (photoId) {
       selectSiteItem(null);
+      setActiveDockPopover('none');
     }
     setSelectedPhotoId(photoId);
   };
@@ -463,6 +515,7 @@ export function App(): React.ReactElement {
   const handleSelectSiteItem = (item: SelectedSiteItem | null) => {
     if (item) {
       setSelectedPhotoId(null);
+      setActiveDockPopover('none');
     }
     selectSiteItem(item);
   };
@@ -584,6 +637,12 @@ export function App(): React.ReactElement {
             onInsertObstacleVertex={insertObstacleVertex}
             onDeleteObstacleVertex={deleteObstacleVertex}
             onMoveExistingFeature={(id, pt) => updateExistingFeature(id, { center: pt })}
+            onUpdateObstacleLabelOffset={(id, labelOffset) =>
+              updateObstacle(id, { labelOffset })
+            }
+            onUpdateExistingFeatureLabelOffset={(id, labelOffset) =>
+              updateExistingFeature(id, { labelOffset })
+            }
             onAddExistingFeatureAt={addExistingFeatureAt}
             onMoveSlopeZoneVertex={moveSlopeZoneVertex}
             onInsertSlopeZoneVertex={insertSlopeZoneVertex}
@@ -593,11 +652,14 @@ export function App(): React.ReactElement {
             draftPoints={draftPoints}
             onCursorMove={setCursorWorld}
             sunMapGrid={sunMapGrid}
-            showSunMap={showSunMap}
+            showSunMap={canvasViewPrefs.showSunMap}
             sunDisplayMode={sunDisplayMode}
             sunTimeframe={sunTimeframe}
             sunMapOpacity={sunMapOpacity}
-            showSlopeZones={showSlopeZones}
+            showSlopeZones={canvasViewPrefs.showSlopeZones}
+            showPlantLabels={canvasViewPrefs.showPlantLabels}
+            showStructureLabels={canvasViewPrefs.showStructureLabels}
+            showAreaLabels={canvasViewPrefs.showAreaLabels}
             brushRadiusFt={brushRadiusFt}
             brushHours={brushHours}
             onPaintSunBrush={handlePaintSunBrush}
@@ -621,6 +683,7 @@ export function App(): React.ReactElement {
             onSelectPlacement={(id) => {
               selectPlacement(id);
               if (id !== null) {
+                setActiveDockPopover('none');
                 setShowBuffersPopover(false);
                 setShowScheduleDrawer(false);
               }
@@ -776,16 +839,21 @@ export function App(): React.ReactElement {
 
           {activeTab === 'sun-beds' && activeDockPopover === 'sun' && (
             <SunControlsPopup
-              showSunMap={showSunMap}
               displayMode={sunDisplayMode}
               timeframe={sunTimeframe}
               opacity={sunMapOpacity}
-              showSlopeZones={showSlopeZones}
-              onToggleSunMap={() => setShowSunMap((v) => !v)}
               onChangeDisplayMode={setSunDisplayMode}
               onChangeTimeframe={setSunTimeframe}
               onChangeOpacity={setSunMapOpacity}
-              onToggleSlopeZones={() => setShowSlopeZones((v) => !v)}
+              onClose={() => setActiveDockPopover('none')}
+            />
+          )}
+
+          {activeDockPopover === 'layers' && (
+            <LayersPopup
+              activeTab={activeTab}
+              prefs={canvasViewPrefs}
+              onChangePrefs={handleChangeViewPrefs}
               onClose={() => setActiveDockPopover('none')}
             />
           )}
@@ -918,6 +986,7 @@ export function App(): React.ReactElement {
             onCancelDraft={cancelDraft}
             onToggleSunPopover={handleToggleSunPopover}
             onToggleTreesPopover={handleToggleTreesPopover}
+            onToggleLayersPopover={handleToggleLayersPopover}
             onToggleSunBrush={handleToggleSunBrush}
             onToggleCatalog={handleToggleCatalog}
             onToggleCanopyViewMode={() =>

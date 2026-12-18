@@ -11,6 +11,7 @@ import type {
   LightTransmission,
   Obstacle,
   ObstacleKind,
+  Point,
   SelectedSiteItem,
   SlopeDrainage,
   SlopeZone,
@@ -62,6 +63,39 @@ function formatFlowCompassLabel(angleDeg: number): string {
   const idx = Math.round(normalized / 45) % COMPASS_DIRECTIONS.length;
   return `${Math.round(normalized)}° · ${COMPASS_DIRECTIONS[idx] ?? 'N'}`;
 }
+
+interface LabelOptionsRowProps {
+  wrapLabel: boolean | undefined;
+  labelOffset: Point | undefined;
+  onToggleWrap: (checked: boolean) => void;
+  onResetOffset: () => void;
+}
+
+const LabelOptionsRow: React.FC<LabelOptionsRowProps> = ({
+  wrapLabel,
+  labelOffset,
+  onToggleWrap,
+  onResetOffset,
+}) => {
+  const hasOffset = Boolean(labelOffset && (labelOffset.x !== 0 || labelOffset.y !== 0));
+  return (
+    <div className="label-options-row">
+      <label className="checkbox-label">
+        <input
+          type="checkbox"
+          checked={Boolean(wrapLabel)}
+          onChange={(e) => onToggleWrap(e.target.checked)}
+        />
+        <span>Wrap label</span>
+      </label>
+      {hasOffset && (
+        <button type="button" className="text-btn" onClick={onResetOffset}>
+          Reset label position
+        </button>
+      )}
+    </div>
+  );
+};
 
 function stratumToKind(stratum: VerticalStratum): ExistingFeatureKind {
   switch (stratum) {
@@ -124,8 +158,8 @@ export const SiteFixtureInspector: React.FC<SiteFixtureInspectorProps> = ({
         </header>
 
         <p className="micro-caption">
-          Drag corner handles to reshape, click <strong>(+)</strong> midpoints to insert vertices, or
-          press Delete / right-click a vertex to remove.
+          Drag corner handles to reshape, click <strong>(+)</strong> midpoints to insert vertices,
+          press Delete / right-click a vertex to remove, or drag the label to reposition it.
         </p>
 
         <div className="control-row">
@@ -139,6 +173,17 @@ export const SiteFixtureInspector: React.FC<SiteFixtureInspectorProps> = ({
             onChange={(e) => onUpdateObstacle(obs.id, { name: e.target.value })}
           />
         </div>
+
+        {obs.kind !== 'fence' && (
+          <LabelOptionsRow
+            wrapLabel={obs.wrapLabel}
+            labelOffset={obs.labelOffset}
+            onToggleWrap={(checked) =>
+              onUpdateObstacle(obs.id, { wrapLabel: checked || undefined })
+            }
+            onResetOffset={() => onUpdateObstacle(obs.id, { labelOffset: undefined })}
+          />
+        )}
 
         <div className="inline-inputs">
           <div className="control-row">
@@ -434,7 +479,8 @@ export const SiteFixtureInspector: React.FC<SiteFixtureInspectorProps> = ({
       </header>
 
       <p className="micro-caption">
-        Drag directly on the canvas to reposition. Locks automatically when leaving Site Review.
+        Drag the feature or its label directly on the canvas to reposition. Locks automatically
+        when leaving Site Review.
       </p>
 
       <div className="control-row">
@@ -448,6 +494,15 @@ export const SiteFixtureInspector: React.FC<SiteFixtureInspectorProps> = ({
           onChange={(e) => onUpdateExisting(feat.id, { name: e.target.value })}
         />
       </div>
+
+      <LabelOptionsRow
+        wrapLabel={feat.wrapLabel}
+        labelOffset={feat.labelOffset}
+        onToggleWrap={(checked) =>
+          onUpdateExisting(feat.id, { wrapLabel: checked || undefined })
+        }
+        onResetOffset={() => onUpdateExisting(feat.id, { labelOffset: undefined })}
+      />
 
       <div className="inline-inputs">
         <div className="control-row">

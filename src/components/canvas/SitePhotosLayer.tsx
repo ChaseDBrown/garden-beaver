@@ -1,24 +1,28 @@
 import React from 'react';
 import { BOTANICAL_ATLAS_THEME } from '../../theme/botanicalAtlas';
 import type { SitePhoto } from '../../types/domain';
+import { normalizeDegrees } from '../../utils/exif';
 
 export interface SitePhotosLayerProps {
   sitePhotos: readonly SitePhoto[];
   selectedPhotoId: string | null;
+  rotatingPhotoId?: string | null;
   worldUnitsPerPixel?: number;
   onSelectPhoto: (photoId: string) => void;
   onPinPointerDown: (photoId: string, e: React.PointerEvent<SVGGElement>) => void;
+  onRotatePointerDown?: (photoId: string, e: React.PointerEvent<SVGElement>) => void;
+  onNudgeHeading?: (photoId: string, deltaDeg: number) => void;
 }
 
 const DEG_TO_RAD = Math.PI / 180;
 
-function buildFovConePath(
+function computeFovEndpoints(
   cx: number,
   cy: number,
   headingDeg: number,
   fovDeg: number,
   radiusFt: number,
-): string {
+) {
   const halfFov = Math.max(12, Math.min(60, fovDeg / 2));
   const startRad = (headingDeg - halfFov) * DEG_TO_RAD;
   const endRad = (headingDeg + halfFov) * DEG_TO_RAD;
@@ -27,17 +31,54 @@ function buildFovConePath(
   const y1 = cy - Math.cos(startRad) * radiusFt;
   const x2 = cx + Math.sin(endRad) * radiusFt;
   const y2 = cy - Math.cos(endRad) * radiusFt;
-
   const largeArc = halfFov * 2 > 180 ? 1 : 0;
+
+  return { x1, y1, x2, y2, largeArc };
+}
+
+function buildFovConePath(
+  cx: number,
+  cy: number,
+  headingDeg: number,
+  fovDeg: number,
+  radiusFt: number,
+): string {
+  const { x1, y1, x2, y2, largeArc } = computeFovEndpoints(
+    cx,
+    cy,
+    headingDeg,
+    fovDeg,
+    radiusFt,
+  );
   return `M ${cx} ${cy} L ${x1} ${y1} A ${radiusFt} ${radiusFt} 0 ${largeArc} 1 ${x2} ${y2} Z`;
+}
+
+function buildFovArcPath(
+  cx: number,
+  cy: number,
+  headingDeg: number,
+  fovDeg: number,
+  radiusFt: number,
+): string {
+  const { x1, y1, x2, y2, largeArc } = computeFovEndpoints(
+    cx,
+    cy,
+    headingDeg,
+    fovDeg,
+    radiusFt,
+  );
+  return `M ${x1} ${y1} A ${radiusFt} ${radiusFt} 0 ${largeArc} 1 ${x2} ${y2}`;
 }
 
 export const SitePhotosLayer: React.FC<SitePhotosLayerProps> = ({
   sitePhotos,
   selectedPhotoId,
+  rotatingPhotoId = null,
   worldUnitsPerPixel = 0.15,
   onSelectPhoto,
   onPinPointerDown,
+  onRotatePointerDown,
+  onNudgeHeading,
 }) => {
   const { canvas } = BOTANICAL_ATLAS_THEME;
   const scale = Math.max(0.04, Math.min(2.5, worldUnitsPerPixel));
@@ -47,7 +88,8 @@ export const SitePhotosLayer: React.FC<SitePhotosLayerProps> = ({
   const fontSize = 9.5 * scale;
   const strokeWidth = 2.4 * scale;
   const stemLen = 22 * scale;
-  const coneRadius = Math.max(8, Math.min(40, 80 * scale));
+  const coneRadius = Math.max(28 * scale, Math.min(40, 80 * scale));
+  const knobRadius = 5.5 * scale;
 
   const orderedEntries = sitePhotos
     .map((photo, index) => ({ photo, index }))
@@ -61,6 +103,7 @@ export const SitePhotosLayer: React.FC<SitePhotosLayerProps> = ({
     <g data-layer="site-photos">
       {orderedEntries.map(({ photo, index }) => {
         const isSelected = photo.id === selectedPhotoId;
+        const isRotating = isSelected && rotatingPhotoId === photo.id;
         const pinColor = isSelected
           ? '#b85d3b'
           : photo.exifDetected
@@ -73,8 +116,20 @@ export const SitePhotosLayer: React.FC<SitePhotosLayerProps> = ({
             : 'rgba(74, 89, 80, 0.14)';
 
         const headingRad = photo.headingDeg * DEG_TO_RAD;
-        const dirX = photo.position.x + Math.sin(headingRad) * stemLen;
-        const dirY = photo.position.y - Math.cos(headingRad) * stemLen;
+        const sinHeading = Math.sin(headingRad);
+        const cosHeading = Math.cos(headingRad);
+        const dirX = photo.position.x + sinHeading * stemLen;
+        const dirY = photo.position.y - cosHeading * stemLen;
+        const tipX = photo.position.x + sinHeading * coneRadius;
+        const tipY = photo.position.y - cosHeading * coneRadius;
+        const arcPath = buildFovArcPath(
+          photo.position.x,
+          photo.position.y,
+          photo.headingDeg,
+          photo.fovDeg,
+          coneRadius,
+        );
+        const normalizedHeading = Math.round(normalizeDegrees(photo.headingDeg)) % 360;
 
         return (
           <g
@@ -160,6 +215,91 @@ export const SitePhotosLayer: React.FC<SitePhotosLayerProps> = ({
             >
               {index + 1}
             </text>
+
+            {/* Draggable outer FOV arc border and tip rotation knob when selected */}
+            {isSelected && (
+              <g data-photo-rotate-controls={photo.id}>
+                <path
+                  d={arcPath}
+                  fill="none"
+                  stroke={pinColor}
+                  strokeWidth={2 * scale}
+                  strokeLinecap="round"
+                  pointerEvents="none"
+                />
+                <path
+                  d={arcPath}
+                  fill="none"
+                  stroke="transparent"
+                  strokeWidth={14 * scale}
+                  strokeLinecap="round"
+                  data-photo-rotate-arc={photo.id}
+                  style={{ cursor: isRotating ? 'grabbing' : 'grab' }}
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    onRotatePointerDown?.(photo.id, e);
+                  }}
+                  onClick={(e) => e.stopPropagation()}
+                />
+                <circle
+                  cx={tipX}
+                  cy={tipY}
+                  r={knobRadius}
+                  fill="#F7F5EE"
+                  stroke={pinColor}
+                  strokeWidth={2.2 * scale}
+                  data-photo-rotate-handle={photo.id}
+                  role="slider"
+                  tabIndex={0}
+                  aria-label={`Rotate Site Photo ${index + 1} facing direction`}
+                  aria-valuemin={0}
+                  aria-valuemax={359}
+                  aria-valuenow={normalizedHeading}
+                  style={{ cursor: isRotating ? 'grabbing' : 'grab' }}
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    onRotatePointerDown?.(photo.id, e);
+                  }}
+                  onClick={(e) => e.stopPropagation()}
+                  onKeyDown={(e) => {
+                    if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onNudgeHeading?.(photo.id, 1);
+                    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onNudgeHeading?.(photo.id, -1);
+                    }
+                  }}
+                />
+                {isRotating && (
+                  <g pointerEvents="none" data-photo-rotate-readout={photo.id}>
+                    <rect
+                      x={photo.position.x + sinHeading * (coneRadius + 16 * scale) - 16 * scale}
+                      y={photo.position.y - cosHeading * (coneRadius + 16 * scale) - 9 * scale}
+                      width={32 * scale}
+                      height={18 * scale}
+                      rx={4 * scale}
+                      fill="#1C3429"
+                      fillOpacity={0.92}
+                    />
+                    <text
+                      x={photo.position.x + sinHeading * (coneRadius + 16 * scale)}
+                      y={photo.position.y - cosHeading * (coneRadius + 16 * scale)}
+                      textAnchor="middle"
+                      dominantBaseline="central"
+                      fill="#FFFFFF"
+                      fontFamily="var(--font-mono)"
+                      fontSize={9 * scale}
+                      fontWeight={700}
+                    >
+                      {normalizedHeading}°
+                    </text>
+                  </g>
+                )}
+              </g>
+            )}
           </g>
         );
       })}

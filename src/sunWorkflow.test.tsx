@@ -1,10 +1,12 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import App from './App';
+import { clearCanvasViewPrefs } from './services/canvasViewPrefs';
 import { clearProjectDb } from './services/persistence';
 
 describe('Sun Map & Manual Override Brush workflow in Sun & Beds mode', () => {
   beforeEach(async () => {
+    clearCanvasViewPrefs();
     await clearProjectDb();
   });
   it('renders Sun Map and Slope Zones by default in Sun & Beds mode, updates live sun telemetry, and controls display via sun-popover', () => {
@@ -15,12 +17,20 @@ describe('Sun Map & Manual Override Brush workflow in Sun & Beds mode', () => {
     expect(sunMapLayer).toHaveAttribute('data-timeframe', 'growing-season');
     expect(sunMapLayer).toHaveAttribute('data-mode', 'continuous');
 
-    // SlopeZone overlay renders steepness, drainage, and flow arrows in Sun & Beds mode
+    // SlopeZone overlay renders in Sun & Beds mode with flow arrows; labels appear when Areas is toggled on
     const slopeLayer = container.querySelector('[data-layer="slope-zones"]');
+    const slopeCuesLayer = container.querySelector('[data-layer="slope-zones-cues"]');
     expect(slopeLayer).toBeInTheDocument();
+    expect(slopeCuesLayer).toBeInTheDocument();
+    expect(screen.queryByText(/Gentle · Average/i)).not.toBeInTheDocument();
+    expect(slopeCuesLayer!.querySelectorAll('[data-slope-arrow]').length).toBeGreaterThanOrEqual(2);
+
+    // Toggle Areas labels on via Layers popover, then close it
+    fireEvent.click(screen.getByRole('button', { name: 'Layers' }));
+    const layersPopover = container.querySelector('[data-hud="layers-popover"]') as HTMLElement;
+    fireEvent.click(within(layersPopover).getByLabelText('Areas'));
     expect(screen.getByText(/Gentle · Average/i)).toBeInTheDocument();
     expect(screen.getByText(/Moderate · Wet/i)).toBeInTheDocument();
-    expect(slopeLayer!.querySelectorAll('[data-slope-arrow]').length).toBeGreaterThanOrEqual(2);
 
     // Moving cursor over canvas shows live sun-hour readout in StatusFooter
     const svg = container.querySelector('svg[data-canvas="site-svg"]')!;
@@ -49,14 +59,27 @@ describe('Sun Map & Manual Override Brush workflow in Sun & Beds mode', () => {
     fireEvent.change(timeframeSlider, { target: { value: '7' } });
     expect(container.querySelector('[data-layer="sun-map"]')).toHaveAttribute('data-timeframe', 'october');
 
-    // Toggle Slope Zones visibility off
-    const slopeToggle = within(sunPopover as HTMLElement).getByLabelText(/Show Slope Zones/i);
+    // Toggle Slope Zones visibility off via Layers popover (mutually exclusive with sun-popover)
+    fireEvent.click(screen.getByRole('button', { name: 'Layers' }));
+    expect(container.querySelector('[data-hud="sun-popover"]')).not.toBeInTheDocument();
+    const slopeToggle = within(
+      container.querySelector('[data-hud="layers-popover"]') as HTMLElement,
+    ).getByLabelText(/Slope Zones/i);
     fireEvent.click(slopeToggle);
     expect(container.querySelector('[data-layer="slope-zones"]')).not.toBeInTheDocument();
+    expect(container.querySelector('[data-layer="slope-zones-cues"]')).not.toBeInTheDocument();
   });
 
   it('toggles Existing Features Keep/Remove per Design Scenario and adjusts Obstacle heights in trees-popover mutually exclusively with sun-popover', () => {
     const { container } = render(<App />);
+
+    // Enable Plants labels via Layers so Existing Feature status labels are displayed
+    fireEvent.click(screen.getByRole('button', { name: 'Layers' }));
+    fireEvent.click(
+      within(container.querySelector('[data-hud="layers-popover"]') as HTMLElement).getByLabelText(
+        'Plants',
+      ),
+    );
 
     // Open Sun Map popover first, then open Existing Features popover -> sun-popover must close (mutual exclusion)
     fireEvent.click(screen.getByRole('button', { name: /Sun Map controls/i }));

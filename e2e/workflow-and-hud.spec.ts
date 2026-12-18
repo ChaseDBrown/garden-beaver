@@ -46,7 +46,7 @@ test.describe('GardenBeaver Core-Loop E2E Smoke Test', () => {
     await expect(visionDialog).toBeHidden();
 
     await siteDrawer.getByRole('button', { name: /Extract Survey Geometry/i }).click();
-    await expect(page.getByText(/Foundation Burford Holly · Editable/i)).toBeVisible();
+    await expect(page.locator('[data-feature-id="feat-extracted-holly"]')).toBeVisible();
 
     // Select the extracted house Obstacle, edit its name & customize its fill color
     const houseObstacle = page.locator('[data-obstacle-id="obs-extracted-house"]');
@@ -88,7 +88,12 @@ test.describe('GardenBeaver Core-Loop E2E Smoke Test', () => {
 
     const mapleRow = treesPopover.getByTestId('feature-row-feat-extracted-maple');
     await mapleRow.getByRole('button', { name: 'Remove' }).click();
+    await page.getByRole('button', { name: 'Layers', exact: true }).click();
+    const layersPopover = page.locator('[data-hud="layers-popover"]');
+    await expect(layersPopover).toBeVisible();
+    await layersPopover.getByLabel('Plants').check();
     await expect(page.getByText(/Mature Red Maple · Removed/i)).toBeVisible();
+    await layersPopover.getByLabel('Plants').uncheck();
 
     // Open Sun Map controls (mutually exclusive with trees-popover) and scrub timeframe
     await page.getByRole('button', { name: 'Sun Map controls' }).click();
@@ -266,6 +271,19 @@ for (const vp of VIEWPORTS) {
       await expect(page.locator('[data-hud="trees-popover"]')).toBeVisible();
       await assertHudLayout(page, 'Sun & Beds: trees-popover');
 
+      await page.getByRole('button', { name: 'Layers', exact: true }).click();
+      await expect(page.locator('[data-hud="layers-popover"]')).toBeVisible();
+      await assertHudLayout(page, 'Sun & Beds: layers-popover');
+
+      // Long Design Scenario name expands ContextChip without overlapping compass-rose
+      await page.getByRole('button', { name: /Manage Design Scenarios/i }).click();
+      await page
+        .getByLabel(/Rename active Design Scenario/i)
+        .fill('Native Pollinator Meadow With Drought-Tolerant Perennials and Shade Woodland Understory');
+      await page.getByRole('button', { name: /^Rename$/i }).click();
+      await page.getByRole('button', { name: /Close Design Scenario menu/i }).click();
+      await assertHudLayout(page, 'Sun & Beds: long Design Scenario name in context-chip');
+
       await page.getByRole('button', { name: 'Manual Sun Override Brush' }).click();
       await expect(page.locator('[data-hud="trees-popover"]')).toBeHidden();
       await assertHudLayout(page, 'Sun & Beds: sun-brush chip bar');
@@ -315,6 +333,32 @@ for (const vp of VIEWPORTS) {
         .click();
       await expect(page.locator('[data-hud="inspector-popup"]')).toBeVisible();
       await assertHudLayout(page, 'Site Review: drawer + photo inspector-popup');
+
+      // Drag Site Photo rotation handle on canvas and verify facing direction updates
+      const rotateHandle = page.locator('[data-photo-rotate-handle="photo-1"]');
+      await expect(rotateHandle).toBeVisible();
+      const handleBox = await rotateHandle.boundingBox();
+      expect(handleBox).not.toBeNull();
+      const beforeHeading = await rotateHandle.getAttribute('aria-valuenow');
+      await page.mouse.move(
+        handleBox!.x + handleBox!.width / 2,
+        handleBox!.y + handleBox!.height / 2,
+      );
+      await page.mouse.down();
+      await page.mouse.move(
+        handleBox!.x + handleBox!.width / 2 + 45,
+        handleBox!.y + handleBox!.height / 2 + 25,
+        { steps: 5 },
+      );
+      await page.mouse.up();
+      const afterHeading = await rotateHandle.getAttribute('aria-valuenow');
+      expect(afterHeading).not.toBe(beforeHeading);
+
+      // Open Layers popover in Site Review (closes photo inspector, clears SiteReviewDrawer)
+      await page.getByRole('button', { name: 'Layers', exact: true }).click();
+      await expect(page.locator('[data-hud="layers-popover"]')).toBeVisible();
+      await expect(page.locator('[data-hud="inspector-popup"]')).toBeHidden();
+      await assertHudLayout(page, 'Site Review: drawer + layers-popover');
 
       // --- Planting mode ---
       await leftRail.getByRole('button', { name: 'Plants' }).click();
@@ -366,6 +410,11 @@ for (const vp of VIEWPORTS) {
       await page.getByRole('button', { name: 'Plant Schedule' }).click();
       await expect(page.locator('[data-hud="schedule-drawer"]')).toBeVisible();
       await assertHudLayout(page, 'Planting: schedule-drawer');
+
+      // Open Layers popover in Planting
+      await page.getByRole('button', { name: 'Layers', exact: true }).click();
+      await expect(page.locator('[data-hud="layers-popover"]')).toBeVisible();
+      await assertHudLayout(page, 'Planting: layers-popover');
 
       errors.assertNoErrors();
     });

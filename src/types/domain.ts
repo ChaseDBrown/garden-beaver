@@ -79,6 +79,10 @@ export interface Obstacle {
   isFoundation?: boolean;
   isHardscape?: boolean;
   color?: string;
+  /** Relative offset (ft) from the fixture's default label anchor. */
+  labelOffset?: Point;
+  /** When true, wraps the fixture label across multiple lines to fit its width. */
+  wrapLabel?: boolean;
 }
 
 export type ExistingFeatureKind = 'tree' | 'shrub' | 'perennial' | 'existing-bed';
@@ -96,6 +100,10 @@ export interface ExistingFeature {
   sourcePhotoId?: string;
   color?: string;
   notes: string;
+  /** Relative offset (ft) from the fixture's default label anchor. */
+  labelOffset?: Point;
+  /** When true, wraps the fixture label across multiple lines to fit its width. */
+  wrapLabel?: boolean;
 }
 
 export interface SlopeZone {

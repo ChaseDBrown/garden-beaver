@@ -6,6 +6,7 @@ import {
   FileSpreadsheet,
   Flower2,
   Hand,
+  Layers,
   Magnet,
   MousePointer2,
   Paintbrush,
@@ -24,7 +25,7 @@ import type { CanvasTool, UnitSystem, WorkflowTab } from '../../types/domain';
 import { formatLength } from '../../utils/units';
 import type { CanopyViewMode } from '../canvas/PlacementsLayer';
 
-export type SunBedsDockPopover = 'none' | 'sun' | 'trees';
+export type SunBedsDockPopover = 'none' | 'sun' | 'trees' | 'layers';
 
 export interface BottomDockProps {
   activeTab: WorkflowTab;
@@ -49,6 +50,7 @@ export interface BottomDockProps {
   onCancelDraft?: () => void;
   onToggleSunPopover?: () => void;
   onToggleTreesPopover?: () => void;
+  onToggleLayersPopover?: () => void;
   onToggleSunBrush?: () => void;
   onToggleCatalog?: () => void;
   onToggleCanopyViewMode?: () => void;
@@ -89,6 +91,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   onCancelDraft,
   onToggleSunPopover,
   onToggleTreesPopover,
+  onToggleLayersPopover,
   onToggleSunBrush,
   onToggleCatalog,
   onToggleCanopyViewMode,
@@ -421,6 +424,20 @@ export const BottomDock: React.FC<BottomDockProps> = ({
             )}
             <span className="dock-sep" aria-hidden="true" />
           </>
+        )}
+
+        {onToggleLayersPopover && (
+          <button
+            type="button"
+            className="dock-btn"
+            aria-label="Layers"
+            aria-pressed={activeDockPopover === 'layers'}
+            title="Toggle Sun Map, Slope Zones, and canvas labels"
+            onClick={onToggleLayersPopover}
+          >
+            <Layers size={14} aria-hidden="true" />
+            <span>Layers</span>
+          </button>
         )}
 
         <button
