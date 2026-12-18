@@ -5,7 +5,6 @@
 - **UX reference**: Branch `prototype/phase-1` archives the validated Phase 1 throwaway prototype (summarized in ADR-0005). Treat it as visual and interaction reference only; build production code cleanly from scratch.
 - **Git object format**: This repository uses SHA-256 Git objects (`--object-format=sha256`). CI workflows initialize `--object-format=sha256` directly (since `actions/checkout@v4` fails on SHA-256), and GitHub branch protection/rulesets return `HTTP 403` while private on the free plan.
 - **Protected `main` workflow**: Direct pushes to `main` are forbidden — all code changes must go through a feature branch and pull request (overrides global git rules). Fresh clones should enable the local pre-push guard with `git config core.hooksPath .githooks`.
-- **Playwright sandbox**: `npm run test:ui` launches Chromium and may require running outside the sandbox locally if Chromium's crashpad handler reports a database error.
 - **Review standards**: Read [CODING_STANDARDS.md](CODING_STANDARDS.md) during code review for security and domain invariants not enforced by linters.
 
 ## Agent skills

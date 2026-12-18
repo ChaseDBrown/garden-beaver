@@ -9,13 +9,14 @@
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.e2e.json --noEmit",
-    "lint": "eslint .",
+    "lint": "eslint . --max-warnings=0",
     "lint:css": "node scripts/check-css-duplicates.mjs",
     "lint:glossary": "node scripts/check-glossary.mjs",
     "inspect:archive": "node scripts/inspect-archive.mjs",
-    "test": "vitest run",
+    "snap": "node scripts/capture-canvas.mjs",
+    "test": "NODE_OPTIONS=--no-warnings=ExperimentalWarning vitest run",
     "test:ui": "playwright test",
-    "check": "npm run typecheck && npm run lint && npm run lint:glossary && npm run lint:css && npm run test"
+    "check": "npm run typecheck && npm run lint && npm run lint:glossary && npm run lint:css && npm run test -- --reporter=dot"
   },
   "dependencies": {
     "exifr": "^7.1.3",
