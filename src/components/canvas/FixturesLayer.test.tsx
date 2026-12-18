@@ -306,23 +306,32 @@ describe('FixturesLayer unlock/lock and vertex editing', () => {
     );
 
     const lotCorner1 = screen.getByRole('button', { name: /Lot corner 1/i });
-    expect(lotCorner1).toHaveAttribute('fill-opacity', '0.3');
+    expect(lotCorner1).toHaveAttribute('fill-opacity', '0.16');
+    expect(lotCorner1).toHaveAttribute('stroke-opacity', '0.55');
     expect(lotCorner1).not.toHaveAttribute('data-dragging');
 
     const obsVertex1 = screen.getByRole('button', { name: /Obstacle vertex 1/i });
-    expect(obsVertex1).toHaveAttribute('fill-opacity', '0.3');
+    expect(obsVertex1).toHaveAttribute('fill-opacity', '0.16');
+    expect(obsVertex1).toHaveAttribute('stroke-opacity', '0.55');
     expect(obsVertex1).not.toHaveAttribute('data-dragging');
+
+    const obsHalo1 = container.querySelector('[data-layer="obstacle-handles"] [data-handle-halo="true"]')!;
+    expect(obsHalo1).toHaveAttribute('stroke-opacity', '0.3');
+
+    const obsCenter1 = container.querySelector('[data-layer="obstacle-handles"] [data-handle-center="true"]')!;
+    expect(obsCenter1).toHaveAttribute('fill-opacity', '0.5');
 
     const midpoint1 = screen.getByRole('button', { name: /Insert obstacle vertex on edge 1/i });
     const midpointCircle = midpoint1.querySelector('circle')!;
-    expect(midpointCircle).toHaveAttribute('fill-opacity', '0.3');
+    expect(midpointCircle).toHaveAttribute('fill-opacity', '0.16');
+    expect(midpointCircle).toHaveAttribute('stroke-opacity', '0.55');
 
     // Center dots render for each lot corner and selected obstacle vertex
     expect(container.querySelectorAll('[data-handle-center="true"]').length).toBe(
       INITIAL_SITE_BASE.lotBoundary.length + selectedObs.points.length,
     );
 
-    // Active drag lowers handle fill-opacity to 0.18 and marks data-dragging="true"
+    // Active drag lowers handle fill, stroke, outer halo, and center dot opacities
     rerender(
       <svg>
         <FixturesLayer
@@ -339,7 +348,14 @@ describe('FixturesLayer unlock/lock and vertex editing', () => {
     );
 
     const draggedVertex = screen.getByRole('button', { name: /Obstacle vertex 1/i });
-    expect(draggedVertex).toHaveAttribute('fill-opacity', '0.18');
+    expect(draggedVertex).toHaveAttribute('fill-opacity', '0.08');
+    expect(draggedVertex).toHaveAttribute('stroke-opacity', '0.35');
     expect(draggedVertex).toHaveAttribute('data-dragging', 'true');
+    expect(
+      container.querySelector('[data-layer="obstacle-handles"] [data-handle-halo="true"]'),
+    ).toHaveAttribute('stroke-opacity', '0.18');
+    expect(
+      container.querySelector('[data-layer="obstacle-handles"] [data-handle-center="true"]'),
+    ).toHaveAttribute('fill-opacity', '0.32');
   });
 });

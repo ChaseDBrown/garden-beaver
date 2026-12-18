@@ -5,6 +5,7 @@ import type { Point, SlopeDrainage, SlopeZone, Steepness } from '../../types/dom
 import { HandleCenterDot, HandleCircleHalo } from './HandleMarks';
 import {
   getHandleFillOpacity,
+  getHandleStrokeOpacity,
   HANDLE_FILL_OPACITY,
   HANDLE_STROKE_OPACITY,
 } from './handleStyles';
@@ -379,39 +380,46 @@ export const SlopeZoneHandlesLayer: React.FC<SlopeZoneHandlesLayerProps> = React
               />
             </g>
 
-            <HandleCircleHalo cx={pt.x} cy={pt.y} r={1.15} />
-            <circle
-              cx={pt.x}
-              cy={pt.y}
-              r={1.15}
-              fill="#B85D3B"
-              fillOpacity={getHandleFillOpacity(draggingVertexIndex === idx)}
-              stroke="#B85D3B"
-              strokeOpacity={HANDLE_STROKE_OPACITY}
-              strokeWidth={0.32}
-              pointerEvents="all"
-              data-dragging={draggingVertexIndex === idx ? 'true' : undefined}
-              style={{ cursor: 'move' }}
-              role="button"
-              tabIndex={0}
-              aria-label={`Slope zone vertex ${idx + 1}`}
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                onStartVertexDrag?.(selectedZone.id, idx, e);
-              }}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                onDeleteVertex?.(selectedZone.id, idx);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Delete' || e.key === 'Backspace') {
-                  e.preventDefault();
-                  onDeleteVertex?.(selectedZone.id, idx);
-                }
-              }}
-            />
-            <HandleCenterDot cx={pt.x} cy={pt.y} color="#B85D3B" />
+            {(() => {
+              const isDragging = draggingVertexIndex === idx;
+              return (
+                <>
+                  <HandleCircleHalo cx={pt.x} cy={pt.y} r={1.15} isDragging={isDragging} />
+                  <circle
+                    cx={pt.x}
+                    cy={pt.y}
+                    r={1.15}
+                    fill="#B85D3B"
+                    fillOpacity={getHandleFillOpacity(isDragging)}
+                    stroke="#B85D3B"
+                    strokeOpacity={getHandleStrokeOpacity(isDragging)}
+                    strokeWidth={0.32}
+                    pointerEvents="all"
+                    data-dragging={isDragging ? 'true' : undefined}
+                    style={{ cursor: 'move' }}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`Slope zone vertex ${idx + 1}`}
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      onStartVertexDrag?.(selectedZone.id, idx, e);
+                    }}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onDeleteVertex?.(selectedZone.id, idx);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Delete' || e.key === 'Backspace') {
+                        e.preventDefault();
+                        onDeleteVertex?.(selectedZone.id, idx);
+                      }
+                    }}
+                  />
+                  <HandleCenterDot cx={pt.x} cy={pt.y} color="#B85D3B" isDragging={isDragging} />
+                </>
+              );
+            })()}
           </React.Fragment>
         );
       })}

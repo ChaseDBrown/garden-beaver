@@ -38,6 +38,7 @@ import {
   type BedDraggingHandle,
   type FixtureDraggingHandle,
   getHandleFillOpacity,
+  getHandleStrokeOpacity,
   HANDLE_FILL_OPACITY,
   HANDLE_STROKE_OPACITY,
 } from './handleStyles';
@@ -1301,7 +1302,7 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = React.memo(({
                 drag?.type === 'calibration-point' && drag.which === which;
               return (
                 <React.Fragment key={`cal-${which}`}>
-                  <HandleCircleHalo cx={pt.x} cy={pt.y} r={1.35} />
+                  <HandleCircleHalo cx={pt.x} cy={pt.y} r={1.35} isDragging={isDraggingPoint} />
                   <circle
                     cx={pt.x}
                     cy={pt.y}
@@ -1309,7 +1310,7 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = React.memo(({
                     fill="#B85D3B"
                     fillOpacity={getHandleFillOpacity(isDraggingPoint)}
                     stroke="#B85D3B"
-                    strokeOpacity={HANDLE_STROKE_OPACITY}
+                    strokeOpacity={getHandleStrokeOpacity(isDraggingPoint)}
                     strokeWidth={0.35}
                     pointerEvents="all"
                     data-dragging={isDraggingPoint ? 'true' : undefined}
@@ -1321,7 +1322,7 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = React.memo(({
                     }
                     onPointerDown={(e) => startCalibrationDrag(which, e)}
                   />
-                  <HandleCenterDot cx={pt.x} cy={pt.y} color="#B85D3B" />
+                  <HandleCenterDot cx={pt.x} cy={pt.y} color="#B85D3B" isDragging={isDraggingPoint} />
                 </React.Fragment>
               );
             })}

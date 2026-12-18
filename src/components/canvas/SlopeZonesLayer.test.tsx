@@ -57,11 +57,22 @@ describe('SlopeZonesLayer and SlopeZonesCuesLayer', () => {
     );
 
     const vertex1 = screen.getByRole('button', { name: /Slope zone vertex 1/i });
-    expect(vertex1).toHaveAttribute('fill-opacity', '0.3');
+    expect(vertex1).toHaveAttribute('fill-opacity', '0.16');
+    expect(vertex1).toHaveAttribute('stroke-opacity', '0.55');
     expect(vertex1).not.toHaveAttribute('data-dragging');
+    expect(container.querySelector('[data-handle-halo="true"]')).toHaveAttribute(
+      'stroke-opacity',
+      '0.3',
+    );
+    expect(container.querySelector('[data-handle-center="true"]')).toHaveAttribute(
+      'fill-opacity',
+      '0.5',
+    );
 
     const midpoint1 = screen.getByRole('button', { name: /Insert slope zone vertex on edge 1/i });
-    expect(midpoint1.querySelector('circle')).toHaveAttribute('fill-opacity', '0.3');
+    const midpointCircle = midpoint1.querySelector('circle')!;
+    expect(midpointCircle).toHaveAttribute('fill-opacity', '0.16');
+    expect(midpointCircle).toHaveAttribute('stroke-opacity', '0.55');
     expect(container.querySelectorAll('[data-handle-center="true"]').length).toBe(
       zone.points.length,
     );
@@ -73,7 +84,16 @@ describe('SlopeZonesLayer and SlopeZonesCuesLayer', () => {
     );
 
     const draggedVertex = screen.getByRole('button', { name: /Slope zone vertex 1/i });
-    expect(draggedVertex).toHaveAttribute('fill-opacity', '0.18');
+    expect(draggedVertex).toHaveAttribute('fill-opacity', '0.08');
+    expect(draggedVertex).toHaveAttribute('stroke-opacity', '0.35');
     expect(draggedVertex).toHaveAttribute('data-dragging', 'true');
+    expect(container.querySelector('[data-handle-halo="true"]')).toHaveAttribute(
+      'stroke-opacity',
+      '0.18',
+    );
+    expect(container.querySelector('[data-handle-center="true"]')).toHaveAttribute(
+      'fill-opacity',
+      '0.32',
+    );
   });
 });

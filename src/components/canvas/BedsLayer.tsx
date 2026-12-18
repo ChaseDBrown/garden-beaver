@@ -18,6 +18,7 @@ import { HandleCenterDot, HandleCircleHalo, HandleRectHalo } from './HandleMarks
 import {
   type BedDraggingHandle,
   getHandleFillOpacity,
+  getHandleStrokeOpacity,
   HANDLE_FILL_OPACITY,
   HANDLE_STROKE_OPACITY,
 } from './handleStyles';
@@ -203,7 +204,7 @@ export const BedHandlesLayer: React.FC<BedHandlesLayerProps> = React.memo(({
                         fill="#F7F5EE"
                         fillOpacity={getHandleFillOpacity(isDragging)}
                         stroke="var(--accent)"
-                        strokeOpacity={HANDLE_STROKE_OPACITY}
+                        strokeOpacity={getHandleStrokeOpacity(isDragging)}
                         strokeWidth={0.28}
                         pointerEvents="all"
                         data-dragging={isDragging ? 'true' : undefined}
@@ -221,7 +222,7 @@ export const BedHandlesLayer: React.FC<BedHandlesLayerProps> = React.memo(({
                           onDeleteBedCutout(selectedBed.id, cIdx);
                         }}
                       />
-                      <HandleCenterDot cx={pt.x} cy={pt.y} color="var(--accent)" />
+                      <HandleCenterDot cx={pt.x} cy={pt.y} color="var(--accent)" isDragging={isDragging} />
                     </React.Fragment>
                   );
                 })}
@@ -295,7 +296,7 @@ export const BedHandlesLayer: React.FC<BedHandlesLayerProps> = React.memo(({
                       draggingHandle?.kind === 'bed-vertex' && draggingHandle.index === idx;
                     return (
                       <>
-                        <HandleCircleHalo cx={v.x} cy={v.y} r={r} />
+                        <HandleCircleHalo cx={v.x} cy={v.y} r={r} isDragging={isDragging} />
                         <circle
                           cx={v.x}
                           cy={v.y}
@@ -303,7 +304,7 @@ export const BedHandlesLayer: React.FC<BedHandlesLayerProps> = React.memo(({
                           fill="#B85D3B"
                           fillOpacity={getHandleFillOpacity(isDragging)}
                           stroke={strokeColor}
-                          strokeOpacity={HANDLE_STROKE_OPACITY}
+                          strokeOpacity={getHandleStrokeOpacity(isDragging)}
                           strokeWidth={isActive ? 0.38 : 0.32}
                           pointerEvents="all"
                           data-dragging={isDragging ? 'true' : undefined}
@@ -327,7 +328,7 @@ export const BedHandlesLayer: React.FC<BedHandlesLayerProps> = React.memo(({
                             }
                           }}
                         />
-                        <HandleCenterDot cx={v.x} cy={v.y} color={strokeColor} />
+                        <HandleCenterDot cx={v.x} cy={v.y} color={strokeColor} isDragging={isDragging} />
                       </>
                     );
                   })()
@@ -340,7 +341,7 @@ export const BedHandlesLayer: React.FC<BedHandlesLayerProps> = React.memo(({
                       draggingHandle?.kind === 'bed-vertex' && draggingHandle.index === idx;
                     return (
                       <>
-                        <HandleRectHalo x={v.x - half} y={v.y - half} width={size} height={size} />
+                        <HandleRectHalo x={v.x - half} y={v.y - half} width={size} height={size} isDragging={isDragging} />
                         <rect
                           x={v.x - half}
                           y={v.y - half}
@@ -349,7 +350,7 @@ export const BedHandlesLayer: React.FC<BedHandlesLayerProps> = React.memo(({
                           fill="#1C3429"
                           fillOpacity={getHandleFillOpacity(isDragging)}
                           stroke={strokeColor}
-                          strokeOpacity={HANDLE_STROKE_OPACITY}
+                          strokeOpacity={getHandleStrokeOpacity(isDragging)}
                           strokeWidth={isActive ? 0.38 : 0.32}
                           pointerEvents="all"
                           data-dragging={isDragging ? 'true' : undefined}
@@ -373,7 +374,7 @@ export const BedHandlesLayer: React.FC<BedHandlesLayerProps> = React.memo(({
                             }
                           }}
                         />
-                        <HandleCenterDot cx={v.x} cy={v.y} color={strokeColor} />
+                        <HandleCenterDot cx={v.x} cy={v.y} color={strokeColor} isDragging={isDragging} />
                       </>
                     );
                   })()
@@ -433,6 +434,7 @@ export const BedHandlesLayer: React.FC<BedHandlesLayerProps> = React.memo(({
               r={2.2}
               fill="none"
               stroke="var(--accent)"
+              strokeOpacity={HANDLE_STROKE_OPACITY}
               strokeWidth={0.24}
               strokeDasharray="0.7 0.5"
             />

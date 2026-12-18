@@ -27,6 +27,7 @@ import { HandleCenterDot, HandleCircleHalo } from './HandleMarks';
 import {
   type FixtureDraggingHandle,
   getHandleFillOpacity,
+  getHandleStrokeOpacity,
   HANDLE_FILL_OPACITY,
   HANDLE_STROKE_OPACITY,
 } from './handleStyles';
@@ -149,7 +150,7 @@ export const FixturesLayer: React.FC<FixturesLayerProps> = React.memo(({
                     fill="#F7F5EE"
                     fillOpacity={getHandleFillOpacity(isDragging)}
                     stroke={canvas.lotStroke}
-                    strokeOpacity={HANDLE_STROKE_OPACITY}
+                    strokeOpacity={getHandleStrokeOpacity(isDragging)}
                     strokeWidth={0.35}
                     pointerEvents="all"
                     data-dragging={isDragging ? 'true' : undefined}
@@ -162,7 +163,7 @@ export const FixturesLayer: React.FC<FixturesLayerProps> = React.memo(({
                       onStartLotVertexDrag?.(idx, e);
                     }}
                   />
-                  <HandleCenterDot cx={pt.x} cy={pt.y} color={canvas.lotStroke} />
+                  <HandleCenterDot cx={pt.x} cy={pt.y} color={canvas.lotStroke} isDragging={isDragging} />
                 </React.Fragment>
               );
             })}
@@ -312,7 +313,7 @@ export const FixturesLayer: React.FC<FixturesLayerProps> = React.memo(({
                             draggingHandle.index === idx;
                           return (
                             <>
-                              <HandleCircleHalo cx={pt.x} cy={pt.y} r={1.15} />
+                              <HandleCircleHalo cx={pt.x} cy={pt.y} r={1.15} isDragging={isDragging} />
                               <circle
                                 cx={pt.x}
                                 cy={pt.y}
@@ -320,7 +321,7 @@ export const FixturesLayer: React.FC<FixturesLayerProps> = React.memo(({
                                 fill="#B85D3B"
                                 fillOpacity={getHandleFillOpacity(isDragging)}
                                 stroke="#B85D3B"
-                                strokeOpacity={HANDLE_STROKE_OPACITY}
+                                strokeOpacity={getHandleStrokeOpacity(isDragging)}
                                 strokeWidth={0.32}
                                 pointerEvents="all"
                                 data-dragging={isDragging ? 'true' : undefined}
@@ -344,7 +345,7 @@ export const FixturesLayer: React.FC<FixturesLayerProps> = React.memo(({
                                   }
                                 }}
                               />
-                              <HandleCenterDot cx={pt.x} cy={pt.y} color="#B85D3B" />
+                              <HandleCenterDot cx={pt.x} cy={pt.y} color="#B85D3B" isDragging={isDragging} />
                             </>
                           );
                         })()}

@@ -1,9 +1,9 @@
 import React from 'react';
 import {
-  HANDLE_CENTER_DOT_OPACITY,
+  getHandleCenterDotOpacity,
+  getHandleHaloOpacity,
   HANDLE_CENTER_DOT_RADIUS,
   HANDLE_HALO_COLOR,
-  HANDLE_HALO_STROKE_OPACITY,
 } from './handleStyles';
 
 export interface HandleCenterDotProps {
@@ -11,6 +11,7 @@ export interface HandleCenterDotProps {
   cy: number;
   color: string;
   r?: number;
+  isDragging?: boolean;
 }
 
 export const HandleCenterDot: React.FC<HandleCenterDotProps> = ({
@@ -18,13 +19,14 @@ export const HandleCenterDot: React.FC<HandleCenterDotProps> = ({
   cy,
   color,
   r = HANDLE_CENTER_DOT_RADIUS,
+  isDragging = false,
 }) => (
   <circle
     cx={cx}
     cy={cy}
     r={r}
     fill={color}
-    fillOpacity={HANDLE_CENTER_DOT_OPACITY}
+    fillOpacity={getHandleCenterDotOpacity(isDragging)}
     pointerEvents="none"
     data-handle-center="true"
   />
@@ -36,6 +38,7 @@ export interface HandleCircleHaloProps {
   r: number;
   strokeWidth?: number;
   color?: string;
+  isDragging?: boolean;
 }
 
 export const HandleCircleHalo: React.FC<HandleCircleHaloProps> = ({
@@ -44,6 +47,7 @@ export const HandleCircleHalo: React.FC<HandleCircleHaloProps> = ({
   r,
   strokeWidth = 0.24,
   color = HANDLE_HALO_COLOR,
+  isDragging = false,
 }) => (
   <circle
     cx={cx}
@@ -52,8 +56,9 @@ export const HandleCircleHalo: React.FC<HandleCircleHaloProps> = ({
     fill="none"
     stroke={color}
     strokeWidth={strokeWidth}
-    strokeOpacity={HANDLE_HALO_STROKE_OPACITY}
+    strokeOpacity={getHandleHaloOpacity(isDragging)}
     pointerEvents="none"
+    data-handle-halo="true"
   />
 );
 
@@ -65,6 +70,7 @@ export interface HandleRectHaloProps {
   rx?: number;
   strokeWidth?: number;
   color?: string;
+  isDragging?: boolean;
 }
 
 export const HandleRectHalo: React.FC<HandleRectHaloProps> = ({
@@ -75,6 +81,7 @@ export const HandleRectHalo: React.FC<HandleRectHaloProps> = ({
   rx = 0,
   strokeWidth = 0.24,
   color = HANDLE_HALO_COLOR,
+  isDragging = false,
 }) => (
   <rect
     x={x - strokeWidth * 0.65}
@@ -85,7 +92,8 @@ export const HandleRectHalo: React.FC<HandleRectHaloProps> = ({
     fill="none"
     stroke={color}
     strokeWidth={strokeWidth}
-    strokeOpacity={HANDLE_HALO_STROKE_OPACITY}
+    strokeOpacity={getHandleHaloOpacity(isDragging)}
     pointerEvents="none"
+    data-handle-halo="true"
   />
 );
