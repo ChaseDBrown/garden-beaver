@@ -1,5 +1,11 @@
 import { expect, test } from '@playwright/test';
-import { assertHudLayout, setupOfflinePage, worldToClient } from './hudGuardrails';
+import {
+  assertHudLayout,
+  assertNoSvgFocusOutline,
+  assertStableCanvasOnHover,
+  setupOfflinePage,
+  worldToClient,
+} from './hudGuardrails';
 
 const VIEWPORTS = [
   { name: '1440×900', width: 1440, height: 900 },
@@ -308,6 +314,7 @@ for (const vp of VIEWPORTS) {
       await house.click({ force: true });
       await expect(page.locator('[data-hud="inspector-popup"]')).toBeVisible();
       await assertHudLayout(page, 'Site Review: drawer + obstacle inspector-popup');
+      await assertNoSvgFocusOutline(page, 'Site Review: obstacle selected');
 
       // Activate + Structure chip bar alongside drawer + inspector
       await page.getByRole('button', { name: 'Add Structure' }).click();
@@ -337,6 +344,13 @@ for (const vp of VIEWPORTS) {
       // Drag Site Photo rotation handle on canvas and verify facing direction updates
       const rotateHandle = page.locator('[data-photo-rotate-handle="photo-1"]');
       await expect(rotateHandle).toBeVisible();
+      await assertNoSvgFocusOutline(page, 'Site Review: photo-1 selected');
+      await assertStableCanvasOnHover(
+        page,
+        'Site Review: hover drawer -> canvas with long scenario',
+        { x: 200, y: 300 },
+        { x: 650, y: 400 },
+      );
       const handleBox = await rotateHandle.boundingBox();
       expect(handleBox).not.toBeNull();
       const beforeHeading = await rotateHandle.getAttribute('aria-valuenow');

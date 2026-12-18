@@ -180,3 +180,96 @@ export async function assertHudLayout(page: Page, stateLabel: string): Promise<v
     `HUD layout issues in "${stateLabel}" at ${viewport.width}×${viewport.height}:\n${failures.join('\n')}`,
   ).toEqual([]);
 }
+
+export async function assertNoSvgFocusOutline(
+  page: Page,
+  stateLabel: string,
+): Promise<void> {
+  const failures = await page.evaluate(() => {
+    const svg = document.querySelector<SVGSVGElement>('svg[data-canvas="site-svg"]');
+    if (!svg) return ['Could not find svg[data-canvas="site-svg"]'];
+
+    const prevActive = document.activeElement as HTMLElement | SVGElement | null;
+    const targets = Array.from(
+      svg.querySelectorAll<SVGElement>('[tabindex], [role="button"], [role="slider"]'),
+    );
+    const bad: string[] = [];
+
+    for (const el of targets) {
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) continue;
+      el.focus({ preventScroll: true });
+      const outlineStyle = window.getComputedStyle(el).outlineStyle;
+      if (outlineStyle !== 'none') {
+        const label =
+          el.getAttribute('aria-label') ??
+          el.getAttribute('data-photo-rotate-handle') ??
+          el.getAttribute('role') ??
+          el.tagName;
+        bad.push(`${el.tagName} (${label}): outlineStyle=${outlineStyle}`);
+      }
+    }
+
+    if (prevActive && typeof prevActive.focus === 'function') {
+      prevActive.focus({ preventScroll: true });
+    } else if (document.activeElement instanceof SVGElement || document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+
+    return bad;
+  });
+
+  expect(
+    failures,
+    `Unexpected SVG focus outline in "${stateLabel}":\n${failures.join('\n')}`,
+  ).toEqual([]);
+}
+
+export async function assertStableCanvasOnHover(
+  page: Page,
+  stateLabel: string,
+  offPoint: { x: number; y: number },
+  onPoint: { x: number; y: number },
+): Promise<void> {
+  const readMetrics = () =>
+    page.evaluate(
+      () =>
+        new Promise<{ statusHeight: number; viewBox: string | null }>((resolve) => {
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() => {
+              const statusBar = document.querySelector<HTMLElement>('.status-bar');
+              const svg = document.querySelector<SVGSVGElement>('svg[data-canvas="site-svg"]');
+              resolve({
+                statusHeight: statusBar?.getBoundingClientRect().height ?? 0,
+                viewBox: svg?.getAttribute('viewBox') ?? null,
+              });
+            }),
+          );
+        }),
+    );
+
+  await page.mouse.move(offPoint.x, offPoint.y);
+  const baseline = await readMetrics();
+
+  await page.mouse.move(onPoint.x, onPoint.y);
+  const onCanvas = await readMetrics();
+  expect(
+    Math.abs(onCanvas.statusHeight - baseline.statusHeight),
+    `${stateLabel}: .status-bar height shifted on canvas hover (${baseline.statusHeight} -> ${onCanvas.statusHeight})`,
+  ).toBeLessThanOrEqual(0.5);
+  expect(
+    onCanvas.viewBox,
+    `${stateLabel}: svg viewBox shifted on canvas hover`,
+  ).toBe(baseline.viewBox);
+
+  await page.mouse.move(offPoint.x, offPoint.y);
+  const backOff = await readMetrics();
+  expect(
+    Math.abs(backOff.statusHeight - baseline.statusHeight),
+    `${stateLabel}: .status-bar height shifted leaving canvas (${baseline.statusHeight} -> ${backOff.statusHeight})`,
+  ).toBeLessThanOrEqual(0.5);
+  expect(
+    backOff.viewBox,
+    `${stateLabel}: svg viewBox shifted leaving canvas`,
+  ).toBe(baseline.viewBox);
+}
