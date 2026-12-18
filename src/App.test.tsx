@@ -70,13 +70,26 @@ describe('GardenBeaver App Shell and Calibrated Site Canvas', () => {
     expect(screen.getByText('100%')).toBeInTheDocument();
   });
 
-  it('updates live cursor coordinate readout as the pointer moves across the canvas', () => {
+  it('updates live cursor coordinate readout as the pointer moves across the canvas and omits cursor-sun in Site Review', () => {
     const { container } = render(<App />);
     const svg = container.querySelector('svg[data-canvas="site-svg"]');
     expect(svg).toBeInTheDocument();
 
     fireEvent.pointerMove(svg!, { clientX: 400, clientY: 300 });
     expect(screen.getByTestId('cursor-coords')).toHaveTextContent(/\d+\.\d\s+ft,\s+-?\d+\.\d\s+ft/i);
+    expect(screen.getByTestId('cursor-sun')).toBeInTheDocument();
+
+    // In Site Review, coordinates remain live via cursorStore while cursor-sun is omitted
+    const rail = container.querySelector('[data-hud="left-rail"]') as HTMLElement;
+    fireEvent.click(within(rail).getByRole('button', { name: /Site/i }));
+    fireEvent.pointerMove(svg!, { clientX: 420, clientY: 320 });
+    expect(screen.getByTestId('cursor-coords')).toHaveTextContent(/\d+\.\d\s+ft,\s+-?\d+\.\d\s+ft/i);
+    expect(screen.queryByTestId('cursor-sun')).not.toBeInTheDocument();
+
+    // Returning to Sun & Beds restores cursor-sun
+    fireEvent.click(within(rail).getByRole('button', { name: /Sun/i }));
+    fireEvent.pointerMove(svg!, { clientX: 420, clientY: 320 });
+    expect(screen.getByTestId('cursor-sun')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Switch measurement units/i }));
     fireEvent.pointerMove(svg!, { clientX: 400, clientY: 300 });

@@ -1,7 +1,8 @@
 import 'fake-indexeddb/auto';
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { INITIAL_SCENARIOS, INITIAL_SITE_BASE } from '../data/sampleSite';
+import * as persistence from '../services/persistence';
 import { clearProjectDb, loadProjectRecord, saveProjectRecord } from '../services/persistence';
 import { exportProjectArchiveBytes, importProjectArchiveBytes } from '../services/projectArchive';
 import type { Obstacle, SitePhoto } from '../types/domain';
@@ -1248,5 +1249,126 @@ describe('sampleSite and useProjectState', () => {
     expect(
       state.site.sitePhotos.find((p) => p.id === 'de-1')?.extractedInsights.some((s) => s.includes('Dogwood')),
     ).toBe(true);
+  });
+
+  it('returns the exact same state reference for no-op MOVE_* actions', () => {
+    const initial = createInitialProjectState();
+    const calPt = initial.site.calibration.p1;
+    expect(
+      projectReducer(initial, { type: 'MOVE_CALIBRATION_POINT', which: 'p1', point: { ...calPt } }),
+    ).toBe(initial);
+
+    const lotPt = initial.site.lotBoundary[0]!;
+    expect(
+      projectReducer(initial, { type: 'MOVE_LOT_VERTEX', index: 0, point: { ...lotPt } }),
+    ).toBe(initial);
+
+    const obs = initial.site.obstacles[0]!;
+    expect(
+      projectReducer(initial, {
+        type: 'MOVE_OBSTACLE_VERTEX',
+        obstacleId: obs.id,
+        index: 0,
+        point: { ...obs.points[0]! },
+      }),
+    ).toBe(initial);
+
+    const zone = initial.site.slopeZones[0]!;
+    expect(
+      projectReducer(initial, {
+        type: 'MOVE_SLOPE_ZONE_VERTEX',
+        zoneId: zone.id,
+        index: 0,
+        point: { ...zone.points[0]! },
+      }),
+    ).toBe(initial);
+
+    const scenario = initial.scenarios.find((s) => s.id === initial.activeScenarioId)!;
+    const bed = scenario.gardenBeds[0]!;
+    expect(
+      projectReducer(initial, {
+        type: 'MOVE_BED_VERTEX',
+        bedId: bed.id,
+        index: 0,
+        point: { x: bed.vertices[0]!.x, y: bed.vertices[0]!.y },
+      }),
+    ).toBe(initial);
+
+    const withCutout = projectReducer(
+      projectReducer(
+        projectReducer(
+          projectReducer(
+            projectReducer(
+              projectReducer(
+                projectReducer(initial, { type: 'SELECT_BED', bedId: bed.id }),
+                { type: 'SET_CANVAS_TOOL', tool: 'draw-cutout' },
+              ),
+              { type: 'ADD_DRAFT_POINT', point: { x: 1, y: 1 } },
+            ),
+            { type: 'ADD_DRAFT_POINT', point: { x: 3, y: 1 } },
+          ),
+          { type: 'ADD_DRAFT_POINT', point: { x: 3, y: 3 } },
+        ),
+        { type: 'FINISH_DRAFT' },
+      ),
+      { type: 'SELECT_BED', bedId: bed.id },
+    );
+    expect(
+      projectReducer(withCutout, {
+        type: 'MOVE_BED_CUTOUT_VERTEX',
+        bedId: bed.id,
+        cutoutIndex: 0,
+        vertexIndex: 0,
+        point: { x: 1, y: 1 },
+      }),
+    ).toBe(withCutout);
+
+    const placement = scenario.plantPlacements[0];
+    if (placement) {
+      expect(
+        projectReducer(initial, {
+          type: 'MOVE_PLANT_PLACEMENT',
+          placementId: placement.id,
+          point: { x: placement.x, y: placement.y },
+        }),
+      ).toBe(initial);
+    }
+  });
+
+  it('pauses IndexedDB auto-save while persistPaused is true and avoids redundant saves on non-mutating release', async () => {
+    const dbName = `test-state-pause-${Date.now()}`;
+    await clearProjectDb({ dbName });
+    const saveSpy = vi.spyOn(persistence, 'saveProjectRecord');
+
+    try {
+      const { result, rerender } = renderHook(
+        ({ persistPaused }: { persistPaused: boolean }) =>
+          useProjectState({ dbName, persistDebounceMs: 10, persistPaused }),
+        { initialProps: { persistPaused: false } },
+      );
+      await waitFor(() => expect(result.current.isHydrated).toBe(true));
+      expect(saveSpy).not.toHaveBeenCalled();
+
+      // Pause persistence (simulating start of drag) and mutate state
+      rerender({ persistPaused: true });
+      act(() => {
+        result.current.toggleUnits();
+      });
+
+      await new Promise((r) => setTimeout(r, 40));
+      expect(saveSpy).not.toHaveBeenCalled();
+
+      // Release pause (drag ends) -> should now persist once
+      rerender({ persistPaused: false });
+      await waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(1));
+
+      // Re-pausing and releasing without state mutations (e.g. panning) should NOT trigger another save
+      rerender({ persistPaused: true });
+      rerender({ persistPaused: false });
+      await new Promise((r) => setTimeout(r, 40));
+      expect(saveSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      saveSpy.mockRestore();
+    }
   });
 });

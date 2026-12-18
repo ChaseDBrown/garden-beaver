@@ -12,12 +12,14 @@ import {
 
 export interface CanvasViewportController {
   containerRef: React.RefObject<HTMLDivElement | null>;
+  containerSize: { width: number; height: number };
   viewBox: ViewBox;
   zoom: number;
   fitToView: () => void;
   zoomByFactor: (factor: number, clientPoint?: Point) => void;
   panByPixels: (deltaX: number, deltaY: number) => void;
   clientToWorldPoint: (clientX: number, clientY: number) => Point;
+  refreshRect: () => void;
 }
 
 export function useCanvasViewport(
@@ -45,6 +47,17 @@ export function useCanvasViewport(
   const [zoom, setZoom] = useState<number>(1);
   const [viewBox, setViewBox] = useState<ViewBox>(baseViewBox);
   const hasInteractedRef = useRef(false);
+  const rectRef = useRef<ViewportRect | null>(null);
+
+  const refreshRect = useCallback(() => {
+    const el = containerRef.current;
+    if (!el) {
+      rectRef.current = null;
+      return;
+    }
+    const rect = el.getBoundingClientRect();
+    rectRef.current = rect.width > 0 && rect.height > 0 ? rect : null;
+  }, []);
 
   // Measure workspace container and keep initial un-panned view centered on resize
   useEffect(() => {
@@ -54,15 +67,37 @@ export function useCanvasViewport(
     const updateSize = () => {
       const rect = el.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) {
-        setContainerSize({ width: rect.width, height: rect.height });
+        rectRef.current = rect;
+        setContainerSize((prev) =>
+          prev.width === rect.width && prev.height === rect.height
+            ? prev
+            : { width: rect.width, height: rect.height },
+        );
+      } else {
+        rectRef.current = null;
       }
     };
 
+    const invalidateRect = () => {
+      rectRef.current = null;
+    };
+
     updateSize();
-    if (typeof ResizeObserver === 'undefined') return;
+    window.addEventListener('scroll', invalidateRect, { capture: true, passive: true });
+    window.addEventListener('resize', updateSize);
+    if (typeof ResizeObserver === 'undefined') {
+      return () => {
+        window.removeEventListener('scroll', invalidateRect, { capture: true });
+        window.removeEventListener('resize', updateSize);
+      };
+    }
     const observer = new ResizeObserver(updateSize);
     observer.observe(el);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('scroll', invalidateRect, { capture: true });
+      window.removeEventListener('resize', updateSize);
+    };
   }, []);
 
   useEffect(() => {
@@ -73,12 +108,17 @@ export function useCanvasViewport(
   }, [baseViewBox]);
 
   const getRect = useCallback((): ViewportRect => {
+    const cached = rectRef.current;
+    if (cached && cached.width > 0 && cached.height > 0) {
+      return cached;
+    }
     const el = containerRef.current;
     if (!el) return { left: 0, top: 0, width: containerSize.width, height: containerSize.height };
     const rect = el.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) {
       return { left: 0, top: 0, width: containerSize.width, height: containerSize.height };
     }
+    rectRef.current = rect;
     return rect;
   }, [containerSize.height, containerSize.width]);
 
@@ -132,13 +172,27 @@ export function useCanvasViewport(
     [getRect, viewBox],
   );
 
-  return {
-    containerRef,
-    viewBox,
-    zoom,
-    fitToView,
-    zoomByFactor,
-    panByPixels,
-    clientToWorldPoint,
-  };
+  return useMemo(
+    () => ({
+      containerRef,
+      containerSize,
+      viewBox,
+      zoom,
+      fitToView,
+      zoomByFactor,
+      panByPixels,
+      clientToWorldPoint,
+      refreshRect,
+    }),
+    [
+      containerSize,
+      viewBox,
+      zoom,
+      fitToView,
+      zoomByFactor,
+      panByPixels,
+      clientToWorldPoint,
+      refreshRect,
+    ],
+  );
 }

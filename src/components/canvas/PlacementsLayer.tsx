@@ -36,7 +36,7 @@ export interface PlacementsLayerProps {
   onHoverPlacement: (placementId: string | null, clientX: number, clientY: number) => void;
 }
 
-export const PlacementsLayer: React.FC<PlacementsLayerProps> = ({
+export const PlacementsLayer: React.FC<PlacementsLayerProps> = React.memo(({
   placements,
   gardenBeds,
   speciesMap,
@@ -93,12 +93,6 @@ export const PlacementsLayer: React.FC<PlacementsLayerProps> = ({
       opacity={interactive ? 1 : 0.72}
       pointerEvents={interactive ? 'auto' : 'none'}
     >
-      <defs>
-        <filter id="plant-lift" x="-30%" y="-30%" width="160%" height="160%">
-          <feDropShadow dx="0" dy="0.35" stdDeviation="0.45" floodColor="#1C3429" floodOpacity="0.28" />
-        </filter>
-      </defs>
-
       {sortedPlacements.map((pl) => {
         const species = speciesMap.get(pl.speciesId);
         if (!species) return null;
@@ -125,7 +119,6 @@ export const PlacementsLayer: React.FC<PlacementsLayerProps> = ({
           <g
             key={pl.id}
             data-placement-id={pl.id}
-            filter="url(#plant-lift)"
             style={{
               cursor: interactive ? (isDragging ? 'grabbing' : 'grab') : undefined,
             }}
@@ -162,6 +155,16 @@ export const PlacementsLayer: React.FC<PlacementsLayerProps> = ({
                 pointerEvents="none"
               />
             )}
+
+            {/* Lightweight soft ground shadow behind movable placement */}
+            <circle
+              cx={pl.x}
+              cy={pl.y + 0.35}
+              r={displayRadius + 0.35}
+              fill="#1C3429"
+              fillOpacity={0.18}
+              pointerEvents="none"
+            />
 
             {/* White outer halo lifting movable placements off the flat map */}
             <circle
@@ -335,4 +338,4 @@ export const PlacementsLayer: React.FC<PlacementsLayerProps> = ({
       )}
     </g>
   );
-};
+});

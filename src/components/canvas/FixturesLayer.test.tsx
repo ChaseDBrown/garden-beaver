@@ -287,4 +287,75 @@ describe('FixturesLayer unlock/lock and vertex editing', () => {
     expect(onStartExistingFeatureLabelDrag).toHaveBeenCalledWith(feat.id, expect.any(Object));
     expect(onStartExistingFeatureDrag).not.toHaveBeenCalled();
   });
+
+  it('renders translucent lot corner, obstacle vertex, and midpoint (+) handles with center dots and active-drag opacity', () => {
+    const selectedObs = INITIAL_SITE_BASE.obstacles[0]!;
+    const { container, rerender } = render(
+      <svg>
+        <FixturesLayer
+          lotBoundary={INITIAL_SITE_BASE.lotBoundary}
+          obstacles={INITIAL_SITE_BASE.obstacles}
+          existingFeatures={INITIAL_SITE_BASE.existingFeatures}
+          featureStatuses={INITIAL_SCENARIOS[0]!.featureStatuses}
+          activeTab="site-review"
+          canvasTool="select"
+          selectedSiteItem={{ kind: 'obstacle', id: selectedObs.id }}
+          draggingHandle={null}
+        />
+      </svg>,
+    );
+
+    const lotCorner1 = screen.getByRole('button', { name: /Lot corner 1/i });
+    expect(lotCorner1).toHaveAttribute('fill-opacity', '0.16');
+    expect(lotCorner1).toHaveAttribute('stroke-opacity', '0.55');
+    expect(lotCorner1).not.toHaveAttribute('data-dragging');
+
+    const obsVertex1 = screen.getByRole('button', { name: /Obstacle vertex 1/i });
+    expect(obsVertex1).toHaveAttribute('fill-opacity', '0.16');
+    expect(obsVertex1).toHaveAttribute('stroke-opacity', '0.55');
+    expect(obsVertex1).not.toHaveAttribute('data-dragging');
+
+    const obsHalo1 = container.querySelector('[data-layer="obstacle-handles"] [data-handle-halo="true"]')!;
+    expect(obsHalo1).toHaveAttribute('stroke-opacity', '0.3');
+
+    const obsCenter1 = container.querySelector('[data-layer="obstacle-handles"] [data-handle-center="true"]')!;
+    expect(obsCenter1).toHaveAttribute('fill-opacity', '0.5');
+
+    const midpoint1 = screen.getByRole('button', { name: /Insert obstacle vertex on edge 1/i });
+    const midpointCircle = midpoint1.querySelector('circle')!;
+    expect(midpointCircle).toHaveAttribute('fill-opacity', '0.16');
+    expect(midpointCircle).toHaveAttribute('stroke-opacity', '0.55');
+
+    // Center dots render for each lot corner and selected obstacle vertex
+    expect(container.querySelectorAll('[data-handle-center="true"]').length).toBe(
+      INITIAL_SITE_BASE.lotBoundary.length + selectedObs.points.length,
+    );
+
+    // Active drag lowers handle fill, stroke, outer halo, and center dot opacities
+    rerender(
+      <svg>
+        <FixturesLayer
+          lotBoundary={INITIAL_SITE_BASE.lotBoundary}
+          obstacles={INITIAL_SITE_BASE.obstacles}
+          existingFeatures={INITIAL_SITE_BASE.existingFeatures}
+          featureStatuses={INITIAL_SCENARIOS[0]!.featureStatuses}
+          activeTab="site-review"
+          canvasTool="select"
+          selectedSiteItem={{ kind: 'obstacle', id: selectedObs.id }}
+          draggingHandle={{ kind: 'obstacle', obstacleId: selectedObs.id, index: 0 }}
+        />
+      </svg>,
+    );
+
+    const draggedVertex = screen.getByRole('button', { name: /Obstacle vertex 1/i });
+    expect(draggedVertex).toHaveAttribute('fill-opacity', '0.08');
+    expect(draggedVertex).toHaveAttribute('stroke-opacity', '0.35');
+    expect(draggedVertex).toHaveAttribute('data-dragging', 'true');
+    expect(
+      container.querySelector('[data-layer="obstacle-handles"] [data-handle-halo="true"]'),
+    ).toHaveAttribute('stroke-opacity', '0.18');
+    expect(
+      container.querySelector('[data-layer="obstacle-handles"] [data-handle-center="true"]'),
+    ).toHaveAttribute('fill-opacity', '0.32');
+  });
 });

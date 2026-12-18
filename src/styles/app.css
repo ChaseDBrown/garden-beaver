@@ -1907,6 +1907,17 @@ dialog::backdrop {
   cursor: grabbing;
 }
 
+/* Browser CSS outlines inside a zoomed SVG scale in world units (feet) and draw huge opaque rings */
+.site-svg :is([tabindex], [role='button'], [role='slider']):focus,
+.site-svg :is([tabindex], [role='button'], [role='slider']):focus-visible {
+  outline: none;
+}
+
+.site-svg :is(circle, rect):is([tabindex], [role='button'], [role='slider']):focus-visible {
+  stroke-opacity: 0.85;
+  fill-opacity: 0.28;
+}
+
 /* ==========================================================================
    Bottom Status Telemetry Footer
    ========================================================================== */
@@ -1918,6 +1929,8 @@ dialog::backdrop {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  white-space: nowrap;
+  overflow: hidden;
   padding-block: 4px max(4px, env(safe-area-inset-bottom, 0px));
   padding-inline: 14px;
   background: var(--bg-surface);
@@ -1933,11 +1946,26 @@ dialog::backdrop {
   min-inline-size: 0;
 }
 
+.status-group > svg {
+  flex-shrink: 0;
+}
+
+.status-group.mono-val {
+  flex-shrink: 0;
+}
+
+.status-summary {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .status-sep {
   color: var(--border-strong);
 }
 
 .snap-chip {
+  flex-shrink: 0;
   padding: 1px 6px;
   border-radius: 999px;
   background: var(--bg-subtle);

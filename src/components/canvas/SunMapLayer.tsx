@@ -33,7 +33,7 @@ function buildSunMapDataUrl(grid: SunMapGrid, displayMode: SunDisplayMode): stri
   return canvas.toDataURL('image/png');
 }
 
-export const SunMapLayer: React.FC<SunMapLayerProps> = ({
+export const SunMapLayer: React.FC<SunMapLayerProps> = React.memo(({
   grid,
   lotBoundary,
   displayMode,
@@ -76,4 +76,4 @@ export const SunMapLayer: React.FC<SunMapLayerProps> = ({
       )}
     </g>
   );
-};
+});

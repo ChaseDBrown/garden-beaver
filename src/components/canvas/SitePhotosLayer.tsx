@@ -2,6 +2,8 @@ import React from 'react';
 import { BOTANICAL_ATLAS_THEME } from '../../theme/botanicalAtlas';
 import type { SitePhoto } from '../../types/domain';
 import { normalizeDegrees } from '../../utils/exif';
+import { HandleCenterDot } from './HandleMarks';
+import { getHandleFillOpacity, getHandleStrokeOpacity } from './handleStyles';
 
 export interface SitePhotosLayerProps {
   sitePhotos: readonly SitePhoto[];
@@ -70,7 +72,7 @@ function buildFovArcPath(
   return `M ${x1} ${y1} A ${radiusFt} ${radiusFt} 0 ${largeArc} 1 ${x2} ${y2}`;
 }
 
-export const SitePhotosLayer: React.FC<SitePhotosLayerProps> = ({
+export const SitePhotosLayer: React.FC<SitePhotosLayerProps> = React.memo(({
   sitePhotos,
   selectedPhotoId,
   rotatingPhotoId = null,
@@ -223,6 +225,7 @@ export const SitePhotosLayer: React.FC<SitePhotosLayerProps> = ({
                   d={arcPath}
                   fill="none"
                   stroke={pinColor}
+                  strokeOpacity={getHandleStrokeOpacity(isRotating)}
                   strokeWidth={2 * scale}
                   strokeLinecap="round"
                   pointerEvents="none"
@@ -246,9 +249,13 @@ export const SitePhotosLayer: React.FC<SitePhotosLayerProps> = ({
                   cy={tipY}
                   r={knobRadius}
                   fill="#F7F5EE"
+                  fillOpacity={getHandleFillOpacity(isRotating)}
                   stroke={pinColor}
+                  strokeOpacity={getHandleStrokeOpacity(isRotating)}
                   strokeWidth={2.2 * scale}
+                  pointerEvents="all"
                   data-photo-rotate-handle={photo.id}
+                  data-dragging={isRotating ? 'true' : undefined}
                   role="slider"
                   tabIndex={0}
                   aria-label={`Rotate Site Photo ${index + 1} facing direction`}
@@ -272,6 +279,13 @@ export const SitePhotosLayer: React.FC<SitePhotosLayerProps> = ({
                       onNudgeHeading?.(photo.id, -1);
                     }
                   }}
+                />
+                <HandleCenterDot
+                  cx={tipX}
+                  cy={tipY}
+                  color={pinColor}
+                  r={1.6 * scale}
+                  isDragging={isRotating}
                 />
                 {isRotating && (
                   <g pointerEvents="none" data-photo-rotate-readout={photo.id}>
@@ -305,4 +319,4 @@ export const SitePhotosLayer: React.FC<SitePhotosLayerProps> = ({
       })}
     </g>
   );
-};
+});

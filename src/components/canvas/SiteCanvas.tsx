@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   distance,
   pointInBed,
@@ -7,6 +7,7 @@ import {
   snapPoint,
 } from '../../engine/geometry';
 import { sunHoursToRgba } from '../../engine/solarEngine';
+import type { CursorStore } from '../../utils/cursorStore';
 import { normalizeDegrees } from '../../utils/exif';
 import type { CanvasViewportController } from '../../hooks/useCanvasViewport';
 import type {
@@ -32,10 +33,27 @@ import { BedHandlesLayer, BedsLayer } from './BedsLayer';
 import { CompassRose, ZoomHud } from './CanvasHud';
 import { FixturesLayer } from './FixturesLayer';
 import { GridAndSurveyLayer } from './GridAndSurveyLayer';
+import { HandleCenterDot, HandleCircleHalo } from './HandleMarks';
+import {
+  type BedDraggingHandle,
+  type FixtureDraggingHandle,
+  getHandleFillOpacity,
+  getHandleStrokeOpacity,
+  HANDLE_FILL_OPACITY,
+  HANDLE_STROKE_OPACITY,
+} from './handleStyles';
 import { type CanopyViewMode, PlacementsLayer } from './PlacementsLayer';
 import { SitePhotosLayer } from './SitePhotosLayer';
 import { SlopeZoneHandlesLayer, SlopeZonesCuesLayer, SlopeZonesLayer } from './SlopeZonesLayer';
 import { SunMapLayer } from './SunMapLayer';
+
+const EMPTY_SPECIES_MAP: ReadonlyMap<string, PlantSpecies> = new Map<string, PlantSpecies>();
+const EMPTY_DIAGNOSTICS: Readonly<Record<string, PlacementDiagnostics>> = {};
+
+type HoveredEntity = {
+  kind: 'placement' | 'existing' | 'obstacle' | 'bed' | 'slope-zone';
+  id: string;
+} | null;
 
 export interface SiteCanvasProps {
   site: SiteBase;
@@ -72,7 +90,9 @@ export interface SiteCanvasProps {
   selectedBedId: string | null;
   activeVertexIndex: number | null;
   draftPoints: readonly Point[];
-  onCursorMove: (pt: Point | null) => void;
+  onCursorMove?: (pt: Point | null) => void;
+  cursorStore?: CursorStore;
+  onDragStateChange?: (dragging: boolean) => void;
   sunMapGrid?: SunMapGrid;
   showSunMap?: boolean;
   sunDisplayMode?: SunDisplayMode;
@@ -140,7 +160,7 @@ type DragState =
       vertexIndex: number;
     };
 
-export const SiteCanvas: React.FC<SiteCanvasProps> = ({
+export const SiteCanvas: React.FC<SiteCanvasProps> = React.memo(({
   site,
   activeScenario,
   activeTab,
@@ -176,6 +196,8 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
   activeVertexIndex,
   draftPoints,
   onCursorMove,
+  cursorStore,
+  onDragStateChange,
   sunMapGrid,
   showSunMap = true,
   sunDisplayMode = 'continuous',
@@ -199,8 +221,8 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
   onDeleteBedVertex,
   onMoveBedCutoutVertex,
   onDeleteBedCutout,
-  speciesMap = new Map<string, PlantSpecies>(),
-  diagnosticsById = {},
+  speciesMap = EMPTY_SPECIES_MAP,
+  diagnosticsById = EMPTY_DIAGNOSTICS,
   plantColorMode = 'stratum',
   canopyViewMode = 'mature',
   selectedPlacementId = null,
@@ -212,10 +234,11 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
 }) => {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [drag, setDrag] = useState<DragState | null>(null);
+  const dragRef = useRef<DragState | null>(null);
   const [hoverWorld, setHoverWorld] = useState<Point | null>(null);
-  const [rawHoverWorld, setRawHoverWorld] = useState<Point | null>(null);
   const [isPaintingBrush, setIsPaintingBrush] = useState(false);
   const [brushCursorWorld, setBrushCursorWorld] = useState<Point | null>(null);
+  const [hoveredEntityState, setHoveredEntityState] = useState<HoveredEntity>(null);
   const [hoveredPlacement, setHoveredPlacement] = useState<{
     id: string;
     clientX: number;
@@ -223,13 +246,66 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
     containerRect: DOMRect | null;
   } | null>(null);
   const lastBrushPtRef = useRef<Point | null>(null);
+  const lastCursorRef = useRef<Point | null>(null);
+  const pendingDragClientRef = useRef<{ clientX: number; clientY: number } | null>(null);
+  const dragRafIdRef = useRef<number | null>(null);
+  const lastDragDispatchKeyRef = useRef<string | null>(null);
+  const wasDraggingRef = useRef(false);
 
   const effectiveSnapStepFt = units === 'imperial' ? gridStepFt : 0.5 / FT_TO_M;
   const fineSnapStepFt = units === 'imperial' ? Math.min(gridStepFt, 0.5) : 0.25 / FT_TO_M;
+  const isDrawingPolygon =
+    (activeTab === 'sun-beds' &&
+      (canvasTool === 'draw-bed' || canvasTool === 'draw-cutout')) ||
+    (activeTab === 'site-review' &&
+      (canvasTool === 'draw-obstacle' || canvasTool === 'draw-slope-zone'));
+  const renderSlopeZones =
+    showSlopeZones && (activeTab !== 'site-review' || surveyComparisonMode !== 'original-survey');
+
+  const isDragging = drag !== null;
+  useEffect(() => {
+    if (wasDraggingRef.current !== isDragging) {
+      wasDraggingRef.current = isDragging;
+      onDragStateChange?.(isDragging);
+    }
+  }, [isDragging, onDragStateChange]);
+
+  const cancelPendingDragRaf = useCallback(() => {
+    if (dragRafIdRef.current !== null) {
+      window.cancelAnimationFrame(dragRafIdRef.current);
+      dragRafIdRef.current = null;
+    }
+    pendingDragClientRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      cancelPendingDragRaf();
+      if (wasDraggingRef.current) {
+        wasDraggingRef.current = false;
+        onDragStateChange?.(false);
+      }
+    };
+  }, [cancelPendingDragRaf, onDragStateChange]);
+
+  const emitCursor = useCallback(
+    (pt: Point | null) => {
+      const prev = lastCursorRef.current;
+      if (prev === null && pt === null) return;
+      if (prev !== null && pt !== null && prev.x === pt.x && prev.y === pt.y) return;
+      lastCursorRef.current = pt;
+      cursorStore?.set(pt);
+      onCursorMove?.(pt);
+    },
+    [cursorStore, onCursorMove],
+  );
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        cancelPendingDragRaf();
+        dragRef.current = null;
+        lastDragDispatchKeyRef.current = null;
         setDrag(null);
         if (placingPhotoId && onCancelPlacePhoto) {
           onCancelPlacePhoto();
@@ -248,12 +324,224 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [armedSpecies, canvasTool, onCancelDraft, onCancelPlacePhoto, onDisarmSpecies, placingPhotoId]);
+  }, [
+    armedSpecies,
+    cancelPendingDragRaf,
+    canvasTool,
+    onCancelDraft,
+    onCancelPlacePhoto,
+    onDisarmSpecies,
+    placingPhotoId,
+  ]);
 
-  const clampToLot = (pt: Point): Point => ({
-    x: Math.round(Math.max(0, Math.min(site.lotWidthFt, pt.x)) * 10) / 10,
-    y: Math.round(Math.max(0, Math.min(site.lotHeightFt, pt.y)) * 10) / 10,
+  const clampToLot = useCallback(
+    (pt: Point): Point => ({
+      x: Math.round(Math.max(0, Math.min(site.lotWidthFt, pt.x)) * 10) / 10,
+      y: Math.round(Math.max(0, Math.min(site.lotHeightFt, pt.y)) * 10) / 10,
+    }),
+    [site.lotHeightFt, site.lotWidthFt],
+  );
+
+  const latestRef = useRef({
+    viewport,
+    site,
+    snapToGrid,
+    effectiveSnapStepFt,
+    fineSnapStepFt,
+    clampToLot,
+    onUpdatePhoto,
+    onMovePlacement,
+    onMoveCalibrationPoint,
+    onMoveLotVertex,
+    onMoveObstacleVertex,
+    onMoveSlopeZoneVertex,
+    onMoveExistingFeature,
+    onUpdateObstacleLabelOffset,
+    onUpdateExistingFeatureLabelOffset,
+    onMoveBedVertex,
+    onMoveBedCutoutVertex,
   });
+  latestRef.current = {
+    viewport,
+    site,
+    snapToGrid,
+    effectiveSnapStepFt,
+    fineSnapStepFt,
+    clampToLot,
+    onUpdatePhoto,
+    onMovePlacement,
+    onMoveCalibrationPoint,
+    onMoveLotVertex,
+    onMoveObstacleVertex,
+    onMoveSlopeZoneVertex,
+    onMoveExistingFeature,
+    onUpdateObstacleLabelOffset,
+    onUpdateExistingFeatureLabelOffset,
+    onMoveBedVertex,
+    onMoveBedCutoutVertex,
+  };
+
+  const flushPendingDrag = useCallback(() => {
+    dragRafIdRef.current = null;
+    const pending = pendingDragClientRef.current;
+    pendingDragClientRef.current = null;
+    const activeDrag = dragRef.current;
+    if (!pending || !activeDrag) return;
+    const { clientX, clientY } = pending;
+    const cur = latestRef.current;
+
+    if (activeDrag.type === 'pan') {
+      const dx = clientX - activeDrag.lastClientX;
+      const dy = clientY - activeDrag.lastClientY;
+      activeDrag.lastClientX = clientX;
+      activeDrag.lastClientY = clientY;
+      if (dx !== 0 || dy !== 0) {
+        cur.viewport.panByPixels(dx, dy);
+      }
+      return;
+    }
+
+    const rawWorld = cur.viewport.clientToWorldPoint(clientX, clientY);
+    const snapped = snapPoint(rawWorld, cur.snapToGrid, cur.effectiveSnapStepFt);
+
+    if (activeDrag.type === 'photo-pin' && cur.onUpdatePhoto) {
+      const pt = cur.clampToLot(snapped);
+      const key = `${pt.x},${pt.y}`;
+      if (lastDragDispatchKeyRef.current === key) return;
+      lastDragDispatchKeyRef.current = key;
+      cur.onUpdatePhoto(activeDrag.photoId, {
+        position: pt,
+        manualPosition: true,
+        exifClamped: false,
+      });
+    } else if (activeDrag.type === 'photo-rotate' && cur.onUpdatePhoto) {
+      const photo = cur.site.sitePhotos.find((p) => p.id === activeDrag.photoId);
+      if (photo) {
+        const dx = rawWorld.x - photo.position.x;
+        const dy = rawWorld.y - photo.position.y;
+        if (Math.hypot(dx, dy) > 0.01) {
+          const deg = Math.round(normalizeDegrees((Math.atan2(dx, -dy) * 180) / Math.PI)) % 360;
+          const key = `${deg}`;
+          if (lastDragDispatchKeyRef.current === key) return;
+          lastDragDispatchKeyRef.current = key;
+          cur.onUpdatePhoto(activeDrag.photoId, { headingDeg: deg });
+        }
+      }
+    } else if (activeDrag.type === 'plant-placement' && cur.onMovePlacement) {
+      const plantPt = snapPoint(rawWorld, cur.snapToGrid, cur.fineSnapStepFt);
+      const key = `${plantPt.x},${plantPt.y}`;
+      if (lastDragDispatchKeyRef.current === key) return;
+      lastDragDispatchKeyRef.current = key;
+      cur.onMovePlacement(activeDrag.placementId, plantPt);
+    } else if (activeDrag.type === 'calibration-point') {
+      const calPt = snapPoint(rawWorld, cur.snapToGrid, cur.fineSnapStepFt);
+      const key = `${calPt.x},${calPt.y}`;
+      if (lastDragDispatchKeyRef.current === key) return;
+      lastDragDispatchKeyRef.current = key;
+      cur.onMoveCalibrationPoint?.(activeDrag.which, calPt);
+    } else if (activeDrag.type === 'lot-vertex') {
+      const key = `${snapped.x},${snapped.y}`;
+      if (lastDragDispatchKeyRef.current === key) return;
+      lastDragDispatchKeyRef.current = key;
+      cur.onMoveLotVertex?.(activeDrag.index, snapped);
+    } else if (activeDrag.type === 'obs-vertex') {
+      const vertexPt = snapPoint(rawWorld, cur.snapToGrid, cur.fineSnapStepFt);
+      const key = `${vertexPt.x},${vertexPt.y}`;
+      if (lastDragDispatchKeyRef.current === key) return;
+      lastDragDispatchKeyRef.current = key;
+      cur.onMoveObstacleVertex?.(activeDrag.obstacleId, activeDrag.index, vertexPt);
+    } else if (activeDrag.type === 'slope-vertex') {
+      const vertexPt = snapPoint(rawWorld, cur.snapToGrid, cur.fineSnapStepFt);
+      const key = `${vertexPt.x},${vertexPt.y}`;
+      if (lastDragDispatchKeyRef.current === key) return;
+      lastDragDispatchKeyRef.current = key;
+      cur.onMoveSlopeZoneVertex?.(activeDrag.zoneId, activeDrag.index, vertexPt);
+    } else if (activeDrag.type === 'existing-feature') {
+      const featPt = cur.clampToLot(snapPoint(rawWorld, cur.snapToGrid, cur.fineSnapStepFt));
+      const key = `${featPt.x},${featPt.y}`;
+      if (lastDragDispatchKeyRef.current === key) return;
+      lastDragDispatchKeyRef.current = key;
+      cur.onMoveExistingFeature?.(activeDrag.featureId, featPt);
+    } else if (activeDrag.type === 'obs-label' && cur.onUpdateObstacleLabelOffset) {
+      const obs = cur.site.obstacles.find((o) => o.id === activeDrag.obstacleId);
+      if (obs) {
+        const anchor = polygonLabelAnchor(obs.points);
+        const candidate = {
+          x: anchor.x + activeDrag.startOffset.x + (rawWorld.x - activeDrag.startWorld.x),
+          y: anchor.y + activeDrag.startOffset.y + (rawWorld.y - activeDrag.startWorld.y),
+        };
+        const clamped = cur.clampToLot(candidate);
+        const nextOffset = {
+          x: Math.round((clamped.x - anchor.x) * 10) / 10,
+          y: Math.round((clamped.y - anchor.y) * 10) / 10,
+        };
+        const key = `${nextOffset.x},${nextOffset.y}`;
+        if (lastDragDispatchKeyRef.current === key) return;
+        lastDragDispatchKeyRef.current = key;
+        cur.onUpdateObstacleLabelOffset(activeDrag.obstacleId, nextOffset);
+      }
+    } else if (activeDrag.type === 'feature-label' && cur.onUpdateExistingFeatureLabelOffset) {
+      const feat = cur.site.existingFeatures.find((f) => f.id === activeDrag.featureId);
+      if (feat) {
+        const anchor = {
+          x: feat.center.x,
+          y: feat.center.y + feat.canopyRadiusFt + 1.65,
+        };
+        const candidate = {
+          x: anchor.x + activeDrag.startOffset.x + (rawWorld.x - activeDrag.startWorld.x),
+          y: anchor.y + activeDrag.startOffset.y + (rawWorld.y - activeDrag.startWorld.y),
+        };
+        const clamped = cur.clampToLot(candidate);
+        const nextOffset = {
+          x: Math.round((clamped.x - anchor.x) * 10) / 10,
+          y: Math.round((clamped.y - anchor.y) * 10) / 10,
+        };
+        const key = `${nextOffset.x},${nextOffset.y}`;
+        if (lastDragDispatchKeyRef.current === key) return;
+        lastDragDispatchKeyRef.current = key;
+        cur.onUpdateExistingFeatureLabelOffset(activeDrag.featureId, nextOffset);
+      }
+    } else if (activeDrag.type === 'bed-vertex') {
+      if (
+        !activeDrag.moved &&
+        Math.hypot(clientX - activeDrag.startClientX, clientY - activeDrag.startClientY) > 2
+      ) {
+        activeDrag.moved = true;
+      }
+      const vertexPt = snapPoint(rawWorld, cur.snapToGrid, cur.fineSnapStepFt);
+      const key = `${vertexPt.x},${vertexPt.y}`;
+      if (lastDragDispatchKeyRef.current === key) return;
+      lastDragDispatchKeyRef.current = key;
+      cur.onMoveBedVertex(activeDrag.bedId, activeDrag.index, vertexPt);
+    } else if (activeDrag.type === 'cutout-vertex') {
+      const vertexPt = snapPoint(rawWorld, cur.snapToGrid, cur.fineSnapStepFt);
+      const key = `${vertexPt.x},${vertexPt.y}`;
+      if (lastDragDispatchKeyRef.current === key) return;
+      lastDragDispatchKeyRef.current = key;
+      cur.onMoveBedCutoutVertex(
+        activeDrag.bedId,
+        activeDrag.cutoutIndex,
+        activeDrag.vertexIndex,
+        vertexPt,
+      );
+    }
+  }, []);
+
+  const beginDrag = useCallback(
+    (nextDrag: DragState, pointerId?: number) => {
+      cancelPendingDragRaf();
+      viewport.refreshRect();
+      if (pointerId !== undefined) {
+        svgRef.current?.setPointerCapture?.(pointerId);
+      }
+      lastDragDispatchKeyRef.current = null;
+      dragRef.current = nextDrag;
+      setDrag(nextDrag);
+      setHoveredEntityState(null);
+      setHoveredPlacement(null);
+    },
+    [cancelPendingDragRaf, viewport],
+  );
 
   const handleWheel = (e: React.WheelEvent<SVGSVGElement>) => {
     e.preventDefault();
@@ -262,11 +550,11 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
   };
 
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
+    viewport.refreshRect();
     const wantsPan = canvasTool === 'pan' || e.button === 1 || e.shiftKey;
     if (wantsPan) {
       e.preventDefault();
-      e.currentTarget.setPointerCapture?.(e.pointerId);
-      setDrag({ type: 'pan', lastClientX: e.clientX, lastClientY: e.clientY });
+      beginDrag({ type: 'pan', lastClientX: e.clientX, lastClientY: e.clientY }, e.pointerId);
       return;
     }
 
@@ -276,17 +564,12 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
       const rawWorld = viewport.clientToWorldPoint(e.clientX, e.clientY);
       const snapped = snapPoint(rawWorld, snapToGrid, effectiveSnapStepFt);
       setIsPaintingBrush(true);
+      setHoveredEntityState(null);
       lastBrushPtRef.current = snapped;
       setBrushCursorWorld(snapped);
       onPaintSunBrush(snapped);
       return;
     }
-
-    const isDrawingPolygon =
-      (activeTab === 'sun-beds' &&
-        (canvasTool === 'draw-bed' || canvasTool === 'draw-cutout')) ||
-      (activeTab === 'site-review' &&
-        (canvasTool === 'draw-obstacle' || canvasTool === 'draw-slope-zone'));
 
     if (isDrawingPolygon) {
       const rawWorld = viewport.clientToWorldPoint(e.clientX, e.clientY);
@@ -339,78 +622,158 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
     }
   };
 
-  const handleStartPlacementDrag = (placementId: string, e: React.PointerEvent<SVGGElement>) => {
-    if (canvasTool === 'pan' || e.button === 1 || e.shiftKey) return;
-    if (armedSpecies) return;
-    e.stopPropagation();
-    svgRef.current?.setPointerCapture?.(e.pointerId);
-    setHoveredPlacement(null);
-    setDrag({ type: 'plant-placement', placementId });
-    onSelectPlacement?.(placementId);
-  };
+  const handleStartPlacementDrag = useCallback(
+    (placementId: string, e: React.PointerEvent<SVGGElement>) => {
+      if (canvasTool === 'pan' || e.button === 1 || e.shiftKey) return;
+      if (armedSpecies) return;
+      e.stopPropagation();
+      beginDrag({ type: 'plant-placement', placementId }, e.pointerId);
+      onSelectPlacement?.(placementId);
+    },
+    [armedSpecies, beginDrag, canvasTool, onSelectPlacement],
+  );
 
-  const handleHoverPlacement = (placementId: string | null, clientX: number, clientY: number) => {
-    if (!placementId || drag || armedSpecies) {
-      setHoveredPlacement(null);
-      return;
+  const handleHoverPlacement = useCallback(
+    (placementId: string | null, clientX: number, clientY: number) => {
+      if (!placementId || dragRef.current || armedSpecies) {
+        setHoveredPlacement(null);
+        return;
+      }
+      setHoveredPlacement({
+        id: placementId,
+        clientX,
+        clientY,
+        containerRect: viewport.containerRef.current?.getBoundingClientRect() ?? null,
+      });
+    },
+    [armedSpecies, viewport.containerRef],
+  );
+
+  const handlePinPointerDown = useCallback(
+    (photoId: string, e: React.PointerEvent<SVGGElement>) => {
+      if (canvasTool === 'pan' || e.button === 1 || e.shiftKey) return;
+      e.stopPropagation();
+      beginDrag({ type: 'photo-pin', photoId }, e.pointerId);
+      onSelectSiteItem?.(null);
+      onSelectPhoto?.(photoId);
+    },
+    [beginDrag, canvasTool, onSelectPhoto, onSelectSiteItem],
+  );
+
+  const handleRotatePhotoPointerDown = useCallback(
+    (photoId: string, e: React.PointerEvent<SVGElement>) => {
+      if (canvasTool === 'pan' || e.button === 1 || e.shiftKey) return;
+      e.stopPropagation();
+      beginDrag({ type: 'photo-rotate', photoId }, e.pointerId);
+    },
+    [beginDrag, canvasTool],
+  );
+
+  const handleNudgePhotoHeading = useCallback(
+    (photoId: string, deltaDeg: number) => {
+      if (!onUpdatePhoto) return;
+      const photo = site.sitePhotos.find((p) => p.id === photoId);
+      if (!photo) return;
+      const nextHeading = Math.round(normalizeDegrees(photo.headingDeg + deltaDeg)) % 360;
+      onUpdatePhoto(photoId, { headingDeg: nextHeading });
+    },
+    [onUpdatePhoto, site.sitePhotos],
+  );
+
+  const handleSelectSiteItem = useCallback(
+    (item: SelectedSiteItem | null) => {
+      if (item) {
+        onSelectPhoto?.(null);
+      }
+      onSelectSiteItem?.(item);
+    },
+    [onSelectPhoto, onSelectSiteItem],
+  );
+
+  const findHoveredEntity = (pt: Point): HoveredEntity => {
+    if (activeTab !== 'site-review') {
+      for (let i = activeScenario.plantPlacements.length - 1; i >= 0; i--) {
+        const pl = activeScenario.plantPlacements[i]!;
+        const sp = speciesMap.get(pl.speciesId);
+        if (!sp) continue;
+        const r =
+          canopyViewMode === 'year-1'
+            ? Math.max(0.32, sp.yearOneWidthFt / 2)
+            : Math.max(0.45, sp.matureWidthFt / 2);
+        if (distance(pt, pl) <= r) {
+          return { kind: 'placement', id: pl.id };
+        }
+      }
     }
-    setHoveredPlacement({
-      id: placementId,
-      clientX,
-      clientY,
-      containerRect: viewport.containerRef.current?.getBoundingClientRect() ?? null,
-    });
-  };
 
-  const handlePinPointerDown = (photoId: string, e: React.PointerEvent<SVGGElement>) => {
-    if (canvasTool === 'pan' || e.button === 1 || e.shiftKey) return;
-    e.stopPropagation();
-    svgRef.current?.setPointerCapture?.(e.pointerId);
-    setDrag({ type: 'photo-pin', photoId });
-    onSelectSiteItem?.(null);
-    onSelectPhoto?.(photoId);
-  };
-
-  const handleRotatePhotoPointerDown = (photoId: string, e: React.PointerEvent<SVGElement>) => {
-    if (canvasTool === 'pan' || e.button === 1 || e.shiftKey) return;
-    e.stopPropagation();
-    svgRef.current?.setPointerCapture?.(e.pointerId);
-    setDrag({ type: 'photo-rotate', photoId });
-  };
-
-  const handleNudgePhotoHeading = (photoId: string, deltaDeg: number) => {
-    if (!onUpdatePhoto) return;
-    const photo = site.sitePhotos.find((p) => p.id === photoId);
-    if (!photo) return;
-    const nextHeading = Math.round(normalizeDegrees(photo.headingDeg + deltaDeg)) % 360;
-    onUpdatePhoto(photoId, { headingDeg: nextHeading });
-  };
-
-  const handleSelectSiteItem = (item: SelectedSiteItem | null) => {
-    if (item) {
-      onSelectPhoto?.(null);
+    const fixturesVisible = activeTab !== 'site-review' || surveyComparisonMode !== 'original-survey';
+    if (fixturesVisible) {
+      for (let i = site.existingFeatures.length - 1; i >= 0; i--) {
+        const feat = site.existingFeatures[i]!;
+        if (distance(pt, feat.center) <= feat.canopyRadiusFt) {
+          return { kind: 'existing', id: feat.id };
+        }
+      }
+      for (let i = site.obstacles.length - 1; i >= 0; i--) {
+        const obs = site.obstacles[i]!;
+        if (obs.kind !== 'fence' && pointInPolygon(pt, obs.points)) {
+          return { kind: 'obstacle', id: obs.id };
+        }
+      }
     }
-    onSelectSiteItem?.(item);
+
+    for (let i = activeScenario.gardenBeds.length - 1; i >= 0; i--) {
+      const bed = activeScenario.gardenBeds[i]!;
+      if (pointInBed(pt, bed)) {
+        return { kind: 'bed', id: bed.id };
+      }
+    }
+
+    if (renderSlopeZones) {
+      for (let i = site.slopeZones.length - 1; i >= 0; i--) {
+        const zone = site.slopeZones[i]!;
+        if (zone.points.length >= 3 && pointInPolygon(pt, zone.points)) {
+          return { kind: 'slope-zone', id: zone.id };
+        }
+      }
+    }
+
+    return null;
   };
 
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
     if (!Number.isFinite(e.clientX) || !Number.isFinite(e.clientY)) return;
 
-    if (drag?.type === 'pan') {
-      const dx = e.clientX - drag.lastClientX;
-      const dy = e.clientY - drag.lastClientY;
-      setDrag({ type: 'pan', lastClientX: e.clientX, lastClientY: e.clientY });
-      viewport.panByPixels(dx, dy);
+    const activeDrag = dragRef.current;
+    if (activeDrag) {
+      pendingDragClientRef.current = { clientX: e.clientX, clientY: e.clientY };
+      if (dragRafIdRef.current === null) {
+        dragRafIdRef.current = window.requestAnimationFrame(flushPendingDrag);
+      }
+      if (activeDrag.type !== 'pan') {
+        const rawWorld = viewport.clientToWorldPoint(e.clientX, e.clientY);
+        const snapped = snapPoint(rawWorld, snapToGrid, effectiveSnapStepFt);
+        emitCursor(snapped);
+      }
+      return;
     }
 
     const rawWorld = viewport.clientToWorldPoint(e.clientX, e.clientY);
     const snapped = snapPoint(rawWorld, snapToGrid, effectiveSnapStepFt);
-    setHoverWorld(snapped);
-    setRawHoverWorld(drag || isPaintingBrush ? null : rawWorld);
-    onCursorMove(snapped);
+    emitCursor(snapped);
+
+    if (isDrawingPolygon || (activeTab === 'planting' && Boolean(armedSpecies))) {
+      setHoverWorld((prev) =>
+        prev && prev.x === snapped.x && prev.y === snapped.y ? prev : snapped,
+      );
+    } else {
+      setHoverWorld((prev) => (prev === null ? prev : null));
+    }
 
     if (activeTab === 'sun-beds' && canvasTool === 'sun-brush') {
-      setBrushCursorWorld(snapped);
+      setBrushCursorWorld((prev) =>
+        prev && prev.x === snapped.x && prev.y === snapped.y ? prev : snapped,
+      );
       if (isPaintingBrush && onPaintSunBrush) {
         const minStep = Math.max(1, brushRadiusFt * 0.35);
         if (!lastBrushPtRef.current || distance(lastBrushPtRef.current, snapped) >= minStep) {
@@ -418,98 +781,38 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
           onPaintSunBrush(snapped);
         }
       }
-    } else if (brushCursorWorld !== null) {
-      setBrushCursorWorld(null);
+    } else {
+      setBrushCursorWorld((prev) => (prev === null ? prev : null));
     }
 
-    if (drag?.type === 'photo-pin' && onUpdatePhoto) {
-      onUpdatePhoto(drag.photoId, {
-        position: clampToLot(snapped),
-        manualPosition: true,
-        exifClamped: false,
-      });
-    } else if (drag?.type === 'photo-rotate' && onUpdatePhoto) {
-      const photo = site.sitePhotos.find((p) => p.id === drag.photoId);
-      if (photo) {
-        const dx = rawWorld.x - photo.position.x;
-        const dy = rawWorld.y - photo.position.y;
-        if (Math.hypot(dx, dy) > 0.01) {
-          const deg = Math.round(normalizeDegrees((Math.atan2(dx, -dy) * 180) / Math.PI)) % 360;
-          onUpdatePhoto(drag.photoId, { headingDeg: deg });
+    if (!isPaintingBrush) {
+      const nextHovered = findHoveredEntity(rawWorld);
+      setHoveredEntityState((prev) => {
+        if (prev?.kind === nextHovered?.kind && prev?.id === nextHovered?.id) {
+          return prev;
         }
-      }
-    } else if (drag?.type === 'plant-placement' && onMovePlacement) {
-      const plantPt = snapPoint(rawWorld, snapToGrid, fineSnapStepFt);
-      onMovePlacement(drag.placementId, plantPt);
-    } else if (drag?.type === 'calibration-point') {
-      const calPt = snapPoint(rawWorld, snapToGrid, fineSnapStepFt);
-      onMoveCalibrationPoint?.(drag.which, calPt);
-    } else if (drag?.type === 'lot-vertex') {
-      onMoveLotVertex?.(drag.index, snapped);
-    } else if (drag?.type === 'obs-vertex') {
-      const vertexPt = snapPoint(rawWorld, snapToGrid, fineSnapStepFt);
-      onMoveObstacleVertex?.(drag.obstacleId, drag.index, vertexPt);
-    } else if (drag?.type === 'slope-vertex') {
-      const vertexPt = snapPoint(rawWorld, snapToGrid, fineSnapStepFt);
-      onMoveSlopeZoneVertex?.(drag.zoneId, drag.index, vertexPt);
-    } else if (drag?.type === 'existing-feature') {
-      const featPt = snapPoint(rawWorld, snapToGrid, fineSnapStepFt);
-      onMoveExistingFeature?.(drag.featureId, clampToLot(featPt));
-    } else if (drag?.type === 'obs-label' && onUpdateObstacleLabelOffset) {
-      const obs = site.obstacles.find((o) => o.id === drag.obstacleId);
-      if (obs) {
-        const anchor = polygonLabelAnchor(obs.points);
-        const candidate = {
-          x: anchor.x + drag.startOffset.x + (rawWorld.x - drag.startWorld.x),
-          y: anchor.y + drag.startOffset.y + (rawWorld.y - drag.startWorld.y),
-        };
-        const clamped = clampToLot(candidate);
-        onUpdateObstacleLabelOffset(drag.obstacleId, {
-          x: Math.round((clamped.x - anchor.x) * 10) / 10,
-          y: Math.round((clamped.y - anchor.y) * 10) / 10,
-        });
-      }
-    } else if (drag?.type === 'feature-label' && onUpdateExistingFeatureLabelOffset) {
-      const feat = site.existingFeatures.find((f) => f.id === drag.featureId);
-      if (feat) {
-        const anchor = {
-          x: feat.center.x,
-          y: feat.center.y + feat.canopyRadiusFt + 1.65,
-        };
-        const candidate = {
-          x: anchor.x + drag.startOffset.x + (rawWorld.x - drag.startWorld.x),
-          y: anchor.y + drag.startOffset.y + (rawWorld.y - drag.startWorld.y),
-        };
-        const clamped = clampToLot(candidate);
-        onUpdateExistingFeatureLabelOffset(drag.featureId, {
-          x: Math.round((clamped.x - anchor.x) * 10) / 10,
-          y: Math.round((clamped.y - anchor.y) * 10) / 10,
-        });
-      }
-    } else if (drag?.type === 'bed-vertex') {
-      const moved =
-        drag.moved ||
-        Math.hypot(e.clientX - drag.startClientX, e.clientY - drag.startClientY) > 2;
-      if (!drag.moved && moved) {
-        setDrag({ ...drag, moved: true });
-      }
-      const vertexPt = snapPoint(rawWorld, snapToGrid, fineSnapStepFt);
-      onMoveBedVertex(drag.bedId, drag.index, vertexPt);
-    } else if (drag?.type === 'cutout-vertex') {
-      const vertexPt = snapPoint(rawWorld, snapToGrid, fineSnapStepFt);
-      onMoveBedCutoutVertex(drag.bedId, drag.cutoutIndex, drag.vertexIndex, vertexPt);
+        return nextHovered;
+      });
     }
   };
 
   const handlePointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (drag) {
+    const activeDrag = dragRef.current;
+    if (activeDrag) {
+      if (dragRafIdRef.current !== null) {
+        window.cancelAnimationFrame(dragRafIdRef.current);
+        dragRafIdRef.current = null;
+      }
+      flushPendingDrag();
       e.currentTarget.releasePointerCapture?.(e.pointerId);
-      if (drag.type === 'bed-vertex') {
-        onSelectVertex(drag.index);
-        if (!drag.moved) {
-          onToggleBedVertexSmooth(drag.bedId, drag.index);
+      if (activeDrag.type === 'bed-vertex') {
+        onSelectVertex(activeDrag.index);
+        if (!activeDrag.moved) {
+          onToggleBedVertexSmooth(activeDrag.bedId, activeDrag.index);
         }
       }
+      dragRef.current = null;
+      lastDragDispatchKeyRef.current = null;
       setDrag(null);
     }
     if (isPaintingBrush) {
@@ -520,93 +823,114 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
   };
 
   const handlePointerLeave = () => {
-    if (!drag && !isPaintingBrush) {
+    if (!dragRef.current && !isPaintingBrush) {
       setHoverWorld(null);
-      setRawHoverWorld(null);
-      onCursorMove(null);
+      setHoveredEntityState(null);
+      emitCursor(null);
       setBrushCursorWorld(null);
       setHoveredPlacement(null);
     }
   };
 
-  const startVertexDrag = (bedId: string, index: number, e: React.PointerEvent) => {
-    svgRef.current?.setPointerCapture?.(e.pointerId);
-    setDrag({
-      type: 'bed-vertex',
-      bedId,
-      index,
-      startClientX: e.clientX,
-      startClientY: e.clientY,
-      moved: false,
-    });
-  };
+  const startVertexDrag = useCallback(
+    (bedId: string, index: number, e: React.PointerEvent) => {
+      beginDrag(
+        {
+          type: 'bed-vertex',
+          bedId,
+          index,
+          startClientX: e.clientX,
+          startClientY: e.clientY,
+          moved: false,
+        },
+        e.pointerId,
+      );
+    },
+    [beginDrag],
+  );
 
-  const startCutoutDrag = (
-    bedId: string,
-    cutoutIndex: number,
-    vertexIndex: number,
-    e: React.PointerEvent,
-  ) => {
-    svgRef.current?.setPointerCapture?.(e.pointerId);
-    setDrag({ type: 'cutout-vertex', bedId, cutoutIndex, vertexIndex });
-  };
+  const startCutoutDrag = useCallback(
+    (bedId: string, cutoutIndex: number, vertexIndex: number, e: React.PointerEvent) => {
+      beginDrag({ type: 'cutout-vertex', bedId, cutoutIndex, vertexIndex }, e.pointerId);
+    },
+    [beginDrag],
+  );
 
-  const startObstacleVertexDrag = (obstacleId: string, index: number, e: React.PointerEvent) => {
-    svgRef.current?.setPointerCapture?.(e.pointerId);
-    setDrag({ type: 'obs-vertex', obstacleId, index });
-  };
+  const startObstacleVertexDrag = useCallback(
+    (obstacleId: string, index: number, e: React.PointerEvent) => {
+      beginDrag({ type: 'obs-vertex', obstacleId, index }, e.pointerId);
+    },
+    [beginDrag],
+  );
 
-  const startSlopeZoneVertexDrag = (zoneId: string, index: number, e: React.PointerEvent) => {
-    svgRef.current?.setPointerCapture?.(e.pointerId);
-    setDrag({ type: 'slope-vertex', zoneId, index });
-  };
+  const startSlopeZoneVertexDrag = useCallback(
+    (zoneId: string, index: number, e: React.PointerEvent) => {
+      beginDrag({ type: 'slope-vertex', zoneId, index }, e.pointerId);
+    },
+    [beginDrag],
+  );
 
-  const startExistingFeatureDrag = (featureId: string, e: React.PointerEvent) => {
-    svgRef.current?.setPointerCapture?.(e.pointerId);
-    setDrag({ type: 'existing-feature', featureId });
-  };
+  const startExistingFeatureDrag = useCallback(
+    (featureId: string, e: React.PointerEvent) => {
+      beginDrag({ type: 'existing-feature', featureId }, e.pointerId);
+    },
+    [beginDrag],
+  );
 
-  const startObstacleLabelDrag = (obstacleId: string, e: React.PointerEvent<SVGElement>) => {
-    if (canvasTool === 'pan' || e.button === 1 || e.shiftKey) return;
-    const obs = site.obstacles.find((o) => o.id === obstacleId);
-    if (!obs) return;
-    e.stopPropagation();
-    svgRef.current?.setPointerCapture?.(e.pointerId);
-    setDrag({
-      type: 'obs-label',
-      obstacleId,
-      startWorld: viewport.clientToWorldPoint(e.clientX, e.clientY),
-      startOffset: obs.labelOffset ?? { x: 0, y: 0 },
-    });
-  };
+  const startObstacleLabelDrag = useCallback(
+    (obstacleId: string, e: React.PointerEvent<SVGElement>) => {
+      if (canvasTool === 'pan' || e.button === 1 || e.shiftKey) return;
+      const obs = site.obstacles.find((o) => o.id === obstacleId);
+      if (!obs) return;
+      e.stopPropagation();
+      viewport.refreshRect();
+      beginDrag(
+        {
+          type: 'obs-label',
+          obstacleId,
+          startWorld: viewport.clientToWorldPoint(e.clientX, e.clientY),
+          startOffset: obs.labelOffset ?? { x: 0, y: 0 },
+        },
+        e.pointerId,
+      );
+    },
+    [beginDrag, canvasTool, site.obstacles, viewport],
+  );
 
-  const startExistingFeatureLabelDrag = (
-    featureId: string,
-    e: React.PointerEvent<SVGElement>,
-  ) => {
-    if (canvasTool === 'pan' || e.button === 1 || e.shiftKey) return;
-    const feat = site.existingFeatures.find((f) => f.id === featureId);
-    if (!feat) return;
-    e.stopPropagation();
-    svgRef.current?.setPointerCapture?.(e.pointerId);
-    setDrag({
-      type: 'feature-label',
-      featureId,
-      startWorld: viewport.clientToWorldPoint(e.clientX, e.clientY),
-      startOffset: feat.labelOffset ?? { x: 0, y: 0 },
-    });
-  };
+  const startExistingFeatureLabelDrag = useCallback(
+    (featureId: string, e: React.PointerEvent<SVGElement>) => {
+      if (canvasTool === 'pan' || e.button === 1 || e.shiftKey) return;
+      const feat = site.existingFeatures.find((f) => f.id === featureId);
+      if (!feat) return;
+      e.stopPropagation();
+      viewport.refreshRect();
+      beginDrag(
+        {
+          type: 'feature-label',
+          featureId,
+          startWorld: viewport.clientToWorldPoint(e.clientX, e.clientY),
+          startOffset: feat.labelOffset ?? { x: 0, y: 0 },
+        },
+        e.pointerId,
+      );
+    },
+    [beginDrag, canvasTool, site.existingFeatures, viewport],
+  );
 
-  const startLotVertexDrag = (index: number, e: React.PointerEvent) => {
-    svgRef.current?.setPointerCapture?.(e.pointerId);
-    setDrag({ type: 'lot-vertex', index });
-  };
+  const startLotVertexDrag = useCallback(
+    (index: number, e: React.PointerEvent) => {
+      beginDrag({ type: 'lot-vertex', index }, e.pointerId);
+    },
+    [beginDrag],
+  );
 
-  const startCalibrationDrag = (which: 'p1' | 'p2', e: React.PointerEvent) => {
-    e.stopPropagation();
-    svgRef.current?.setPointerCapture?.(e.pointerId);
-    setDrag({ type: 'calibration-point', which });
-  };
+  const startCalibrationDrag = useCallback(
+    (which: 'p1' | 'p2', e: React.PointerEvent) => {
+      e.stopPropagation();
+      beginDrag({ type: 'calibration-point', which }, e.pointerId);
+    },
+    [beginDrag],
+  );
 
   const selectedBed =
     activeScenario.gardenBeds.find((b) => b.id === selectedBedId) ?? null;
@@ -617,8 +941,7 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
       : null;
 
   const isPanning = drag?.type === 'pan';
-  const containerWidthPx =
-    viewport.containerRef.current?.getBoundingClientRect().width || 1000;
+  const containerWidthPx = viewport.containerSize.width || 1000;
   const worldUnitsPerPixel = viewport.viewBox.width / Math.max(1, containerWidthPx);
 
   const svgClasses = [
@@ -637,81 +960,98 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
     showSurveyUnderlay &&
     surveyComparisonMode === 'overlay' &&
     Boolean(site.propertySurvey?.visible && surveyAssetUrl);
-  const renderSlopeZones =
-    showSlopeZones && (activeTab !== 'site-review' || surveyComparisonMode !== 'original-survey');
 
-  const hoveredEntity = useMemo(() => {
-    if (drag || isPaintingBrush) return null;
-    if (activeTab === 'planting' && hoveredPlacement?.id) {
-      return { kind: 'placement' as const, id: hoveredPlacement.id };
+  const hoveredEntity: HoveredEntity =
+    !drag && !isPaintingBrush
+      ? activeTab === 'planting' && hoveredPlacement?.id
+        ? { kind: 'placement', id: hoveredPlacement.id }
+        : hoveredEntityState
+      : null;
+
+  const effectivePropertySurvey = useMemo(
+    () =>
+      activeTab === 'site-review' &&
+      surveyComparisonMode === 'original-survey' &&
+      site.propertySurvey
+        ? {
+            ...site.propertySurvey,
+            visible: true,
+            opacity: Math.max(0.88, site.propertySurvey.opacity),
+          }
+        : site.propertySurvey,
+    [activeTab, site.propertySurvey, surveyComparisonMode],
+  );
+
+  const draggingLabel = useMemo(
+    () =>
+      drag?.type === 'obs-label'
+        ? ({ kind: 'obstacle', id: drag.obstacleId } as const)
+        : drag?.type === 'feature-label'
+          ? ({ kind: 'existing', id: drag.featureId } as const)
+          : null,
+    [drag],
+  );
+
+  const fixtureDraggingHandle = useMemo<FixtureDraggingHandle>(() => {
+    if (drag?.type === 'lot-vertex') {
+      return { kind: 'lot', index: drag.index };
     }
-    if (!rawHoverWorld) return null;
-    const pt = rawHoverWorld;
-
-    if (activeTab !== 'site-review') {
-      for (let i = activeScenario.plantPlacements.length - 1; i >= 0; i--) {
-        const pl = activeScenario.plantPlacements[i]!;
-        const sp = speciesMap.get(pl.speciesId);
-        if (!sp) continue;
-        const r =
-          canopyViewMode === 'year-1'
-            ? Math.max(0.32, sp.yearOneWidthFt / 2)
-            : Math.max(0.45, sp.matureWidthFt / 2);
-        if (distance(pt, pl) <= r) {
-          return { kind: 'placement' as const, id: pl.id };
-        }
-      }
+    if (drag?.type === 'obs-vertex') {
+      return { kind: 'obstacle', obstacleId: drag.obstacleId, index: drag.index };
     }
-
-    const fixturesVisible = activeTab !== 'site-review' || surveyComparisonMode !== 'original-survey';
-    if (fixturesVisible) {
-      for (let i = site.existingFeatures.length - 1; i >= 0; i--) {
-        const feat = site.existingFeatures[i]!;
-        if (distance(pt, feat.center) <= feat.canopyRadiusFt) {
-          return { kind: 'existing' as const, id: feat.id };
-        }
-      }
-      for (let i = site.obstacles.length - 1; i >= 0; i--) {
-        const obs = site.obstacles[i]!;
-        if (obs.kind !== 'fence' && pointInPolygon(pt, obs.points)) {
-          return { kind: 'obstacle' as const, id: obs.id };
-        }
-      }
-    }
-
-    for (let i = activeScenario.gardenBeds.length - 1; i >= 0; i--) {
-      const bed = activeScenario.gardenBeds[i]!;
-      if (pointInBed(pt, bed)) {
-        return { kind: 'bed' as const, id: bed.id };
-      }
-    }
-
-    if (renderSlopeZones) {
-      for (let i = site.slopeZones.length - 1; i >= 0; i--) {
-        const zone = site.slopeZones[i]!;
-        if (zone.points.length >= 3 && pointInPolygon(pt, zone.points)) {
-          return { kind: 'slope-zone' as const, id: zone.id };
-        }
-      }
-    }
-
     return null;
-  }, [
-    activeScenario.gardenBeds,
-    activeScenario.plantPlacements,
-    activeTab,
-    canopyViewMode,
-    drag,
-    hoveredPlacement?.id,
-    isPaintingBrush,
-    rawHoverWorld,
-    renderSlopeZones,
-    site.existingFeatures,
-    site.obstacles,
-    site.slopeZones,
-    speciesMap,
-    surveyComparisonMode,
-  ]);
+  }, [drag]);
+
+  const bedDraggingHandle = useMemo<BedDraggingHandle>(() => {
+    if (drag?.type === 'bed-vertex' && selectedBed && drag.bedId === selectedBed.id) {
+      return { kind: 'bed-vertex', index: drag.index };
+    }
+    if (drag?.type === 'cutout-vertex' && selectedBed && drag.bedId === selectedBed.id) {
+      return {
+        kind: 'cutout-vertex',
+        cutoutIndex: drag.cutoutIndex,
+        vertexIndex: drag.vertexIndex,
+      };
+    }
+    return null;
+  }, [drag, selectedBed]);
+
+  const slopeDraggingVertexIndex =
+    drag?.type === 'slope-vertex' && selectedSlopeZone && drag.zoneId === selectedSlopeZone.id
+      ? drag.index
+      : null;
+
+  const handleSelectSlopeZone = useCallback(
+    (id: string) => handleSelectSiteItem({ kind: 'slope-zone', id }),
+    [handleSelectSiteItem],
+  );
+
+  const handleSelectBedInLayer = useCallback(
+    (id: string) => {
+      onSelectBed(id);
+      onSelectVertex(null);
+    },
+    [onSelectBed, onSelectVertex],
+  );
+
+  const handleSelectPhotoInLayer = useCallback(
+    (photoId: string) => {
+      onSelectSiteItem?.(null);
+      onSelectPhoto?.(photoId);
+    },
+    [onSelectPhoto, onSelectSiteItem],
+  );
+
+  const handleDeleteBedVertexInLayer = useCallback(
+    (bedId: string, index: number) => {
+      onDeleteBedVertex(bedId, index);
+      onSelectVertex(null);
+    },
+    [onDeleteBedVertex, onSelectVertex],
+  );
+
+  const handleZoomIn = useCallback(() => viewport.zoomByFactor(1.2), [viewport]);
+  const handleZoomOut = useCallback(() => viewport.zoomByFactor(1 / 1.2), [viewport]);
 
   return (
     <div className="canvas-shell" ref={viewport.containerRef}>
@@ -737,17 +1077,7 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
           lotHeightFt={site.lotHeightFt}
           viewBox={viewport.viewBox}
           units={units}
-          propertySurvey={
-            activeTab === 'site-review' &&
-            surveyComparisonMode === 'original-survey' &&
-            site.propertySurvey
-              ? {
-                  ...site.propertySurvey,
-                  visible: true,
-                  opacity: Math.max(0.88, site.propertySurvey.opacity),
-                }
-              : site.propertySurvey
-          }
+          propertySurvey={effectivePropertySurvey}
           surveyAssetUrl={surveyAssetUrl}
           surveyComparisonMode={surveyComparisonMode}
           showSurveyUnderlay={showSurveyUnderlay}
@@ -769,7 +1099,7 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
             interactive={siteFixturesInteractive}
             selectedSlopeZoneId={selectedSlopeZone?.id ?? null}
             translucentOverlay={isSurveyOverlayVisible}
-            onSelectSlopeZone={(id) => handleSelectSiteItem({ kind: 'slope-zone', id })}
+            onSelectSlopeZone={handleSelectSlopeZone}
           />
         )}
 
@@ -781,10 +1111,7 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
           units={units}
           showAreaLabels={showAreaLabels}
           hoveredBedId={hoveredEntity?.kind === 'bed' ? hoveredEntity.id : null}
-          onSelectBed={(id) => {
-            onSelectBed(id);
-            onSelectVertex(null);
-          }}
+          onSelectBed={handleSelectBedInLayer}
         />
 
         {renderSlopeZones && (
@@ -810,13 +1137,8 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
             showPlantLabels={showPlantLabels}
             hoveredObstacleId={hoveredEntity?.kind === 'obstacle' ? hoveredEntity.id : null}
             hoveredFeatureId={hoveredEntity?.kind === 'existing' ? hoveredEntity.id : null}
-            draggingLabel={
-              drag?.type === 'obs-label'
-                ? { kind: 'obstacle', id: drag.obstacleId }
-                : drag?.type === 'feature-label'
-                  ? { kind: 'existing', id: drag.featureId }
-                  : null
-            }
+            draggingLabel={draggingLabel}
+            draggingHandle={fixtureDraggingHandle}
             translucentOverlay={isSurveyOverlayVisible}
             onSelectSiteItem={handleSelectSiteItem}
             onStartObstacleVertexDrag={startObstacleVertexDrag}
@@ -854,10 +1176,7 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
             selectedPhotoId={selectedPhotoId}
             rotatingPhotoId={drag?.type === 'photo-rotate' ? drag.photoId : null}
             worldUnitsPerPixel={worldUnitsPerPixel}
-            onSelectPhoto={(photoId) => {
-              onSelectSiteItem?.(null);
-              onSelectPhoto?.(photoId);
-            }}
+            onSelectPhoto={handleSelectPhotoInLayer}
             onPinPointerDown={handlePinPointerDown}
             onRotatePointerDown={handleRotatePhotoPointerDown}
             onNudgeHeading={handleNudgePhotoHeading}
@@ -871,12 +1190,10 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
           draftPoints={draftPoints}
           hoverWorld={hoverWorld}
           activeVertexIndex={activeVertexIndex}
+          draggingHandle={bedDraggingHandle}
           onStartVertexDrag={startVertexDrag}
           onInsertBedVertex={onInsertBedVertex}
-          onDeleteBedVertex={(bedId, index) => {
-            onDeleteBedVertex(bedId, index);
-            onSelectVertex(null);
-          }}
+          onDeleteBedVertex={handleDeleteBedVertexInLayer}
           onStartCutoutDrag={startCutoutDrag}
           onDeleteBedCutout={onDeleteBedCutout}
         />
@@ -885,6 +1202,7 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
           <SlopeZoneHandlesLayer
             selectedZone={selectedSlopeZone}
             interactive={siteFixturesInteractive}
+            draggingVertexIndex={slopeDraggingVertexIndex}
             onStartVertexDrag={startSlopeZoneVertexDrag}
             onInsertVertex={onInsertSlopeZoneVertex}
             onDeleteVertex={onDeleteSlopeZoneVertex}
@@ -918,17 +1236,25 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
                   stroke="none"
                 />
               )}
-              {draftPoints.map((pt, idx) => (
-                <circle
-                  key={`draft-obs-${idx}`}
-                  cx={pt.x}
-                  cy={pt.y}
-                  r={idx === 0 ? 1.1 : 0.85}
-                  fill={idx === 0 ? 'var(--accent)' : '#F7F5EE'}
-                  stroke={idx === 0 ? '#FFFFFF' : 'var(--accent)'}
-                  strokeWidth={0.28}
-                />
-              ))}
+              {draftPoints.map((pt, idx) => {
+                const r = idx === 0 ? 1.1 : 0.85;
+                return (
+                  <React.Fragment key={`draft-obs-${idx}`}>
+                    {idx === 0 && <HandleCircleHalo cx={pt.x} cy={pt.y} r={r} />}
+                    <circle
+                      cx={pt.x}
+                      cy={pt.y}
+                      r={r}
+                      fill={idx === 0 ? 'var(--accent)' : '#F7F5EE'}
+                      fillOpacity={HANDLE_FILL_OPACITY}
+                      stroke="var(--accent)"
+                      strokeOpacity={HANDLE_STROKE_OPACITY}
+                      strokeWidth={0.28}
+                    />
+                    <HandleCenterDot cx={pt.x} cy={pt.y} color="var(--accent)" r={0.18} />
+                  </React.Fragment>
+                );
+              })}
             </g>
           )}
 
@@ -972,23 +1298,32 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
 
             {(['p1', 'p2'] as const).map((which) => {
               const pt = site.calibration[which];
+              const isDraggingPoint =
+                drag?.type === 'calibration-point' && drag.which === which;
               return (
-                <circle
-                  key={`cal-${which}`}
-                  cx={pt.x}
-                  cy={pt.y}
-                  r={1.35}
-                  fill="#B85D3B"
-                  stroke="#FFFFFF"
-                  strokeWidth={0.35}
-                  style={{ cursor: 'grab' }}
-                  role="button"
-                  tabIndex={0}
-                  aria-label={
-                    which === 'p1' ? 'Scale ruler start point' : 'Scale ruler end point'
-                  }
-                  onPointerDown={(e) => startCalibrationDrag(which, e)}
-                />
+                <React.Fragment key={`cal-${which}`}>
+                  <HandleCircleHalo cx={pt.x} cy={pt.y} r={1.35} isDragging={isDraggingPoint} />
+                  <circle
+                    cx={pt.x}
+                    cy={pt.y}
+                    r={1.35}
+                    fill="#B85D3B"
+                    fillOpacity={getHandleFillOpacity(isDraggingPoint)}
+                    stroke="#B85D3B"
+                    strokeOpacity={getHandleStrokeOpacity(isDraggingPoint)}
+                    strokeWidth={0.35}
+                    pointerEvents="all"
+                    data-dragging={isDraggingPoint ? 'true' : undefined}
+                    style={{ cursor: 'grab' }}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={
+                      which === 'p1' ? 'Scale ruler start point' : 'Scale ruler end point'
+                    }
+                    onPointerDown={(e) => startCalibrationDrag(which, e)}
+                  />
+                  <HandleCenterDot cx={pt.x} cy={pt.y} color="#B85D3B" isDragging={isDraggingPoint} />
+                </React.Fragment>
               );
             })}
           </g>
@@ -1030,8 +1365,8 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
 
       <ZoomHud
         zoom={viewport.zoom}
-        onZoomIn={() => viewport.zoomByFactor(1.2)}
-        onZoomOut={() => viewport.zoomByFactor(1 / 1.2)}
+        onZoomIn={handleZoomIn}
+        onZoomOut={handleZoomOut}
         onFitToView={viewport.fitToView}
       />
 
@@ -1054,4 +1389,4 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = ({
         })()}
     </div>
   );
-};
+});
