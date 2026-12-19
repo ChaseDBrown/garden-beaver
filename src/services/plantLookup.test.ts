@@ -21,7 +21,7 @@ describe('plantLookup', () => {
     expect(result.warning).toMatch(/offline/i);
   });
 
-  it('produces sensible deterministic offline-heuristic specs with warning for novel species when unconfigured', async () => {
+  it('produces sensible deterministic offline-heuristic specs with warning for novel species when unconfigured (names that cannot collide with catalog growth)', async () => {
     const fern = await lookupPlantSpeciesSpecs('Maidenhair Fern', { provider: 'offline' });
     expect(fern.source).toBe('offline-heuristic');
     expect(fern.draft.stratum).toBe('Perennial');
@@ -29,7 +29,7 @@ describe('plantLookup', () => {
     expect(fern.draft.code).toMatch(/^[A-Z]{3}$/);
     expect(fern.warning).toMatch(/offline/i);
 
-    const tree = await lookupPlantSpeciesSpecs('Post Oak');
+    const tree = await lookupPlantSpeciesSpecs('Zzyzx Oak');
     expect(tree.source).toBe('offline-heuristic');
     expect(tree.draft.stratum).toBe('Tree');
     expect(tree.draft.matureWidthFt).toBeGreaterThanOrEqual(15);
