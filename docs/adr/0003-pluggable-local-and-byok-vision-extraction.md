@@ -7,3 +7,7 @@ First-pass extraction of geometry, scale, compass North, location, obstacle heig
 - **Hosted SaaS extraction backend**: Simplifies key handling, but violates the local-first single-user deployment model and adds cloud infrastructure costs.
 - **Cloud-only BYOK**: Locks out privacy-conscious or zero-API-cost local VLM workflows.
 - **Manual tracing only**: Avoids AI complexity, but forces tedious cleanup of dense, cluttered property surveys.
+
+## Consequences
+
+- The companion proxy is a Vite dev/preview middleware. Static hosts (e.g. GitHub Pages) have no `/api/vision/*` routes, so extraction and plant lookup are unavailable on hosted builds.
