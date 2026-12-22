@@ -43,17 +43,57 @@ export function strataCanCollide(a: VerticalStratum, b: VerticalStratum): boolea
   return false;
 }
 
-/** Computes minimum center-to-center distance (ft) for two mature radii under a Spacing Mode. */
-export function requiredCenterDistance(rA: number, rB: number, mode: SpacingMode): number {
+export interface ClearanceThresholds {
+  minimalFt: number;
+  idealFt: number;
+}
+
+/** Computes Minimal and Ideal center-to-center distances (ft) for two mature radii under a Spacing Mode. */
+export function requiredClearanceDistances(
+  rA: number,
+  rB: number,
+  mode: SpacingMode,
+): ClearanceThresholds {
   const touch = rA + rB;
   switch (mode) {
     case 'Strict':
-      return touch + Math.max(0.4, touch * 0.12);
+      return {
+        minimalFt: touch,
+        idealFt: touch + Math.max(0.4, touch * 0.12),
+      };
     case 'Natural Touch':
-      return touch * 0.96;
+      return {
+        minimalFt: touch * 0.85,
+        idealFt: touch * 0.96,
+      };
     case 'Massing Drift':
-      return touch * 0.78;
+      return {
+        minimalFt: touch * 0.65,
+        idealFt: touch * 0.78,
+      };
   }
+}
+
+/** Computes Ideal center-to-center distance (ft) for two mature radii under a Spacing Mode. */
+export function requiredCenterDistance(rA: number, rB: number, mode: SpacingMode): number {
+  return requiredClearanceDistances(rA, rB, mode).idealFt;
+}
+
+/** Resolves effective Minimal and Ideal thresholds (ft) for a pair, applying stricter-wins custom overrides. */
+export function effectivePairClearance(
+  rA: number,
+  rB: number,
+  mode: SpacingMode,
+  minClearanceAFt?: number,
+  minClearanceBFt?: number,
+): ClearanceThresholds {
+  const modeThresholds = requiredClearanceDistances(rA, rB, mode);
+  const touch = rA + rB;
+  const minA = minClearanceAFt !== undefined ? touch + minClearanceAFt : modeThresholds.minimalFt;
+  const minB = minClearanceBFt !== undefined ? touch + minClearanceBFt : modeThresholds.minimalFt;
+  const minimalFt = Math.max(minA, minB);
+  const idealFt = Math.max(modeThresholds.idealFt, minimalFt);
+  return { minimalFt, idealFt };
 }
 
 /** Returns the first GardenBed containing a point (excluding cutouts), if any. */
@@ -184,16 +224,31 @@ function evaluateSinglePlacement(
     const otherBed = bedById.get(other.bedId);
     const otherMode = other.spacingMode ?? otherBed?.defaultSpacingMode ?? 'Natural Touch';
     const pairMode = stricterSpacingMode(effectiveSpacingMode, otherMode);
-    const minRequired = requiredCenterDistance(radius, otherSpecies.matureWidthFt / 2, pairMode);
+    const { minimalFt, idealFt } = effectivePairClearance(
+      radius,
+      otherSpecies.matureWidthFt / 2,
+      pairMode,
+      pl.minClearanceFt,
+      other.minClearanceFt,
+    );
 
-    if (dist < minRequired - 0.08) {
+    if (dist < minimalFt - 0.08) {
       violations.push({
         id: `${pl.id}-space-${other.id}`,
         placementId: pl.id,
         relatedPlacementId: other.id,
         kind: 'spacing',
         severity: 'warning',
-        message: `Crowds ${otherSpecies.commonName} (${dist.toFixed(1)} ft apart; ${pairMode} needs ${minRequired.toFixed(1)} ft).`,
+        message: `Crowds ${otherSpecies.commonName} (${dist.toFixed(1)} ft apart; ${pairMode} minimal is ${minimalFt.toFixed(1)} ft).`,
+      });
+    } else if (dist < idealFt - 0.08) {
+      violations.push({
+        id: `${pl.id}-space-${other.id}`,
+        placementId: pl.id,
+        relatedPlacementId: other.id,
+        kind: 'spacing',
+        severity: 'info',
+        message: `Below ideal clearance to ${otherSpecies.commonName} (${dist.toFixed(1)} ft apart; ${pairMode} minimal ${minimalFt.toFixed(1)} ft, ideal ${idealFt.toFixed(1)} ft).`,
       });
     }
   }
@@ -214,14 +269,31 @@ function evaluateSinglePlacement(
     }
 
     if (strataCanCollide(species.stratum, feat.stratum)) {
-      const minRequired = requiredCenterDistance(radius, feat.canopyRadiusFt, effectiveSpacingMode);
-      if (d < minRequired - 0.08) {
+      const modeThresholds = requiredClearanceDistances(
+        radius,
+        feat.canopyRadiusFt,
+        effectiveSpacingMode,
+      );
+      const touch = radius + feat.canopyRadiusFt;
+      const minimalFt =
+        pl.minClearanceFt !== undefined ? touch + pl.minClearanceFt : modeThresholds.minimalFt;
+      const idealFt = Math.max(modeThresholds.idealFt, minimalFt);
+
+      if (d < minimalFt - 0.08) {
         violations.push({
           id: `${pl.id}-existing-${feat.id}`,
           placementId: pl.id,
           kind: 'spacing',
           severity: 'warning',
-          message: `Crowds ${feat.name} (Fixed existing · ${d.toFixed(1)} ft apart; needs ${minRequired.toFixed(1)} ft, or mark Remove).`,
+          message: `Crowds ${feat.name} (Fixed existing · ${d.toFixed(1)} ft apart; minimal ${minimalFt.toFixed(1)} ft, or mark Remove).`,
+        });
+      } else if (d < idealFt - 0.08) {
+        violations.push({
+          id: `${pl.id}-existing-${feat.id}`,
+          placementId: pl.id,
+          kind: 'spacing',
+          severity: 'info',
+          message: `Below ideal clearance to ${feat.name} (Fixed existing · ${d.toFixed(1)} ft apart; minimal ${minimalFt.toFixed(1)} ft, ideal ${idealFt.toFixed(1)} ft).`,
         });
       }
     }

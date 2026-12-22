@@ -7,9 +7,11 @@ import type {
   SunMapGrid,
 } from '../types/domain';
 import {
+  effectivePairClearance,
   evaluateScenarioPlacements,
   mapSlopeDrainageToMoisture,
   requiredCenterDistance,
+  requiredClearanceDistances,
   strataCanCollide,
 } from './placementEngine';
 
@@ -619,5 +621,197 @@ describe('placementEngine', () => {
     expect(diagnostics['p-outside-avg']!.violations.some((v) => v.kind === 'moisture')).toBe(false);
     expect(diagnostics['p-outside-wet']!.violations.some((v) => v.kind === 'out-of-bed')).toBe(true);
     expect(diagnostics['p-outside-wet']!.violations.some((v) => v.kind === 'moisture')).toBe(true);
+  });
+
+  it('computes Minimal and Ideal clearance thresholds per Spacing Mode and emits info between them', () => {
+    // Two test-perennials: matureWidthFt = 2 -> rA = 1, rB = 1, touch = 2
+    expect(requiredClearanceDistances(1, 1, 'Strict')).toEqual({
+      minimalFt: 2,
+      idealFt: 2.4,
+    });
+    expect(requiredClearanceDistances(1, 1, 'Natural Touch')).toEqual({
+      minimalFt: 1.7,
+      idealFt: 1.92,
+    });
+    expect(requiredClearanceDistances(1, 1, 'Massing Drift')).toEqual({
+      minimalFt: 1.3,
+      idealFt: 1.56,
+    });
+
+    const sunGrid = makeUniformSunGrid(60, 60, 7);
+    const scenario = makeScenario({
+      gardenBeds: [
+        {
+          id: 'bed-strict',
+          name: 'Strict Bed',
+          vertices: [
+            { x: 6, y: 18, smooth: false },
+            { x: 50, y: 18, smooth: false },
+            { x: 50, y: 36, smooth: false },
+            { x: 6, y: 36, smooth: false },
+          ],
+          cutouts: [],
+          mulchType: 'Bark',
+          mulchDepthInches: 3,
+          defaultSpacingMode: 'Strict',
+        },
+      ],
+      plantPlacements: [
+        // Pair 1: 2.1 ft apart (between Strict minimal 2.0 and ideal 2.4) -> info only
+        { id: 'info-a', bedId: 'bed-strict', speciesId: 'test-perennial', x: 12, y: 24 },
+        { id: 'info-b', bedId: 'bed-strict', speciesId: 'test-perennial', x: 14.1, y: 24 },
+        // Pair 2: 1.8 ft apart (below Strict minimal 2.0) -> warning
+        { id: 'warn-a', bedId: 'bed-strict', speciesId: 'test-perennial', x: 25, y: 24 },
+        { id: 'warn-b', bedId: 'bed-strict', speciesId: 'test-perennial', x: 26.8, y: 24 },
+        // Pair 3: 2.5 ft apart (above Strict ideal 2.4) -> clear
+        { id: 'ok-a', bedId: 'bed-strict', speciesId: 'test-perennial', x: 38, y: 24 },
+        { id: 'ok-b', bedId: 'bed-strict', speciesId: 'test-perennial', x: 40.5, y: 24 },
+      ],
+    });
+
+    const diagnostics = evaluateScenarioPlacements(
+      BASE_SITE,
+      scenario,
+      TEST_CATALOG,
+      sunGrid,
+      DEFAULT_CLEARANCE,
+    );
+
+    const infoSpacing = diagnostics['info-a']!.violations.filter((v) => v.kind === 'spacing');
+    expect(infoSpacing).toHaveLength(1);
+    expect(infoSpacing[0]!.severity).toBe('info');
+
+    const warnSpacing = diagnostics['warn-a']!.violations.filter((v) => v.kind === 'spacing');
+    expect(warnSpacing).toHaveLength(1);
+    expect(warnSpacing[0]!.severity).toBe('warning');
+
+    expect(diagnostics['ok-a']!.violations.filter((v) => v.kind === 'spacing')).toHaveLength(0);
+  });
+
+  it('applies per-placement minClearanceFt overrides with stricter-wins pair resolution and ideal clamping', () => {
+    // Custom +1.5 ft gap on one plant in Natural Touch (touch=2): minimal = 3.5, ideal clamped to 3.5
+    expect(effectivePairClearance(1, 1, 'Natural Touch', 1.5, undefined)).toEqual({
+      minimalFt: 3.5,
+      idealFt: 3.5,
+    });
+    // Tightening both plants in Strict to -0.5 ft overlap: minimal = 1.5, ideal stays 2.4
+    expect(effectivePairClearance(1, 1, 'Strict', -0.5, -0.5)).toEqual({
+      minimalFt: 1.5,
+      idealFt: 2.4,
+    });
+
+    const sunGrid = makeUniformSunGrid(60, 60, 7);
+    const scenario = makeScenario({
+      gardenBeds: [
+        {
+          id: 'bed-nt',
+          name: 'Natural Bed',
+          vertices: [
+            { x: 6, y: 18, smooth: false },
+            { x: 50, y: 18, smooth: false },
+            { x: 50, y: 36, smooth: false },
+            { x: 6, y: 36, smooth: false },
+          ],
+          cutouts: [],
+          mulchType: 'Bark',
+          mulchDepthInches: 3,
+          defaultSpacingMode: 'Natural Touch',
+        },
+      ],
+      plantPlacements: [
+        // 3.0 ft apart: normally clear in Natural Touch, but p1 has minClearanceFt: 1.5 -> warning (needs 3.5)
+        {
+          id: 'custom-a',
+          bedId: 'bed-nt',
+          speciesId: 'test-perennial',
+          x: 15,
+          y: 25,
+          minClearanceFt: 1.5,
+        },
+        { id: 'custom-b', bedId: 'bed-nt', speciesId: 'test-perennial', x: 18, y: 25 },
+        // 3.6 ft apart with minClearanceFt: 1.5 -> clear (ideal clamped to 3.5, no false info)
+        {
+          id: 'custom-ok-a',
+          bedId: 'bed-nt',
+          speciesId: 'test-perennial',
+          x: 30,
+          y: 25,
+          minClearanceFt: 1.5,
+        },
+        { id: 'custom-ok-b', bedId: 'bed-nt', speciesId: 'test-perennial', x: 33.6, y: 25 },
+      ],
+    });
+
+    const diagnostics = evaluateScenarioPlacements(
+      BASE_SITE,
+      scenario,
+      TEST_CATALOG,
+      sunGrid,
+      DEFAULT_CLEARANCE,
+    );
+
+    const warnCustom = diagnostics['custom-a']!.violations.filter((v) => v.kind === 'spacing');
+    expect(warnCustom).toHaveLength(1);
+    expect(warnCustom[0]!.severity).toBe('warning');
+
+    expect(
+      diagnostics['custom-ok-a']!.violations.filter((v) => v.kind === 'spacing'),
+    ).toHaveLength(0);
+  });
+
+  it('applies minimal/ideal two-tier checks and minClearanceFt against kept Existing Features', () => {
+    const sunGrid = makeUniformSunGrid(60, 60, 7);
+    const siteWithShrub: SiteBase = {
+      ...BASE_SITE,
+      existingFeatures: [
+        {
+          id: 'ex-shrub',
+          name: 'Existing Viburnum',
+          kind: 'shrub',
+          stratum: 'Shrub',
+          center: { x: 20, y: 25 },
+          canopyRadiusFt: 2,
+          trunkRadiusFt: 0.4,
+          heightFt: 5,
+          transmission: 'Full Shade',
+          notes: '',
+        },
+      ],
+    };
+
+    // test-perennial radius = 1, existing shrub canopyRadius = 2 -> touch = 3
+    // Strict minimal = 3.0, ideal = 3.4 -> 3.2 ft away emits info
+    const scenario = makeScenario({
+      gardenBeds: [
+        {
+          id: 'bed-ex',
+          name: 'Border',
+          vertices: [
+            { x: 6, y: 18, smooth: false },
+            { x: 40, y: 18, smooth: false },
+            { x: 40, y: 36, smooth: false },
+            { x: 6, y: 36, smooth: false },
+          ],
+          cutouts: [],
+          mulchType: 'Bark',
+          mulchDepthInches: 3,
+          defaultSpacingMode: 'Strict',
+        },
+      ],
+      plantPlacements: [
+        { id: 'near-ex', bedId: 'bed-ex', speciesId: 'test-perennial', x: 23.2, y: 25 },
+      ],
+    });
+
+    const diagInfo = evaluateScenarioPlacements(
+      siteWithShrub,
+      scenario,
+      TEST_CATALOG,
+      sunGrid,
+      DEFAULT_CLEARANCE,
+    );
+    const exViolations = diagInfo['near-ex']!.violations.filter((v) => v.kind === 'spacing');
+    expect(exViolations).toHaveLength(1);
+    expect(exViolations[0]!.severity).toBe('info');
   });
 });
