@@ -6,6 +6,7 @@ import { ContextChip } from './components/layout/ContextChip';
 import { LeftRail } from './components/layout/LeftRail';
 import { StatusFooter } from './components/layout/StatusFooter';
 import { CustomPlantModal } from './components/modals/CustomPlantModal';
+import { DeletePlantSpeciesModal } from './components/modals/DeletePlantSpeciesModal';
 import { PlantingPlanModal } from './components/modals/PlantingPlanModal';
 import { BedInspectorPopup } from './components/overlays/BedInspectorPopup';
 import { BottomDock, type SunBedsDockPopover } from './components/overlays/BottomDock';
@@ -52,8 +53,10 @@ import {
 } from './services/visionExtraction';
 import { useProjectState } from './state/useProjectState';
 import type {
+  DesignScenario,
   PlacementDiagnostics,
   PlantColorMode,
+  PlantSpecies,
   Point,
   SelectedSiteItem,
   SunDisplayMode,
@@ -63,6 +66,17 @@ import type {
 import { createCursorStore } from './utils/cursorStore';
 
 const EMPTY_DIAGNOSTICS: Record<string, PlacementDiagnostics> = {};
+
+function countSpeciesPlacements(
+  scenarios: readonly DesignScenario[],
+  speciesId: string,
+): number {
+  return scenarios.reduce(
+    (count, sc) =>
+      count + sc.plantPlacements.filter((p) => p.speciesId === speciesId).length,
+    0,
+  );
+}
 
 export function App(): React.ReactElement {
   const [isDraggingCanvas, setIsDraggingCanvas] = useState(false);
@@ -146,6 +160,8 @@ export function App(): React.ReactElement {
     applyVisionExtraction,
     applySitePhotoAnalysis,
     addCustomSpecies,
+    updateCustomSpecies,
+    deleteCustomSpecies,
     selectPlacement,
     addPlantPlacement,
     movePlantPlacement,
@@ -218,6 +234,8 @@ export function App(): React.ReactElement {
   const [showScheduleDrawer, setShowScheduleDrawer] = useState(false);
   const [isPlantingPlanOpen, setIsPlantingPlanOpen] = useState(false);
   const [isCustomPlantModalOpen, setIsCustomPlantModalOpen] = useState(false);
+  const [editingSpecies, setEditingSpecies] = useState<PlantSpecies | null>(null);
+  const [deletingSpecies, setDeletingSpecies] = useState<PlantSpecies | null>(null);
   const [archiveError, setArchiveError] = useState<string | null>(null);
   const [isArchiveBusy, setIsArchiveBusy] = useState(false);
 
@@ -981,7 +999,15 @@ export function App(): React.ReactElement {
                   setCanvasTool('select');
                 }
               }}
-              onOpenCustomModal={() => setIsCustomPlantModalOpen(true)}
+              onOpenCustomModal={() => {
+                setEditingSpecies(null);
+                setIsCustomPlantModalOpen(true);
+              }}
+              onEditSpecies={(sp) => {
+                setEditingSpecies(sp);
+                setIsCustomPlantModalOpen(true);
+              }}
+              onDeleteSpecies={(sp) => setDeletingSpecies(sp)}
               onClose={() => setShowCatalog(false)}
             />
           )}
@@ -1086,12 +1112,46 @@ export function App(): React.ReactElement {
       <CustomPlantModal
         isOpen={isCustomPlantModalOpen}
         visionSettings={visionSettings}
-        onClose={() => setIsCustomPlantModalOpen(false)}
+        initialSpecies={editingSpecies ?? undefined}
+        isCodeTaken={(code) =>
+          allSpecies.some(
+            (sp) =>
+              sp.id !== editingSpecies?.id &&
+              sp.code.toUpperCase() === code.toUpperCase(),
+          )
+        }
+        placementCount={
+          editingSpecies ? countSpeciesPlacements(scenarios, editingSpecies.id) : 0
+        }
+        onClose={() => {
+          setIsCustomPlantModalOpen(false);
+          setEditingSpecies(null);
+        }}
         onSave={(species) => {
-          addCustomSpecies(species);
-          setArmedSpeciesId(species.id);
+          if (editingSpecies) {
+            updateCustomSpecies(species);
+          } else {
+            addCustomSpecies(species);
+            setArmedSpeciesId(species.id);
+          }
         }}
       />
+
+      {deletingSpecies && (
+        <DeletePlantSpeciesModal
+          isOpen
+          species={deletingSpecies}
+          placementCount={countSpeciesPlacements(scenarios, deletingSpecies.id)}
+          onCancel={() => setDeletingSpecies(null)}
+          onConfirm={() => {
+            deleteCustomSpecies(deletingSpecies.id);
+            if (armedSpeciesId === deletingSpecies.id) {
+              setArmedSpeciesId(null);
+            }
+            setDeletingSpecies(null);
+          }}
+        />
+      )}
 
       <PlantingPlanModal
         isOpen={isPlantingPlanOpen}

@@ -2237,6 +2237,27 @@ dialog::backdrop {
   border-color: var(--accent);
 }
 
+.catalog-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.edit-notice {
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid rgba(196, 149, 56, 0.4);
+  border-radius: var(--radius-sm);
+  background: var(--warn-bg);
+  color: var(--warn-ink);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+.icon-btn-danger:hover {
+  color: var(--warn-ink);
+}
+
 .catalog-code-badge {
   display: grid;
   place-items: center;

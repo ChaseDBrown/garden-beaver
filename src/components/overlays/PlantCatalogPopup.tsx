@@ -1,5 +1,5 @@
 import React, { useId, useMemo, useState } from 'react';
-import { Plus, Search, X } from 'lucide-react';
+import { Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import type { PlantSpecies, SunBand, VerticalStratum } from '../../types/domain';
 import { getPlantColor, getSunRequirementBand } from '../../utils/plantColors';
 import { formatLength } from '../../utils/units';
@@ -13,6 +13,8 @@ export interface PlantCatalogPopupProps {
   siteZone?: number;
   onArmSpecies: (speciesId: string | null) => void;
   onOpenCustomModal: () => void;
+  onEditSpecies?: (species: PlantSpecies) => void;
+  onDeleteSpecies?: (species: PlantSpecies) => void;
   onClose: () => void;
 }
 
@@ -41,6 +43,8 @@ export const PlantCatalogPopup: React.FC<PlantCatalogPopupProps> = ({
   siteZone,
   onArmSpecies,
   onOpenCustomModal,
+  onEditSpecies,
+  onDeleteSpecies,
   onClose,
 }) => {
   const searchId = useId();
@@ -197,13 +201,38 @@ export const PlantCatalogPopup: React.FC<PlantCatalogPopupProps> = ({
                   </div>
                 </div>
 
+                {sp.isCustom && (onEditSpecies || onDeleteSpecies) && (
+                  <div className="catalog-row-actions">
+                    {onEditSpecies && (
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        aria-label={`Edit ${sp.commonName}`}
+                        onClick={() => onEditSpecies(sp)}
+                      >
+                        <Pencil size={13} aria-hidden="true" />
+                      </button>
+                    )}
+                    {onDeleteSpecies && (
+                      <button
+                        type="button"
+                        className="icon-btn icon-btn-danger"
+                        aria-label={`Delete ${sp.commonName}`}
+                        onClick={() => onDeleteSpecies(sp)}
+                      >
+                        <Trash2 size={13} aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 <button
                   type="button"
                   className={isArmed ? 'btn-primary' : 'btn-secondary'}
-                  aria-label={isArmed ? `Disarm ${sp.commonName}` : `Place ${sp.commonName}`}
+                  aria-label={isArmed ? `Stop placing ${sp.commonName}` : `Place ${sp.commonName}`}
                   onClick={() => onArmSpecies(isArmed ? null : sp.id)}
                 >
-                  {isArmed ? 'Armed' : 'Place'}
+                  {isArmed ? 'Placing' : 'Place'}
                 </button>
               </div>
             );
