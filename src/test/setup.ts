@@ -42,6 +42,14 @@ HTMLAnchorElement.prototype.click = function click(this: HTMLAnchorElement) {
   originalAnchorClick.call(this);
 };
 
+// Guard against accidental live network requests in Vitest; tests that need fetch should mock it.
+const blockedTestFetch: typeof fetch = async (input) => {
+  const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+  throw new Error(`Unmocked network fetch in Vitest: ${url}`);
+};
+globalThis.fetch = blockedTestFetch;
+
 afterEach(() => {
   globalThis.localStorage?.clear?.();
+  globalThis.fetch = blockedTestFetch;
 });

@@ -1112,6 +1112,9 @@ export function App(): React.ReactElement {
       <CustomPlantModal
         isOpen={isCustomPlantModalOpen}
         visionSettings={visionSettings}
+        existingCodes={allSpecies
+          .filter((sp) => sp.id !== editingSpecies?.id)
+          .map((sp) => sp.code)}
         initialSpecies={editingSpecies ?? undefined}
         isCodeTaken={(code) =>
           allSpecies.some(

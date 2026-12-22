@@ -8,6 +8,7 @@ import type { FoliageType, MoistureLevel, PlantSpecies, VerticalStratum } from '
 export interface CustomPlantModalProps {
   isOpen: boolean;
   visionSettings?: VisionSettings;
+  existingCodes?: readonly string[];
   /** When provided, the modal edits this existing Plant Species instead of creating one. */
   initialSpecies?: PlantSpecies;
   /** Validates 3-letter code uniqueness across starter + custom species. */
@@ -65,6 +66,7 @@ const MOISTURE_OPTIONS: readonly MoistureLevel[] = ['Dry', 'Medium', 'Wet'];
 export const CustomPlantModal: React.FC<CustomPlantModalProps> = ({
   isOpen,
   visionSettings,
+  existingCodes,
   initialSpecies,
   isCodeTaken,
   placementCount = 0,
@@ -100,7 +102,10 @@ export const CustomPlantModal: React.FC<CustomPlantModalProps> = ({
     setError(null);
     setIsLookingUp(true);
     try {
-      const result = await lookupPlantSpeciesSpecs(draft.commonName, { visionSettings });
+      const result = await lookupPlantSpeciesSpecs(draft.commonName, {
+        visionSettings,
+        existingCodes,
+      });
       setDraft(result.draft);
       if (result.warning) {
         setLookupStatus(result.warning);
@@ -108,6 +113,10 @@ export const CustomPlantModal: React.FC<CustomPlantModalProps> = ({
         setLookupStatus('Auto-filled from configured AI provider.');
       } else if (result.source === 'catalog-match') {
         setLookupStatus('Pre-filled from matching North American catalog template.');
+      } else if (result.source === 'botanical-api') {
+        setLookupStatus(
+          `Matched via ${result.apiSourceLabel ?? 'iNaturalist & Wikipedia'} — review sun/spread.`,
+        );
       } else {
         setLookupStatus('Pre-filled from offline botanical heuristics; review values below.');
       }
@@ -190,7 +199,7 @@ export const CustomPlantModal: React.FC<CustomPlantModalProps> = ({
           <p className="dialog-subtitle">
             {isEditing
               ? 'Changes apply to every placement of this Plant Species across all Design Scenarios.'
-              : 'Define horticultural specs manually or auto-fill using local/BYOK AI lookup.'}
+              : 'Define horticultural specs manually or auto-fill via AI, starter catalog, or iNaturalist & Wikipedia.'}
           </p>
         </div>
         <button
