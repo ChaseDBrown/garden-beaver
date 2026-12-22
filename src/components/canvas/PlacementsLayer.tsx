@@ -11,6 +11,7 @@ import type {
   PlantSpecies,
   Point,
   SunMapGrid,
+  ViolationSeverity,
   WorkflowTab,
 } from '../../types/domain';
 import { getPlantColor } from '../../utils/plantColors';
@@ -75,14 +76,24 @@ export const PlacementsLayer: React.FC<PlacementsLayerProps> = React.memo(({
     ? diagnosticsById[selectedPlacement.id]
     : undefined;
 
-  const violationTargets: PlantPlacement[] = [];
+  const violationTargets: { other: PlantPlacement; severity: ViolationSeverity }[] = [];
   if (interactive && selectedPlacement && selectedDiagnostics) {
-    const seen = new Set<string>();
+    const seen = new Map<string, number>();
     for (const v of selectedDiagnostics.violations) {
-      if (v.kind === 'spacing' && v.relatedPlacementId && !seen.has(v.relatedPlacementId)) {
-        seen.add(v.relatedPlacementId);
+      if (v.kind === 'spacing' && v.relatedPlacementId) {
+        const existingIdx = seen.get(v.relatedPlacementId);
+        if (existingIdx !== undefined) {
+          const existing = violationTargets[existingIdx];
+          if (existing && v.severity === 'warning') {
+            existing.severity = 'warning';
+          }
+          continue;
+        }
         const other = placementById.get(v.relatedPlacementId);
-        if (other) violationTargets.push(other);
+        if (other) {
+          seen.set(v.relatedPlacementId, violationTargets.length);
+          violationTargets.push({ other, severity: v.severity });
+        }
       }
     }
   }
@@ -266,15 +277,16 @@ export const PlacementsLayer: React.FC<PlacementsLayerProps> = React.memo(({
 
       {/* Dashed violation connector lines when a placement with spacing violations is selected */}
       {selectedPlacement &&
-        violationTargets.map((other) => (
+        violationTargets.map(({ other, severity }) => (
           <line
             key={`violation-${selectedPlacement.id}-${other.id}`}
             data-violation-line="true"
+            data-violation-severity={severity}
             x1={selectedPlacement.x}
             y1={selectedPlacement.y}
             x2={other.x}
             y2={other.y}
-            stroke="#D44527"
+            stroke={severity === 'warning' ? '#D44527' : '#2563EB'}
             strokeWidth={0.36}
             strokeDasharray="1.1 0.7"
             pointerEvents="none"

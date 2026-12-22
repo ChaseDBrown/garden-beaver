@@ -239,6 +239,8 @@ export interface PlantPlacement {
   x: number;
   y: number;
   spacingMode?: SpacingMode;
+  /** Optional edge-to-edge canopy clearance override in feet (0 = touching, positive = gap, negative = overlap). */
+  minClearanceFt?: number;
 }
 
 export interface SunOverrideStroke {

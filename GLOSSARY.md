@@ -49,11 +49,11 @@ A plant height tier (`Groundcover`, `Perennial`, `Shrub`, `Tree`) used to distin
 _Avoid_: Height layer, canopy level, tier
 
 **Spacing Mode**:
-A rule governing how closely adjacent plants in the same **Vertical Stratum** may sit: `Strict` (gap maintained), `Natural Touch` (canopies meet), or `Massing Drift` (intentional slight overlap).
+A rule governing how closely adjacent plants in competing **Vertical Strata** may sit—`Strict` (gap maintained), `Natural Touch` (canopies meet), or `Massing Drift` (intentional slight overlap)—with each mode defining both a **Minimal Clearance** and an **Ideal Clearance** threshold.
 _Avoid_: Density setting, packing mode, overlap rule
 
 **Clearance Violation**:
-A soft warning indicating that a placed plant's mature canopy encroaches on a structure, hardscape, property boundary, or neighboring plant beyond its **Spacing Mode**.
+A non-blocking diagnostic indicating that a placed plant's mature canopy encroaches on a structure, hardscape, property boundary, or neighboring plant: a `warning` when below **Minimal Clearance** (or an obstacle/boundary buffer), and an `info`-only notice when between **Minimal Clearance** and **Ideal Clearance**.
 _Avoid_: Collision error, placement block, conflict
 
 **Plant Species**:
@@ -61,7 +61,7 @@ A catalog entry—bundled or custom—defining a plant's mature dimensions, Year
 _Avoid_: Plant type, catalog item, variety record
 
 **Plant Placement**:
-A specific instance of a **Plant Species** positioned at a real-world coordinate inside a **Garden Bed**.
+A specific instance of a **Plant Species** positioned at a real-world coordinate inside a **Garden Bed**, with optional per-placement **Spacing Mode** and **Minimal Clearance** overrides.
 _Avoid_: Plant node, marker, instance
 
 **Site Base**:
