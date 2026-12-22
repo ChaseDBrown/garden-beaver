@@ -1,11 +1,16 @@
-import * as pdfjsLib from 'pdfjs-dist';
-import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { normalizeImageOrientation } from '../utils/imageProcessing';
+
+// pdfjs-dist is imported lazily so modules that merely depend on surveyPdf (and their tests)
+// don't pay its load cost or trigger its Node "legacy build" warning.
+async function loadPdfjs() {
+  return import('pdfjs-dist');
+}
 
 let workerConfigured = false;
 
-function ensurePdfWorkerConfigured(): void {
+async function ensurePdfWorkerConfigured(pdfjsLib: Awaited<ReturnType<typeof loadPdfjs>>): Promise<void> {
   if (!workerConfigured) {
+    const { default: pdfWorkerUrl } = await import('pdfjs-dist/build/pdf.worker.min.mjs?url');
     pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
     workerConfigured = true;
   }
@@ -85,7 +90,8 @@ export interface ProcessedSurveyUpload {
 
 const defaultDeps: PdfServiceDeps = {
   loadPdfDocument: async (data: Uint8Array) => {
-    ensurePdfWorkerConfigured();
+    const pdfjsLib = await loadPdfjs();
+    await ensurePdfWorkerConfigured(pdfjsLib);
     const loadingTask = pdfjsLib.getDocument({ data });
     const doc = await loadingTask.promise;
     return doc as unknown as PdfDocumentLike;
@@ -393,7 +399,7 @@ export async function extractSurveyPdfSegments(
         : [renderScale, 0, 0, -renderScale, 0, viewport.height];
 
     const ops = await page.getOperatorList();
-    const { OPS } = pdfjsLib;
+    const { OPS } = await loadPdfjs();
     const stack: AffineMatrix[] = [baseTransform];
     let curLineWidth = 1;
     const rawSegments: CadSegmentPx[] = [];

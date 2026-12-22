@@ -35,6 +35,13 @@ if (typeof globalThis.localStorage?.getItem !== 'function') {
   });
 }
 
+// jsdom does not implement navigation; blob download anchors would log "Not implemented: navigation".
+const originalAnchorClick = HTMLAnchorElement.prototype.click;
+HTMLAnchorElement.prototype.click = function click(this: HTMLAnchorElement) {
+  if (this.href.startsWith('blob:')) return;
+  originalAnchorClick.call(this);
+};
+
 afterEach(() => {
   globalThis.localStorage?.clear?.();
 });
