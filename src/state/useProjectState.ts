@@ -137,6 +137,8 @@ export type ProjectAction =
   | { type: 'APPLY_VISION_EXTRACTION'; extraction: Partial<VisionExtractionOutput> }
   | { type: 'APPLY_SITE_PHOTO_ANALYSIS'; analysis: SitePhotoAnalysisOutput }
   | { type: 'ADD_CUSTOM_SPECIES'; species: PlantSpecies }
+  | { type: 'UPDATE_CUSTOM_SPECIES'; species: PlantSpecies }
+  | { type: 'DELETE_CUSTOM_SPECIES'; speciesId: string }
   | { type: 'SELECT_PLACEMENT'; placementId: string | null }
   | { type: 'ADD_PLANT_PLACEMENT'; placement: PlantPlacement }
   | { type: 'MOVE_PLANT_PLACEMENT'; placementId: string; point: Point }
@@ -1414,6 +1416,36 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
         ...state,
         customSpecies: [...state.customSpecies, action.species],
       };
+    case 'UPDATE_CUSTOM_SPECIES': {
+      if (!state.customSpecies.some((sp) => sp.id === action.species.id)) return state;
+      return {
+        ...state,
+        customSpecies: state.customSpecies.map((sp) =>
+          sp.id === action.species.id ? action.species : sp,
+        ),
+      };
+    }
+    case 'DELETE_CUSTOM_SPECIES': {
+      const removedIds = new Set(state.customSpecies.map((sp) => sp.id));
+      if (!removedIds.has(action.speciesId)) return state;
+      return {
+        ...state,
+        customSpecies: state.customSpecies.filter((sp) => sp.id !== action.speciesId),
+        scenarios: state.scenarios.map((sc) => ({
+          ...sc,
+          plantPlacements: sc.plantPlacements.filter((p) => p.speciesId !== action.speciesId),
+        })),
+        selectedPlacementId: state.selectedPlacementId
+          ? state.scenarios.some((sc) =>
+              sc.plantPlacements.some(
+                (p) => p.id === state.selectedPlacementId && p.speciesId === action.speciesId,
+              ),
+            )
+            ? null
+            : state.selectedPlacementId
+          : null,
+      };
+    }
     case 'SELECT_PLACEMENT':
       return {
         ...state,
@@ -1888,6 +1920,14 @@ export function useProjectState(options: UseProjectStateOptions = {}) {
     (species: PlantSpecies) => dispatch({ type: 'ADD_CUSTOM_SPECIES', species }),
     [dispatch],
   );
+  const updateCustomSpecies = useCallback(
+    (species: PlantSpecies) => dispatch({ type: 'UPDATE_CUSTOM_SPECIES', species }),
+    [dispatch],
+  );
+  const deleteCustomSpecies = useCallback(
+    (speciesId: string) => dispatch({ type: 'DELETE_CUSTOM_SPECIES', speciesId }),
+    [dispatch],
+  );
   const selectPlacement = useCallback(
     (placementId: string | null) => dispatch({ type: 'SELECT_PLACEMENT', placementId }),
     [dispatch],
@@ -2003,6 +2043,8 @@ export function useProjectState(options: UseProjectStateOptions = {}) {
     applyVisionExtraction,
     applySitePhotoAnalysis,
     addCustomSpecies,
+    updateCustomSpecies,
+    deleteCustomSpecies,
     selectPlacement,
     addPlantPlacement,
     movePlantPlacement,
