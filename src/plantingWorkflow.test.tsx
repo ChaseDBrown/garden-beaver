@@ -8,6 +8,31 @@ describe('Planting Mode Workflow: Catalog, Placement, Inspection & Validation', 
     await clearProjectDb();
   });
 
+  async function createCustomSpecies(
+    container: HTMLElement,
+    commonName: string,
+    code: string,
+  ): Promise<HTMLDialogElement> {
+    fireEvent.click(screen.getByRole('button', { name: /Add Plant/i }));
+    const catalogPopup = container.querySelector('[data-hud="catalog-popup"]') as HTMLElement;
+    fireEvent.click(within(catalogPopup).getByRole('button', { name: /^Custom$/i }));
+
+    const dialog = container.querySelector('dialog') as HTMLDialogElement;
+    fireEvent.change(within(dialog).getByLabelText(/Common Name/i), {
+      target: { value: commonName },
+    });
+    fireEvent.change(within(dialog).getByLabelText(/Botanical Name/i), {
+      target: { value: 'Sambucus canadensis' },
+    });
+    fireEvent.change(within(dialog).getByLabelText(/3-Letter Code/i), {
+      target: { value: code },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: /Save Plant Species/i }));
+
+    await waitFor(() => expect(dialog.hasAttribute('open')).toBe(false));
+    return dialog;
+  }
+
   it('switches to Planting mode with color-legend, status-pill, and Layer/Bloom/Sun color switching', () => {
     const { container } = render(<App />);
 
@@ -102,7 +127,7 @@ describe('Planting Mode Workflow: Catalog, Placement, Inspection & Validation', 
       target: { value: 'Asimina triloba' },
     });
     fireEvent.change(within(dialog).getByLabelText(/3-Letter Code/i), {
-      target: { value: 'PAW' },
+      target: { value: 'NPA' },
     });
     fireEvent.click(within(dialog).getByRole('button', { name: /Save Plant Species/i }));
 
@@ -111,6 +136,84 @@ describe('Planting Mode Workflow: Catalog, Placement, Inspection & Validation', 
     const searchInput = within(catalogPopup).getByLabelText(/Search Plant Species/i);
     fireEvent.change(searchInput, { target: { value: 'Native Pawpaw' } });
     expect(within(catalogPopup).getByText('Native Pawpaw')).toBeInTheDocument();
+  });
+
+  it('edits an existing Custom Plant Species from the catalog pencil', async () => {
+    const { container } = render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: /Plants/i }));
+
+    const dialog = await createCustomSpecies(container, 'Test Elderberry', 'TEL');
+
+    const catalogPopup = container.querySelector('[data-hud="catalog-popup"]') as HTMLElement;
+    expect(within(catalogPopup).getByText('Test Elderberry')).toBeInTheDocument();
+
+    fireEvent.click(within(catalogPopup).getByRole('button', { name: 'Edit Test Elderberry' }));
+    await waitFor(() => expect(dialog.hasAttribute('open')).toBe(true));
+
+    expect(
+      within(dialog).getByRole('heading', { name: 'Edit Custom Plant Species' }),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByLabelText(/Common Name/i)).toHaveValue('Test Elderberry');
+    expect(within(dialog).getByLabelText(/3-Letter Code/i)).toHaveValue('TEL');
+
+    fireEvent.change(within(dialog).getByLabelText(/Common Name/i), {
+      target: { value: 'Renamed Elderberry' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
+
+    await waitFor(() => expect(dialog.hasAttribute('open')).toBe(false));
+    expect(within(catalogPopup).getByText('Renamed Elderberry')).toBeInTheDocument();
+    expect(within(catalogPopup).queryByText('Test Elderberry')).toBeNull();
+  });
+
+  it('deletes a Custom Plant Species with cascading placement removal after confirmation', async () => {
+    const { container } = render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: /Plants/i }));
+
+    await createCustomSpecies(container, 'Test Elderberry', 'TEL');
+
+    const catalogPopup = container.querySelector('[data-hud="catalog-popup"]') as HTMLElement;
+    const entryCount = within(catalogPopup).getAllByRole('listitem').length;
+    const placementCountBefore = container.querySelectorAll('[data-placement-id]').length;
+
+    // Creating a species arms it, so the toggle already shows the armed state;
+    // placing once gives deletion a placement to cascade.
+    expect(
+      within(catalogPopup).getByRole('button', { name: 'Stop placing Test Elderberry' }),
+    ).toBeInTheDocument();
+    const svg = container.querySelector('svg[data-canvas="site-svg"]') as SVGSVGElement;
+    fireEvent.pointerDown(svg, { clientX: 300, clientY: 300, button: 0 });
+    fireEvent.pointerUp(svg);
+    await waitFor(() =>
+      expect(container.querySelectorAll('[data-placement-id]').length).toBe(
+        placementCountBefore + 1,
+      ),
+    );
+    const inspector = container.querySelector('[data-hud="inspector-popup"]') as HTMLElement;
+    expect(within(inspector).getByText('Test Elderberry')).toBeInTheDocument();
+
+    // Open the delete confirmation from the catalog entry
+    fireEvent.click(within(catalogPopup).getByRole('button', { name: 'Delete Test Elderberry' }));
+
+    const heading = await screen.findByRole('heading', { name: 'Delete Test Elderberry?' });
+    const deleteDialog = heading.closest('dialog') as HTMLDialogElement;
+    expect(deleteDialog.hasAttribute('open')).toBe(true);
+    expect(
+      within(deleteDialog).getByText(
+        /1 existing Plant Placement across all Design Scenarios will also be removed/,
+      ),
+    ).toBeInTheDocument();
+
+    fireEvent.click(within(deleteDialog).getByRole('button', { name: 'Delete' }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole('heading', { name: 'Delete Test Elderberry?' })).toBeNull(),
+    );
+    // Cascade removed the placement everywhere, so the inspector closed.
+    expect(container.querySelector('[data-hud="inspector-popup"]')).toBeNull();
+    expect(container.querySelectorAll('[data-placement-id]').length).toBe(placementCountBefore);
+    expect(within(catalogPopup).queryByText('Test Elderberry')).toBeNull();
+    expect(within(catalogPopup).getAllByRole('listitem').length).toBe(entryCount - 1);
   });
 
   it('inspects, drags, duplicates, deletes, hovers for tooltip, toggles Year 1 canopy, and edits Clearance Buffers', () => {
@@ -137,10 +240,17 @@ describe('Planting Mode Workflow: Catalog, Placement, Inspection & Validation', 
     const inspector = container.querySelector('[data-hud="inspector-popup"]') as HTMLElement;
     expect(inspector).toBeInTheDocument();
 
-    // Change Spacing Mode in inspector
+    // Change Spacing Mode and Minimum Clearance in inspector
     const spacingSelect = within(inspector).getByLabelText(/Spacing Mode/i);
     fireEvent.change(spacingSelect, { target: { value: 'Strict' } });
     expect(spacingSelect).toHaveValue('Strict');
+
+    const minClearanceInput = within(inspector).getByLabelText(/Minimum Clearance/i);
+    fireEvent.change(minClearanceInput, { target: { value: '1.5' } });
+    expect(minClearanceInput).toHaveValue(1.5);
+    const autoBtn = within(inspector).getByRole('button', { name: /^Auto$/i });
+    fireEvent.click(autoBtn);
+    expect(minClearanceInput).toHaveValue(null);
 
     // Duplicate & Delete
     const countBeforeDup = container.querySelectorAll('[data-placement-id]').length;

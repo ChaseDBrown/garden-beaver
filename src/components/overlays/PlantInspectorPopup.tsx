@@ -8,7 +8,7 @@ import type {
   SpacingMode,
   UnitSystem,
 } from '../../types/domain';
-import { formatLength } from '../../utils/units';
+import { feetToMeters, formatLength, metersToFeet } from '../../utils/units';
 
 export interface PlantInspectorPopupProps {
   placement: PlantPlacement;
@@ -34,10 +34,25 @@ export const PlantInspectorPopup: React.FC<PlantInspectorPopupProps> = ({
   onClose,
 }) => {
   const spacingSelectId = useId();
+  const minClearanceInputId = useId();
   const bedDefault = bed?.defaultSpacingMode ?? 'Natural Touch';
+  const effectiveMode = placement.spacingMode ?? bedDefault;
   const selectValue = placement.spacingMode ?? 'inherit';
   const violations = diagnostics?.violations ?? [];
   const warningCount = violations.filter((v) => v.severity === 'warning').length;
+  const infoCount = violations.filter((v) => v.severity === 'info').length;
+
+  const minClearanceDisplay =
+    placement.minClearanceFt !== undefined
+      ? String(
+          Number(
+            (units === 'metric'
+              ? feetToMeters(placement.minClearanceFt)
+              : placement.minClearanceFt
+            ).toFixed(2),
+          ),
+        )
+      : '';
 
   return (
     <aside
@@ -114,6 +129,51 @@ export const PlantInspectorPopup: React.FC<PlantInspectorPopupProps> = ({
         </select>
       </div>
 
+      <div className="control-row">
+        <div className="control-label-row">
+          <label className="control-label" htmlFor={minClearanceInputId}>
+            Minimum Clearance ({units === 'metric' ? 'm' : 'ft'})
+          </label>
+          {placement.minClearanceFt !== undefined ? (
+            <button
+              type="button"
+              className="btn-secondary"
+              style={{ padding: '2px 7px', fontSize: '0.72rem' }}
+              onClick={() => onUpdatePlacement(placement.id, { minClearanceFt: undefined })}
+            >
+              Auto
+            </button>
+          ) : (
+            <span className="micro-caption">Auto ({effectiveMode})</span>
+          )}
+        </div>
+        <input
+          id={minClearanceInputId}
+          type="number"
+          step={units === 'metric' ? 0.05 : 0.25}
+          min={units === 'metric' ? -1.5 : -5}
+          max={units === 'metric' ? 3 : 10}
+          placeholder={`Auto (${effectiveMode})`}
+          value={minClearanceDisplay}
+          onChange={(e) => {
+            const raw = e.target.value.trim();
+            if (!raw) {
+              onUpdatePlacement(placement.id, { minClearanceFt: undefined });
+              return;
+            }
+            const parsed = Number.parseFloat(raw);
+            if (!Number.isNaN(parsed)) {
+              const clampedDisplay = Math.min(
+                units === 'metric' ? 3 : 10,
+                Math.max(units === 'metric' ? -1.5 : -5, parsed),
+              );
+              const ft = units === 'metric' ? metersToFeet(clampedDisplay) : clampedDisplay;
+              onUpdatePlacement(placement.id, { minClearanceFt: Math.round(ft * 100) / 100 });
+            }
+          }}
+        />
+      </div>
+
       <div className="plant-meta-chips">
         <span className="snap-chip">
           Needs {species.sunMinHours}–{species.sunMaxHours}h sun
@@ -128,7 +188,11 @@ export const PlantInspectorPopup: React.FC<PlantInspectorPopupProps> = ({
         <div className="section-head">
           <span className="section-label">Clearance & Horticultural Checks</span>
           <span className="mono-val micro-caption">
-            {warningCount === 0 ? 'Clear' : `${warningCount} warning${warningCount === 1 ? '' : 's'}`}
+            {warningCount > 0
+              ? `${warningCount} warning${warningCount === 1 ? '' : 's'}${infoCount > 0 ? ` · ${infoCount} info` : ''}`
+              : infoCount > 0
+                ? `${infoCount} info`
+                : 'Clear'}
           </span>
         </div>
 

@@ -8,8 +8,36 @@ import type { FoliageType, MoistureLevel, PlantSpecies, VerticalStratum } from '
 export interface CustomPlantModalProps {
   isOpen: boolean;
   visionSettings?: VisionSettings;
+  /** When provided, the modal edits this existing Plant Species instead of creating one. */
+  initialSpecies?: PlantSpecies;
+  /** Validates 3-letter code uniqueness across starter + custom species. */
+  isCodeTaken?: (code: string) => boolean;
+  /** Number of existing Plant Placements this species is used across (all Design Scenarios). */
+  placementCount?: number;
   onClose: () => void;
   onSave: (species: PlantSpecies) => void;
+}
+
+function draftFromSpecies(species: PlantSpecies): PlantSpeciesDraft {
+  return {
+    code: species.code,
+    commonName: species.commonName,
+    botanicalName: species.botanicalName,
+    stratum: species.stratum,
+    foliage: species.foliage,
+    matureWidthFt: species.matureWidthFt,
+    yearOneWidthFt: species.yearOneWidthFt,
+    matureHeightFt: species.matureHeightFt,
+    sunMinHours: species.sunMinHours,
+    sunMaxHours: species.sunMaxHours,
+    zoneMin: species.zoneMin,
+    zoneMax: species.zoneMax,
+    moisture: [...species.moisture],
+    bloomSeason: species.bloomSeason,
+    bloomColor: species.bloomColor,
+    foliageColor: species.foliageColor,
+    notes: species.notes,
+  };
 }
 
 const INITIAL_DRAFT: PlantSpeciesDraft = {
@@ -37,10 +65,14 @@ const MOISTURE_OPTIONS: readonly MoistureLevel[] = ['Dry', 'Medium', 'Wet'];
 export const CustomPlantModal: React.FC<CustomPlantModalProps> = ({
   isOpen,
   visionSettings,
+  initialSpecies,
+  isCodeTaken,
+  placementCount = 0,
   onClose,
   onSave,
 }) => {
   const titleId = useId();
+  const isEditing = Boolean(initialSpecies);
   const [draft, setDraft] = useState<PlantSpeciesDraft>(INITIAL_DRAFT);
   const [lookupStatus, setLookupStatus] = useState<string | null>(null);
   const [isLookingUp, setIsLookingUp] = useState(false);
@@ -54,11 +86,11 @@ export const CustomPlantModal: React.FC<CustomPlantModalProps> = ({
 
   useEffect(() => {
     if (isOpen) {
-      setDraft(INITIAL_DRAFT);
+      setDraft(initialSpecies ? draftFromSpecies(initialSpecies) : INITIAL_DRAFT);
       setLookupStatus(null);
       setError(null);
     }
-  }, [isOpen]);
+  }, [isOpen, initialSpecies]);
 
   const handleAutoFill = async () => {
     if (!draft.commonName.trim()) {
@@ -104,6 +136,10 @@ export const CustomPlantModal: React.FC<CustomPlantModalProps> = ({
     }
 
     const cleanCode = draft.code.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3).padEnd(3, 'X');
+    if (isCodeTaken?.(cleanCode)) {
+      setError(`Code "${cleanCode}" is already used by another Plant Species.`);
+      return;
+    }
     const matureWidthFt = Math.max(0.5, Number(draft.matureWidthFt) || 2);
     const yearOneWidthFt = Math.max(
       0.25,
@@ -131,6 +167,10 @@ export const CustomPlantModal: React.FC<CustomPlantModalProps> = ({
       notes: draft.notes.trim() || 'Custom Plant Species.',
     };
 
+    if (isEditing && initialSpecies) {
+      newSpecies.id = initialSpecies.id;
+    }
+
     onSave(newSpecies);
     closeDialog('saved');
   };
@@ -145,10 +185,12 @@ export const CustomPlantModal: React.FC<CustomPlantModalProps> = ({
       <div className="dialog-header">
         <div>
           <h1 id={titleId} className="dialog-title">
-            Add Custom Plant Species
+            {isEditing ? 'Edit Custom Plant Species' : 'Add Custom Plant Species'}
           </h1>
           <p className="dialog-subtitle">
-            Define horticultural specs manually or auto-fill using local/BYOK AI lookup.
+            {isEditing
+              ? 'Changes apply to every placement of this Plant Species across all Design Scenarios.'
+              : 'Define horticultural specs manually or auto-fill using local/BYOK AI lookup.'}
           </p>
         </div>
         <button
@@ -367,6 +409,14 @@ export const CustomPlantModal: React.FC<CustomPlantModalProps> = ({
           </label>
         </div>
 
+        {isEditing && placementCount > 0 && (
+          <p className="edit-notice" role="status">
+            Editing this Plant Species updates {placementCount} existing{' '}
+            {placementCount === 1 ? 'Plant Placement' : 'Plant Placements'} across all Design
+            Scenarios.
+          </p>
+        )}
+
         <label className="control-row">
           <span className="control-label">Horticultural Notes</span>
           <textarea
@@ -382,7 +432,7 @@ export const CustomPlantModal: React.FC<CustomPlantModalProps> = ({
             Cancel
           </button>
           <button type="submit" className="btn-primary">
-            Save Plant Species
+            {isEditing ? 'Save Changes' : 'Save Plant Species'}
           </button>
         </div>
       </form>
