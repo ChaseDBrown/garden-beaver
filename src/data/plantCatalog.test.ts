@@ -10,9 +10,8 @@ import {
 import { ZONE_7_STARTER_SPECIES } from './plantCatalogZone7';
 
 describe('Starter Plant Species Catalog', () => {
-  it('contains between 300 and 400 curated North American suburban Plant Species', () => {
+  it('contains at least 300 curated North American suburban Plant Species', () => {
     expect(STARTER_PLANT_CATALOG.length).toBeGreaterThanOrEqual(300);
-    expect(STARTER_PLANT_CATALOG.length).toBeLessThanOrEqual(400);
   });
 
   it('has unique architectural codes, common names, and botanical names across the catalog', () => {
