@@ -410,7 +410,7 @@ export const CustomPlantModal: React.FC<CustomPlantModalProps> = ({
         </div>
 
         {isEditing && placementCount > 0 && (
-          <p className="dialog-edit-notice" role="status">
+          <p className="edit-notice" role="status">
             Editing this Plant Species updates {placementCount} existing{' '}
             {placementCount === 1 ? 'Plant Placement' : 'Plant Placements'} across all Design
             Scenarios.

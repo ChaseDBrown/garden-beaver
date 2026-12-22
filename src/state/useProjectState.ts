@@ -1426,8 +1426,7 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
       };
     }
     case 'DELETE_CUSTOM_SPECIES': {
-      const removedIds = new Set(state.customSpecies.map((sp) => sp.id));
-      if (!removedIds.has(action.speciesId)) return state;
+      if (!state.customSpecies.some((sp) => sp.id === action.speciesId)) return state;
       return {
         ...state,
         customSpecies: state.customSpecies.filter((sp) => sp.id !== action.speciesId),

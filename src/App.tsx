@@ -53,6 +53,7 @@ import {
 } from './services/visionExtraction';
 import { useProjectState } from './state/useProjectState';
 import type {
+  DesignScenario,
   PlacementDiagnostics,
   PlantColorMode,
   PlantSpecies,
@@ -65,6 +66,17 @@ import type {
 import { createCursorStore } from './utils/cursorStore';
 
 const EMPTY_DIAGNOSTICS: Record<string, PlacementDiagnostics> = {};
+
+function countSpeciesPlacements(
+  scenarios: readonly DesignScenario[],
+  speciesId: string,
+): number {
+  return scenarios.reduce(
+    (count, sc) =>
+      count + sc.plantPlacements.filter((p) => p.speciesId === speciesId).length,
+    0,
+  );
+}
 
 export function App(): React.ReactElement {
   const [isDraggingCanvas, setIsDraggingCanvas] = useState(false);
@@ -1109,15 +1121,7 @@ export function App(): React.ReactElement {
           )
         }
         placementCount={
-          editingSpecies
-            ? scenarios.reduce(
-                (count, sc) =>
-                  count +
-                  sc.plantPlacements.filter((p) => p.speciesId === editingSpecies.id)
-                    .length,
-                0,
-              )
-            : 0
+          editingSpecies ? countSpeciesPlacements(scenarios, editingSpecies.id) : 0
         }
         onClose={() => {
           setIsCustomPlantModalOpen(false);
@@ -1137,13 +1141,7 @@ export function App(): React.ReactElement {
         <DeletePlantSpeciesModal
           isOpen
           species={deletingSpecies}
-          placementCount={scenarios.reduce(
-            (count, sc) =>
-              count +
-              sc.plantPlacements.filter((p) => p.speciesId === deletingSpecies.id)
-                .length,
-            0,
-          )}
+          placementCount={countSpeciesPlacements(scenarios, deletingSpecies.id)}
           onCancel={() => setDeletingSpecies(null)}
           onConfirm={() => {
             deleteCustomSpecies(deletingSpecies.id);
