@@ -179,4 +179,143 @@ describe('plantLookup', () => {
     expect(fallbackRes.draft.commonName).toBe('Creeping Rosemary');
     expect(fallbackRes.warning).toMatch(/offline/i);
   });
+
+  it('checks Starter Catalog before calling iNaturalist/Wikipedia when AI is unconfigured', async () => {
+    const fetchSpy = vi.fn();
+    const res = await lookupPlantSpeciesSpecs('Oakleaf Hydrangea', {
+      fetchFn: fetchSpy as unknown as typeof fetch,
+    });
+    expect(res.source).toBe('catalog-match');
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('looks up novel species via keyless iNaturalist + Wikipedia APIs and parses summary traits', async () => {
+    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith('https://api.inaturalist.org/v1/taxa')) {
+        return new Response(
+          JSON.stringify({
+            results: [
+              {
+                id: 12345,
+                name: 'Zzyzxia montana',
+                rank: 'species',
+                preferred_common_name: 'Zzyzx Mountain Shrub',
+                wikipedia_url: 'https://en.wikipedia.org/wiki/Zzyzxia_montana',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (url.startsWith('https://en.wikipedia.org/w/api.php')) {
+        return new Response(
+          JSON.stringify({
+            query: {
+              pages: {
+                '999': {
+                  title: 'Zzyzxia montana',
+                  extract:
+                    'Zzyzxia montana is an evergreen shrub that grows up to 6 ft tall with a spread of 5 ft. It thrives in full sun in hardiness zones 6-9 and blooms in spring with white flowers.',
+                },
+              },
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    const res = await lookupPlantSpeciesSpecs('Zzyzx Shrub', {
+      fetchFn: mockFetch as unknown as typeof fetch,
+    });
+
+    expect(res.source).toBe('botanical-api');
+    expect(res.apiSourceLabel).toBe('iNaturalist & Wikipedia');
+    expect(res.draft.botanicalName).toBe('Zzyzxia montana');
+    expect(res.draft.commonName).toBe('Zzyzx Mountain Shrub');
+    expect(res.draft.stratum).toBe('Shrub');
+    expect(res.draft.foliage).toBe('Evergreen');
+    expect(res.draft.matureHeightFt).toBe(6);
+    expect(res.draft.matureWidthFt).toBe(5);
+    expect(res.draft.sunMinHours).toBe(6);
+    expect(res.draft.zoneMin).toBe(6);
+    expect(res.draft.zoneMax).toBe(9);
+    expect(res.draft.bloomSeason).toBe('Spring');
+    expect(res.draft.bloomColor).toBe('#F4F1EA');
+  });
+
+  it('falls back to direct browser BYOK fetch when /api/vision/plant-lookup returns 404 on static hosts', async () => {
+    const byokSettings: VisionSettings = {
+      ...getDefaultVisionSettings(),
+      mode: 'byok',
+      byokProvider: 'gemini',
+      byokApiKeys: { gemini: 'gem-key', openai: '', anthropic: '' },
+      byokModels: {
+        gemini: 'gemini-3.5-flash-lite',
+        openai: 'gpt-4.1-mini',
+        anthropic: 'claude-sonnet-4-20250514',
+      },
+    };
+
+    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/vision/plant-lookup') {
+        return new Response('Not Found', { status: 404 });
+      }
+      if (url.startsWith('https://generativelanguage.googleapis.com/')) {
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      text: JSON.stringify({
+                        commonName: 'Zzyzx Pawpaw',
+                        botanicalName: 'Asimina zzyzx',
+                        code: 'ZPA',
+                        stratum: 'Tree',
+                        foliage: 'Deciduous',
+                        matureWidthFt: 16,
+                        yearOneWidthFt: 4,
+                        matureHeightFt: 22,
+                        sunMinHours: 4,
+                        sunMaxHours: 8,
+                        zoneMin: 5,
+                        zoneMax: 9,
+                        moisture: ['Medium'],
+                      }),
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    const res = await lookupPlantSpeciesSpecs('Zzyzx Pawpaw', {
+      visionSettings: byokSettings,
+      fetchFn: mockFetch as unknown as typeof fetch,
+    });
+
+    expect(res.source).toBe('ai-provider');
+    expect(res.draft.botanicalName).toBe('Asimina zzyzx');
+    expect(res.draft.code).toBe('ZPA');
+  });
+
+  it('avoids 3-letter code collisions with catalog and existing custom species', async () => {
+    const res = await lookupPlantSpeciesSpecs('Zzyzx Oak', {
+      provider: 'offline',
+      existingCodes: ['ZOA', 'ZOB'],
+    });
+    expect(res.draft.code).toMatch(/^[A-Z]{3}$/);
+    expect(res.draft.code).not.toBe('ZOA');
+    expect(res.draft.code).not.toBe('ZOB');
+  });
 });

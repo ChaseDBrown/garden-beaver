@@ -1086,6 +1086,7 @@ export function App(): React.ReactElement {
       <CustomPlantModal
         isOpen={isCustomPlantModalOpen}
         visionSettings={visionSettings}
+        existingCodes={customSpecies.map((sp) => sp.code)}
         onClose={() => setIsCustomPlantModalOpen(false)}
         onSave={(species) => {
           addCustomSpecies(species);

@@ -8,6 +8,7 @@ import type { FoliageType, MoistureLevel, PlantSpecies, VerticalStratum } from '
 export interface CustomPlantModalProps {
   isOpen: boolean;
   visionSettings?: VisionSettings;
+  existingCodes?: readonly string[];
   onClose: () => void;
   onSave: (species: PlantSpecies) => void;
 }
@@ -37,6 +38,7 @@ const MOISTURE_OPTIONS: readonly MoistureLevel[] = ['Dry', 'Medium', 'Wet'];
 export const CustomPlantModal: React.FC<CustomPlantModalProps> = ({
   isOpen,
   visionSettings,
+  existingCodes,
   onClose,
   onSave,
 }) => {
@@ -68,7 +70,10 @@ export const CustomPlantModal: React.FC<CustomPlantModalProps> = ({
     setError(null);
     setIsLookingUp(true);
     try {
-      const result = await lookupPlantSpeciesSpecs(draft.commonName, { visionSettings });
+      const result = await lookupPlantSpeciesSpecs(draft.commonName, {
+        visionSettings,
+        existingCodes,
+      });
       setDraft(result.draft);
       if (result.warning) {
         setLookupStatus(result.warning);
@@ -76,6 +81,10 @@ export const CustomPlantModal: React.FC<CustomPlantModalProps> = ({
         setLookupStatus('Auto-filled from configured AI provider.');
       } else if (result.source === 'catalog-match') {
         setLookupStatus('Pre-filled from matching North American catalog template.');
+      } else if (result.source === 'botanical-api') {
+        setLookupStatus(
+          `Matched via ${result.apiSourceLabel ?? 'iNaturalist & Wikipedia'} — review sun/spread.`,
+        );
       } else {
         setLookupStatus('Pre-filled from offline botanical heuristics; review values below.');
       }
@@ -148,7 +157,7 @@ export const CustomPlantModal: React.FC<CustomPlantModalProps> = ({
             Add Custom Plant Species
           </h1>
           <p className="dialog-subtitle">
-            Define horticultural specs manually or auto-fill using local/BYOK AI lookup.
+            Define horticultural specs manually or auto-fill via AI, starter catalog, or iNaturalist &amp; Wikipedia.
           </p>
         </div>
         <button

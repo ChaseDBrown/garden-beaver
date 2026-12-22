@@ -29,6 +29,7 @@ describe('CustomPlantModal', () => {
   });
 
   it('auto-fills horticultural specs via lookup and saves a custom PlantSpecies', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}', { status: 404 }));
     const onClose = vi.fn();
     const onSave = vi.fn();
 
@@ -165,5 +166,54 @@ describe('CustomPlantModal', () => {
     await waitFor(() => {
       expect(screen.getByText(/VLM timeout/i)).toBeInTheDocument();
     });
+  });
+
+  it('shows iNaturalist & Wikipedia attribution banner when matched via public botanical API', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith('https://api.inaturalist.org/v1/taxa')) {
+        return new Response(
+          JSON.stringify({
+            results: [
+              {
+                name: 'Zzyzxia fernalis',
+                rank: 'species',
+                preferred_common_name: 'Zzyzx Fern',
+                wikipedia_url: 'https://en.wikipedia.org/wiki/Zzyzxia_fernalis',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (url.startsWith('https://en.wikipedia.org/w/api.php')) {
+        return new Response(
+          JSON.stringify({
+            query: {
+              pages: {
+                '1': {
+                  extract: 'Zzyzxia fernalis is a shade-loving perennial growing 2 ft tall.',
+                },
+              },
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    render(<CustomPlantModal isOpen={true} onClose={vi.fn()} onSave={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText(/Common Name/i), {
+      target: { value: 'Zzyzx Fern' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Auto-Fill Specs/i }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Matched via iNaturalist & Wikipedia — review sun\/spread\./i),
+      ).toBeInTheDocument();
+    });
+    expect(screen.getByLabelText(/Botanical Name/i)).toHaveValue('Zzyzxia fernalis');
   });
 });
