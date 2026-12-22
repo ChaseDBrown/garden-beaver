@@ -1,6 +1,6 @@
 # GardenBeaver
 
-- **Domain language**: Read [GLOSSARY.md](GLOSSARY.md) before naming types, UI labels, or docs. Use canonical terms and avoid listed `_Avoid_` synonyms.
+- **Domain language**: Read [GLOSSARY.md](GLOSSARY.md) before naming types, UI labels, or docs. Use canonical terms and avoid listed `_Avoid_` synonyms. Single-context layout; see `docs/agents/domain.md`.
 - **Architecture decisions**: Read [docs/adr/](docs/adr/) before changing geometry, solar modeling, vision extraction, scenario persistence, or workspace layout.
 - **Plant catalog**: Read [docs/plant-catalog.md](docs/plant-catalog.md) before adding or changing starter Plant Species.
 - **UX reference**: Branch `prototype/phase-1` archives the validated Phase 1 throwaway prototype (summarized in ADR-0005). Treat it as visual and interaction reference only; build production code cleanly from scratch.
@@ -19,7 +19,3 @@ Issues and specs are tracked in GitHub Issues (`ChaseDBrown/garden-beaver` via `
 ### Triage labels
 
 Uses the five default canonical triage labels (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
-
-### Domain docs
-
-Single-context layout (`GLOSSARY.md` and `docs/adr/` at the repo root). See `docs/agents/domain.md`.

@@ -314,7 +314,7 @@ export const VisionSettingsModal: React.FC<VisionSettingsModalProps> = ({
                           id={byokCustomModelId}
                           type="text"
                           className="hud-input"
-                          placeholder="e.g. gemini-helium"
+                          placeholder={`e.g. ${DEFAULT_BYOK_MODELS[activeByok]}`}
                           value={activeModel}
                           onChange={(e) =>
                             setDraft((prev) => ({
