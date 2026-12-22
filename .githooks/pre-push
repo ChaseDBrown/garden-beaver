@@ -8,6 +8,6 @@ while IFS=' ' read -r local_ref local_sha remote_ref remote_sha || [ -n "${local
   fi
 done
 
-npm run check
+node scripts/check.mjs
 
 exit 0

@@ -1,6 +1,23 @@
 import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from 'fflate';
 import { z } from 'zod';
-import type { DesignScenario, PlantSpecies, SiteBase } from '../types/domain';
+import type {
+  BedVertex,
+  ClearanceSettings,
+  DesignScenario,
+  ExistingFeature,
+  ExtractionRunMetadata,
+  GardenBed,
+  Obstacle,
+  PlantPlacement,
+  PlantSpecies,
+  Point,
+  PropertySurvey,
+  ScaleCalibration,
+  SiteBase,
+  SitePhoto,
+  SlopeZone,
+  SunOverrideStroke,
+} from '../types/domain';
 import {
   collectReferencedAssetIds,
   DEFAULT_DB_NAME,
@@ -165,13 +182,13 @@ export async function exportProjectArchiveBlob(
 const PointSchema = z.object({
   x: z.number().finite(),
   y: z.number().finite(),
-});
+}) satisfies z.ZodType<Point>;
 
 const BedVertexSchema = z.object({
   x: z.number().finite(),
   y: z.number().finite(),
   smooth: z.boolean(),
-});
+}) satisfies z.ZodType<BedVertex>;
 
 const ObstacleSchema = z.object({
   id: z.string().min(1),
@@ -185,7 +202,7 @@ const ObstacleSchema = z.object({
   color: z.string().optional(),
   labelOffset: PointSchema.optional(),
   wrapLabel: z.boolean().optional(),
-});
+}) satisfies z.ZodType<Obstacle>;
 
 const ExistingFeatureSchema = z.object({
   id: z.string().min(1),
@@ -202,7 +219,7 @@ const ExistingFeatureSchema = z.object({
   notes: z.string(),
   labelOffset: PointSchema.optional(),
   wrapLabel: z.boolean().optional(),
-});
+}) satisfies z.ZodType<ExistingFeature>;
 
 const SlopeZoneSchema = z.object({
   id: z.string().min(1),
@@ -212,7 +229,7 @@ const SlopeZoneSchema = z.object({
   drainage: z.enum(['Dry', 'Average', 'Wet']),
   flowAngleDeg: z.number().finite(),
   notes: z.string(),
-});
+}) satisfies z.ZodType<SlopeZone>;
 
 const ExtractionRunMetadataSchema = z.object({
   provider: z.string(),
@@ -222,7 +239,7 @@ const ExtractionRunMetadataSchema = z.object({
   scaleSource: z.string().optional(),
   scaleText: z.string().optional(),
   extractedAt: z.string(),
-});
+}) satisfies z.ZodType<ExtractionRunMetadata>;
 
 const PropertySurveySchema = z.object({
   assetId: z.string().min(1),
@@ -245,7 +262,7 @@ const PropertySurveySchema = z.object({
   opacity: z.number().finite().min(0).max(1),
   visible: z.boolean(),
   lastExtraction: ExtractionRunMetadataSchema.optional(),
-});
+}) satisfies z.ZodType<PropertySurvey>;
 
 const SitePhotoSchema = z.object({
   id: z.string().min(1),
@@ -266,13 +283,13 @@ const SitePhotoSchema = z.object({
   takenAt: z.string().optional(),
   manualPosition: z.boolean().optional(),
   exifClamped: z.boolean().optional(),
-});
+}) satisfies z.ZodType<SitePhoto>;
 
 const ScaleCalibrationSchema = z.object({
   p1: PointSchema,
   p2: PointSchema,
   knownDistanceFt: z.number().finite().positive(),
-});
+}) satisfies z.ZodType<ScaleCalibration>;
 
 const SiteBaseSchema = z.object({
   propertyName: z.string(),
@@ -291,7 +308,7 @@ const SiteBaseSchema = z.object({
   slopeZones: z.array(SlopeZoneSchema),
   sitePhotos: z.array(SitePhotoSchema),
   propertySurvey: PropertySurveySchema.optional(),
-});
+}) satisfies z.ZodType<SiteBase>;
 
 const GardenBedSchema = z.object({
   id: z.string().min(1),
@@ -302,7 +319,7 @@ const GardenBedSchema = z.object({
   mulchDepthInches: z.number().finite().min(0),
   moistureOverride: z.enum(['Dry', 'Medium', 'Wet']).optional(),
   defaultSpacingMode: z.enum(['Strict', 'Natural Touch', 'Massing Drift']),
-});
+}) satisfies z.ZodType<GardenBed>;
 
 const PlantPlacementSchema = z.object({
   id: z.string().min(1),
@@ -312,7 +329,7 @@ const PlantPlacementSchema = z.object({
   y: z.number().finite(),
   spacingMode: z.enum(['Strict', 'Natural Touch', 'Massing Drift']).optional(),
   minClearanceFt: z.number().finite().min(-10).max(20).optional(),
-});
+}) satisfies z.ZodType<PlantPlacement>;
 
 const SunOverrideStrokeSchema = z.object({
   id: z.string().min(1),
@@ -320,7 +337,7 @@ const SunOverrideStrokeSchema = z.object({
   y: z.number().finite(),
   radiusFt: z.number().finite().min(0),
   hours: z.number().finite().min(0).max(24),
-});
+}) satisfies z.ZodType<SunOverrideStroke>;
 
 const DesignScenarioSchema = z.object({
   id: z.string().min(1),
@@ -332,7 +349,7 @@ const DesignScenarioSchema = z.object({
   sunOverrides: z.array(SunOverrideStrokeSchema),
   obstacleHeightOverrides: z.record(z.string(), z.number().finite().min(0)).optional(),
   featureHeightOverrides: z.record(z.string(), z.number().finite().min(0)).optional(),
-});
+}) satisfies z.ZodType<DesignScenario>;
 
 const PlantSpeciesSchema = z.object({
   id: z.string().min(1),
@@ -354,13 +371,13 @@ const PlantSpeciesSchema = z.object({
   foliageColor: z.string(),
   isCustom: z.boolean().optional(),
   notes: z.string(),
-});
+}) satisfies z.ZodType<PlantSpecies>;
 
 const ClearanceSettingsSchema = z.object({
   foundationBufferFt: z.number().finite().min(0),
   hardscapeBufferFt: z.number().finite().min(0),
   lotLineBufferFt: z.number().finite().min(0),
-});
+}) satisfies z.ZodType<ClearanceSettings>;
 
 const PersistedProjectSettingsSchema = z.object({
   units: z.enum(['imperial', 'metric']),
@@ -369,7 +386,7 @@ const PersistedProjectSettingsSchema = z.object({
   snapToGrid: z.boolean(),
   gridStepFt: z.number().finite().positive(),
   clearanceSettings: ClearanceSettingsSchema.optional(),
-});
+}) satisfies z.ZodType<PersistedProjectSettings>;
 
 const ArchiveAssetManifestEntrySchema = z.object({
   path: z.string().min(1),
