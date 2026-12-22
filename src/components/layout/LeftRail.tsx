@@ -1,5 +1,5 @@
 import React from 'react';
-import { CheckCircle2, Flower2, Leaf, Map as MapIcon, Sun } from 'lucide-react';
+import { CheckCircle2, Flower2, HelpCircle, Leaf, Map as MapIcon, Sun } from 'lucide-react';
 import type { UnitSystem, WorkflowTab } from '../../types/domain';
 
 export interface LeftRailProps {
@@ -8,6 +8,7 @@ export interface LeftRailProps {
   units: UnitSystem;
   onSelectTab: (tab: WorkflowTab) => void;
   onToggleUnits: () => void;
+  onOpenHelp?: () => void;
 }
 
 export const LeftRail: React.FC<LeftRailProps> = ({
@@ -16,6 +17,7 @@ export const LeftRail: React.FC<LeftRailProps> = ({
   units,
   onSelectTab,
   onToggleUnits,
+  onOpenHelp,
 }) => {
   return (
     <aside className="left-rail" data-hud="left-rail" aria-label="Workspace navigation rail">
@@ -71,6 +73,19 @@ export const LeftRail: React.FC<LeftRailProps> = ({
           >
             <CheckCircle2 size={15} aria-hidden="true" />
             <span>Site</span>
+          </button>
+        )}
+
+        {onOpenHelp && (
+          <button
+            type="button"
+            className="rail-util"
+            onClick={onOpenHelp}
+            aria-label="Open Welcome & Quick Tour"
+            title="Welcome & Quick Tour"
+          >
+            <HelpCircle size={15} aria-hidden="true" />
+            <span>Help</span>
           </button>
         )}
 
