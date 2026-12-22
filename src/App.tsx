@@ -8,6 +8,7 @@ import { StatusFooter } from './components/layout/StatusFooter';
 import { CustomPlantModal } from './components/modals/CustomPlantModal';
 import { DeletePlantSpeciesModal } from './components/modals/DeletePlantSpeciesModal';
 import { PlantingPlanModal } from './components/modals/PlantingPlanModal';
+import { WelcomeModal } from './components/modals/WelcomeModal';
 import { BedInspectorPopup } from './components/overlays/BedInspectorPopup';
 import { BottomDock, type SunBedsDockPopover } from './components/overlays/BottomDock';
 import { BuffersPopup } from './components/overlays/BuffersPopup';
@@ -17,6 +18,8 @@ import { PlantCatalogPopup } from './components/overlays/PlantCatalogPopup';
 import { PlantColorLegend } from './components/overlays/PlantColorLegend';
 import { PlantInspectorPopup } from './components/overlays/PlantInspectorPopup';
 import { PlantSchedulePanel } from './components/overlays/PlantSchedulePanel';
+import { QuickTourOverlay } from './components/overlays/QuickTourOverlay';
+import { QUICK_TOUR_STEPS } from './constants/quickTourSteps';
 import { SiteFixtureInspector } from './components/overlays/SiteFixtureInspector';
 import { SitePhotoInspector } from './components/overlays/SitePhotoInspector';
 import { SiteReviewDrawer, type SurveyComparisonMode } from './components/overlays/SiteReviewDrawer';
@@ -45,6 +48,7 @@ import {
   loadCanvasViewPrefs,
   saveCanvasViewPrefs,
 } from './services/canvasViewPrefs';
+import { isWelcomeDismissed, markWelcomeDismissed } from './services/welcomePrefs';
 import {
   loadVisionSettings,
   saveVisionSettings,
@@ -170,6 +174,8 @@ export function App(): React.ReactElement {
     deletePlantPlacement,
     setClearanceSettings,
     hydrateProject,
+    isHydrated,
+    hasPersistedProject,
   } = useProjectState({ persistPaused: isDraggingCanvas });
 
   const [surveyComparisonMode, setSurveyComparisonMode] =
@@ -238,6 +244,20 @@ export function App(): React.ReactElement {
   const [deletingSpecies, setDeletingSpecies] = useState<PlantSpecies | null>(null);
   const [archiveError, setArchiveError] = useState<string | null>(null);
   const [isArchiveBusy, setIsArchiveBusy] = useState(false);
+  const [isWelcomeOpen, setIsWelcomeOpen] = useState(false);
+  const [isTourOpen, setIsTourOpen] = useState(false);
+  const [tourStepIndex, setTourStepIndex] = useState(0);
+  const [welcomeDismissedState, setWelcomeDismissedState] = useState(() => isWelcomeDismissed());
+  const hasAutoOpenedWelcomeRef = useRef(false);
+  const preTourTabRef = useRef<WorkflowTab>('sun-beds');
+
+  useEffect(() => {
+    if (!isHydrated || hasAutoOpenedWelcomeRef.current) return;
+    hasAutoOpenedWelcomeRef.current = true;
+    if (!isWelcomeDismissed() && !hasPersistedProject) {
+      setIsWelcomeOpen(true);
+    }
+  }, [isHydrated, hasPersistedProject]);
 
   const sunCellSizeFt = useMemo(
     () => Math.max(1, Math.ceil(Math.sqrt((site.lotWidthFt * site.lotHeightFt) / 40_000))),
@@ -407,7 +427,7 @@ export function App(): React.ReactElement {
     }
   };
 
-  const handleImportArchive = async (file: File) => {
+  const importArchiveWithStatus = async (file: File): Promise<boolean> => {
     setArchiveError(null);
     setIsArchiveBusy(true);
     try {
@@ -424,13 +444,19 @@ export function App(): React.ReactElement {
       setShowBuffersPopover(false);
       setShowScheduleDrawer(false);
       setIsPlantingPlanOpen(false);
+      return true;
     } catch (err) {
       setArchiveError(
         err instanceof Error ? err.message : 'Unable to import .gardenbeaver archive.',
       );
+      return false;
     } finally {
       setIsArchiveBusy(false);
     }
+  };
+
+  const handleImportArchive = async (file: File): Promise<void> => {
+    await importArchiveWithStatus(file);
   };
 
   const handleCreateBlankSite = () => {
@@ -469,6 +495,51 @@ export function App(): React.ReactElement {
     setSurveyComparisonMode('overlay');
     setShowCalibrationRuler(true);
     setArchiveError(null);
+  };
+
+  const handleDismissWelcome = () => {
+    markWelcomeDismissed();
+    setWelcomeDismissedState(true);
+    setIsWelcomeOpen(false);
+  };
+
+  const handleStartMyProperty = () => {
+    markWelcomeDismissed();
+    setWelcomeDismissedState(true);
+    setIsWelcomeOpen(false);
+    setIsTourOpen(false);
+    handleCreateBlankSite();
+    handleSelectTab('site-review');
+  };
+
+  const handleStartTour = () => {
+    markWelcomeDismissed();
+    setWelcomeDismissedState(true);
+    setIsWelcomeOpen(false);
+    preTourTabRef.current = activeTab;
+    setTourStepIndex(0);
+    handleSelectTab(QUICK_TOUR_STEPS[0]!.tab);
+    setIsTourOpen(true);
+  };
+
+  const handleTourStepChange = (nextIndex: number) => {
+    const clamped = Math.max(0, Math.min(nextIndex, QUICK_TOUR_STEPS.length - 1));
+    setTourStepIndex(clamped);
+    handleSelectTab(QUICK_TOUR_STEPS[clamped]!.tab);
+  };
+
+  const handleCloseTour = () => {
+    setIsTourOpen(false);
+    handleSelectTab(preTourTabRef.current);
+  };
+
+  const handleImportArchiveFromWelcome = async (file: File) => {
+    const ok = await importArchiveWithStatus(file);
+    if (ok) {
+      markWelcomeDismissed();
+      setWelcomeDismissedState(true);
+      setIsWelcomeOpen(false);
+    }
   };
 
   const handlePlaceArmedPlant = useCallback(
@@ -678,6 +749,7 @@ export function App(): React.ReactElement {
         units={units}
         onSelectTab={handleSelectTab}
         onToggleUnits={toggleUnits}
+        onOpenHelp={() => setIsWelcomeOpen(true)}
       />
 
       <div className="workspace-column">
@@ -1174,6 +1246,27 @@ export function App(): React.ReactElement {
           onClose={() => setIsVisionSettingsOpen(false)}
         />
       )}
+
+      <WelcomeModal
+        open={isWelcomeOpen}
+        isReturning={welcomeDismissedState || hasPersistedProject}
+        isArchiveBusy={isArchiveBusy}
+        archiveError={archiveError}
+        onDismiss={handleDismissWelcome}
+        onStartMyProperty={handleStartMyProperty}
+        onStartTour={handleStartTour}
+        onImportArchiveFile={(file) => void handleImportArchiveFromWelcome(file)}
+      />
+
+      <QuickTourOverlay
+        open={isTourOpen}
+        stepIndex={tourStepIndex}
+        isReturning={welcomeDismissedState || hasPersistedProject}
+        onStepChange={handleTourStepChange}
+        onFinishExplore={handleCloseTour}
+        onStartMyProperty={handleStartMyProperty}
+        onSkip={handleCloseTour}
+      />
     </>
   );
 }

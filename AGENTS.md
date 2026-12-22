@@ -7,7 +7,7 @@
 - **Git object format**: This repository uses SHA-256 Git objects (`--object-format=sha256`). CI workflows initialize `--object-format=sha256` directly (since `actions/checkout@v4` fails on SHA-256), and GitHub branch protection/rulesets return `HTTP 403` while private on the free plan.
 - **Protected `main` workflow**: Direct pushes to `main` are forbidden — all code changes must go through a feature branch and pull request (overrides global git rules). Fresh clones should enable the local pre-push guard with `git config core.hooksPath .githooks`.
 - **Hosted build**: `main` deploys `dist/` to GitHub Pages (`.github/workflows/pages.yml`). The vision proxy runs only under Vite dev/preview, so hosted builds have no `/api/vision/*` (see ADR-0003; custom Plant Species lookup falls back to direct BYOK, catalog, and iNaturalist/Wikipedia). `npm run build` fails on root-absolute asset URLs.
-- **Pre-push**: the hook runs `npm run check` (~20s); allow for it when pushing.
+- **Pre-push**: the hook runs `npm run check` (~20s); allow for it when pushing. CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) also runs `npm run build` and `npm run test:ui` (Playwright in `e2e/`); run both before opening a PR when changing UI, modals, or first-load behavior.
 - **Review standards**: Read [CODING_STANDARDS.md](CODING_STANDARDS.md) during code review for security and domain invariants not enforced by linters.
 
 ## Agent skills

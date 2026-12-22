@@ -22,6 +22,10 @@ test.describe('GardenBeaver Core-Loop E2E Smoke Test', () => {
     await page.goto('/');
 
     await expect(page.locator('svg[data-canvas="site-svg"]')).toBeVisible();
+    const welcomeModal = page.locator('[data-hud="welcome-modal"]');
+    await expect(welcomeModal).toBeVisible();
+    await welcomeModal.getByRole('button', { name: /Explore Sample Property/i }).click();
+    await expect(welcomeModal).toBeHidden();
     await expect(page.locator('[data-hud="context-chip"]')).toContainText(
       '742 Maplewood Residence',
     );
@@ -257,6 +261,10 @@ for (const vp of VIEWPORTS) {
       const errors = await setupOfflinePage(page);
       await page.goto('/');
       await expect(page.locator('svg[data-canvas="site-svg"]')).toBeVisible();
+      const welcomeModal = page.locator('[data-hud="welcome-modal"]');
+      await expect(welcomeModal).toBeVisible();
+      await welcomeModal.getByRole('button', { name: /Explore Sample Property/i }).click();
+      await expect(welcomeModal).toBeHidden();
 
       const leftRail = page.locator('[data-hud="left-rail"]');
 
