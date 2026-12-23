@@ -4,9 +4,9 @@ A local-first suburban landscaping and **Garden Bed** design application that tu
 
 ## What It Does
 
-- **Site Review & geometry**: Upload **Property Surveys** (PNG, JPEG, WebP, or PDF) and **Site Photos** (with EXIF GPS and compass heading parsing), calibrate real-world scale and compass North over a continuous vector **Coordinate Grid** with optional snapping, and edit lot boundaries, structures, **Obstacles**, **Slope Zones**, and **Existing Features**. Completing **Site Review** locks the **Site Base** as muted monochrome wireframes when switching to **Sun & Beds** and **Planting**.
+- **Site Review & geometry**: Upload **Property Surveys** (PNG, JPEG, WebP, or PDF) and **Site Photos** (with EXIF GPS and compass heading parsing), calibrate real-world scale and compass North over a continuous vector **Coordinate Grid** with optional snapping, and edit lot boundaries, structures, **Obstacles**, **Slope Zones**, and **Existing Features**. First-time visitors can explore the sample property or jump into a 4-step Spotlight Quick Tour from the Welcome card (re-openable from the left rail). Completing **Site Review** locks the **Site Base** as muted monochrome wireframes when switching to **Sun & Beds** and **Planting**.
 - **Sun Map & Garden Beds**: Hybrid 2.5D shadow model combining geographic coordinates, compass North, extruded buildings and fences, and tree canopies (`Full Shade` or `Dappled`) across a growing-season average or monthly/solstice timeframes (April–October and June solstice). Display daily sun hours continuously or in discrete sun bands (`<3h`, `3–4h`, `4–6h`, `6+h`), paint manual **Sun Map** overrides, and draw curved or freeform polygonal **Garden Beds**.
-- **Planting & spacing**: Browse 144 bundled **Plant Species** or add custom entries (auto-filled via AI, starter catalog matching, keyless iNaturalist & Wikipedia lookup, or offline heuristics), organize by **Vertical Stratum** (`Groundcover`, `Perennial`, `Shrub`, `Tree`), color-code by stratum, bloom, or sun, toggle Year 1 vs. mature canopy previews, inspect **Canopy Sun Exposure**, and catch soft **Clearance Violation** warnings under `Strict`, `Natural Touch`, or `Massing Drift` **Spacing Modes**.
+- **Planting & spacing**: Browse 144 bundled **Plant Species** or add, edit, and delete custom entries (auto-filled via AI, starter catalog matching, keyless iNaturalist & Wikipedia lookup, or offline heuristics), organize by **Vertical Stratum** (`Groundcover`, `Perennial`, `Shrub`, `Tree`), color-code by stratum, bloom, or sun, toggle Year 1 vs. mature canopy previews, inspect **Canopy Sun Exposure**, and catch soft **Clearance Violation** warnings under `Strict`, `Natural Touch`, or `Massing Drift` **Spacing Modes** (with per-placement **Minimal Clearance** overrides).
 - **Design Scenarios**: Compare multiple switchable **Design Scenarios** sharing one immutable **Site Base**, with per-scenario **Garden Beds**, **Plant Placements**, manual **Sun Map** overrides, and `Keep`/`Remove` toggles for **Existing Features**.
 - **Exports & local persistence**: Persist projects in browser IndexedDB (`garden-beaver-db`), export/import portable `.gardenbeaver` ZIP archives (Zod-validated with entry-count and byte caps), export CSV **Plant Schedules** (including per-bed mulch estimates), export PNG or Print/Save PDF **Planting Plans**, and switch between imperial and metric units.
 
@@ -61,6 +61,7 @@ npm run check
 # Individual checks
 npm run typecheck      # tsc --noEmit + tsconfig.e2e.json
 npm run lint           # ESLint across the repository
+npm run lint:css       # Duplicate CSS selector check
 npm run lint:glossary  # Verify src/ and e2e/ against GLOSSARY.md
 npm run test           # Vitest suite
 ```
@@ -77,22 +78,31 @@ npm run test:ui
 
 Playwright uses bundled Chromium or auto-detected system Chrome/Chromium (override with `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`). Locally, Chromium's crashpad handler may require running outside a restricted sandbox.
 
-## Project Layout
+## Project Layout & Core Modules
 
 ```text
 src/
-  engine/       # Geometry, calibration, 2.5D solar engine, placement & schedule logic
-  services/     # IndexedDB persistence, .gardenbeaver ZIP archive, PNG/PDF/vision adapters
+  state/        # ProjectModel (pure reduceProjectState + selectors) & thin useProjectState hook
+  engine/       # Geometry, calibration, 2.5D solar engine, placement, schedule, & canvasInteraction
+  hooks/        # useCanvasInteraction (drag, Sun Map brush, hover, Escape, viewport) & useAssetUrls
+  services/     # ProjectStorage, AppPrefs, SiteIngestion, ProviderTransport, OfflineFixtures, PDF/PNG exports
   components/   # Full-bleed canvas layers, HUD overlays, inspectors, and modals
-  state/        # Project, Site Base, and Design Scenario state management
   data/         # 144 bundled Plant Species and sample property fixture
   types/        # Canonical TypeScript domain contracts
-  constants/    # Shared storage keys and constants
+  constants/    # Shared storage keys, quick-tour steps, and constants
 e2e/            # Playwright E2E workflows and HUD collision guardrails
-scripts/        # Glossary compliance checker (check-glossary.mjs)
+scripts/        # Check runner (check.mjs), glossary, CSS duplicate, and dist path checks
 docs/           # Architecture Decision Records (docs/adr/) and agent guides (docs/agents/)
 vite-plugin-vision-proxy.ts  # Local companion proxy for /api/vision/*
 ```
+
+### Deepened Module Seams
+
+- **`ProjectModel`** ([src/state/projectModel.ts](src/state/projectModel.ts)): Pure in-process `reduceProjectState(state, action)` and selectors consumed via `dispatch` from [useProjectState.ts](src/state/useProjectState.ts).
+- **`ProjectStorage`** ([src/services/projectStorage.ts](src/services/projectStorage.ts)): Unified IndexedDB/in-memory persistence, asset blob/URL lifecycle, and Zod-validated `.gardenbeaver` ZIP archive round-trips.
+- **`AppPrefs` & `ProviderTransport`** ([src/services/appPrefs.ts](src/services/appPrefs.ts), [src/services/providerTransport.ts](src/services/providerTransport.ts)): Consolidated `localStorage` preferences over a `StorageLike` adapter, plus pure HTTP wire-formatting shared by `SiteIngestion`, `plantLookup.ts`, and `vite-plugin-vision-proxy.ts`.
+- **`SiteIngestion`** ([src/services/siteIngestion.ts](src/services/siteIngestion.ts)): Survey/PDF upload, EXIF/GPS photo ingestion, two-pass locate-and-crop vision extraction, CAD snapping, and photo analysis returning pure patches for `ProjectModel`.
+- **`CanvasInteraction`** ([src/engine/canvasInteraction.ts](src/engine/canvasInteraction.ts), [src/hooks/useCanvasInteraction.ts](src/hooks/useCanvasInteraction.ts)): Unified drag, **Sun Map** brush, hover/cursor telemetry (`cursorStore`), **Coordinate Grid** snap, `Escape` cancellation, and viewport pan/zoom.
 
 ## Repository Setup & Documentation
 
