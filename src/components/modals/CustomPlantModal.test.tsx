@@ -168,31 +168,47 @@ describe('CustomPlantModal', () => {
     });
   });
 
-  it('shows iNaturalist & Wikipedia attribution banner when matched via public botanical API', async () => {
+  it('shows Wikipedia & Wikidata attribution banner when matched via public botanical API', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url.startsWith('https://api.inaturalist.org/v1/taxa')) {
+      if (url.startsWith('https://en.wikipedia.org/w/api.php') && url.includes('list=search')) {
         return new Response(
           JSON.stringify({
-            results: [
-              {
-                name: 'Zzyzxia fernalis',
-                rank: 'species',
-                preferred_common_name: 'Zzyzx Fern',
-                wikipedia_url: 'https://en.wikipedia.org/wiki/Zzyzxia_fernalis',
-              },
-            ],
+            query: {
+              search: [
+                {
+                  title: 'Zzyzxia fernalis',
+                  snippet: 'Zzyzxia fernalis is a shade-loving perennial plant.',
+                },
+              ],
+            },
           }),
           { status: 200, headers: { 'content-type': 'application/json' } },
         );
       }
-      if (url.startsWith('https://en.wikipedia.org/w/api.php')) {
+      if (url.startsWith('https://en.wikipedia.org/w/api.php') && url.includes('prop=extracts')) {
         return new Response(
           JSON.stringify({
             query: {
               pages: {
                 '1': {
+                  title: 'Zzyzxia fernalis',
                   extract: 'Zzyzxia fernalis is a shade-loving perennial growing 2 ft tall.',
+                  pageprops: { wikibase_item: 'Q999999' },
+                },
+              },
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (url.startsWith('https://www.wikidata.org/w/api.php')) {
+        return new Response(
+          JSON.stringify({
+            entities: {
+              Q999999: {
+                claims: {
+                  P225: [{ mainsnak: { datavalue: { value: 'Zzyzxia fernalis' } } }],
                 },
               },
             },
@@ -211,7 +227,7 @@ describe('CustomPlantModal', () => {
 
     await waitFor(() => {
       expect(
-        screen.getByText(/Matched via iNaturalist & Wikipedia — review sun\/spread\./i),
+        screen.getByText(/Matched via Wikipedia & Wikidata — review sun\/spread\./i),
       ).toBeInTheDocument();
     });
     expect(screen.getByLabelText(/Botanical Name/i)).toHaveValue('Zzyzxia fernalis');

@@ -22,7 +22,12 @@ export interface PlantLookupOptions {
 export type PlantSpeciesDraft = Omit<PlantSpecies, 'id' | 'isCustom'>;
 
 export interface PlantLookupResult {
-  source: 'catalog-match' | 'ai-provider' | 'botanical-api' | 'offline-heuristic';
+  source:
+    | 'catalog-match'
+    | 'horticultural-index'
+    | 'ai-provider'
+    | 'botanical-api'
+    | 'offline-heuristic';
   draft: PlantSpeciesDraft;
   apiSourceLabel?: string;
   warning?: string;
@@ -261,6 +266,190 @@ function findCatalogMatch(query: string): PlantSpecies | undefined {
       (s) => s.commonName.toLowerCase().includes(q) || s.botanicalName.toLowerCase().includes(q),
     )
   );
+}
+
+interface ParsedCultivarQuery {
+  rawQuery: string;
+  cleanedQuery: string;
+  strippedParent?: string;
+  exactParentCandidates: string[];
+  hasExplicitCultivar: boolean;
+}
+
+function parseCultivarQuery(query: string): ParsedCultivarQuery {
+  const rawQuery = query.trim();
+  const cleanedQuery = rawQuery.replace(/[®™]/g, '').replace(/\s+/g, ' ').trim();
+
+  // Strip quoted cultivar names ('Limelight', "Red Sunset") or "cv. X"
+  const withoutQuoted = cleanedQuery
+    .replace(/\s*['‘’][^'‘’]+['‘’]/g, '')
+    .replace(/\s*["“”][^"“”]+["“”]/g, '')
+    .replace(/\s+\bcv\.?\s+[A-Z][\w-]*(?:\s+[A-Z][\w-]*)?/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const hasExplicitCultivar = withoutQuoted.length >= 3 && withoutQuoted !== cleanedQuery;
+  const exactParentCandidates: string[] = [];
+
+  // Trailing parent noun/genus fallback for multi-word nursery names
+  // e.g. "Firelight Tidbit Hydrangea" -> "Hydrangea", "Acer rubrum Burgundy Belle" -> "Acer rubrum"
+  const tokens = withoutQuoted.split(/\s+/).filter(Boolean);
+  if (tokens.length >= 2) {
+    const firstTwo = `${tokens[0]} ${tokens[1]}`;
+    if (firstTwo.length >= 5) {
+      exactParentCandidates.push(firstTwo);
+    }
+    const lastToken = tokens[tokens.length - 1]!;
+    if (lastToken.length >= 4 && !exactParentCandidates.includes(lastToken)) {
+      exactParentCandidates.push(lastToken);
+    }
+  }
+
+  return {
+    rawQuery,
+    cleanedQuery,
+    strippedParent: hasExplicitCultivar ? withoutQuoted : undefined,
+    exactParentCandidates,
+    hasExplicitCultivar,
+  };
+}
+
+interface HorticulturalIndexEntry {
+  commonName: string;
+  botanicalName: string;
+  stratum: VerticalStratum;
+  foliage: FoliageType;
+  matureWidthFt: number;
+  yearOneWidthFt: number;
+  matureHeightFt: number;
+  sunMinHours: number;
+  sunMaxHours: number;
+  zoneMin: number;
+  zoneMax: number;
+  moisture: MoistureLevel[];
+  bloomSeason: string;
+  bloomColor: string;
+  foliageColor: string;
+  notes: string;
+  aliases?: string[];
+}
+
+let cachedHorticulturalIndexPromise: Promise<readonly HorticulturalIndexEntry[]> | null = null;
+
+async function loadHorticulturalIndex(): Promise<readonly HorticulturalIndexEntry[]> {
+  if (!cachedHorticulturalIndexPromise) {
+    cachedHorticulturalIndexPromise = import('../data/horticulturalIndex.json')
+      .then((mod) => (Array.isArray(mod.default) ? (mod.default as HorticulturalIndexEntry[]) : []))
+      .catch(() => []);
+  }
+  return cachedHorticulturalIndexPromise;
+}
+
+function matchIndexEntry(
+  entries: readonly HorticulturalIndexEntry[],
+  query: string,
+  exactOnly = false,
+): HorticulturalIndexEntry | undefined {
+  const q = query.trim().toLowerCase();
+  if (q.length < 3) return undefined;
+  const exact = entries.find(
+    (e) =>
+      e.commonName.toLowerCase() === q ||
+      e.botanicalName.toLowerCase() === q ||
+      e.aliases?.some((a) => a.toLowerCase() === q),
+  );
+  if (exact || exactOnly) return exact;
+  return entries.find(
+    (e) =>
+      e.commonName.toLowerCase().includes(q) ||
+      e.botanicalName.toLowerCase().includes(q) ||
+      e.aliases?.some((a) => a.toLowerCase().includes(q)),
+  );
+}
+
+interface IndexMatchResult {
+  draft: PlantSpeciesDraft;
+  matchedParentName?: string;
+}
+
+async function findHorticulturalIndexMatch(
+  query: string,
+  takenCodes: ReadonlySet<string>,
+  allowParentFallback = true,
+): Promise<IndexMatchResult | null> {
+  const entries = await loadHorticulturalIndex();
+  if (entries.length === 0) return null;
+
+  const parsed = parseCultivarQuery(query);
+  const direct = matchIndexEntry(entries, parsed.cleanedQuery);
+  if (direct) {
+    const { aliases: _a, ...rest } = direct;
+    void _a;
+    return {
+      draft: {
+        ...rest,
+        code: makeUniqueThreeLetterCode(makeThreeLetterCode(rest.commonName), rest.commonName, takenCodes),
+      },
+    };
+  }
+
+  if (!allowParentFallback) return null;
+
+  if (parsed.strippedParent) {
+    const parentCatalog = findCatalogMatch(parsed.strippedParent);
+    if (parentCatalog) {
+      const { id: _id, isCustom: _c, ...rest } = parentCatalog;
+      void _id;
+      void _c;
+      return {
+        draft: rest,
+        matchedParentName: parentCatalog.commonName,
+      };
+    }
+    const parentIndex = matchIndexEntry(entries, parsed.strippedParent);
+    if (parentIndex) {
+      const { aliases: _a, ...rest } = parentIndex;
+      void _a;
+      return {
+        draft: {
+          ...rest,
+          code: makeUniqueThreeLetterCode(makeThreeLetterCode(rest.commonName), rest.commonName, takenCodes),
+        },
+        matchedParentName: parentIndex.commonName,
+      };
+    }
+  }
+
+  // Only match exact parent species/aliases for unquoted multi-word queries when explicit cultivar or post-API fallback
+  for (const candidate of parsed.exactParentCandidates) {
+    const q = candidate.toLowerCase();
+    const exactCatalog = STARTER_PLANT_CATALOG.find(
+      (s) => s.commonName.toLowerCase() === q || s.botanicalName.toLowerCase() === q,
+    );
+    if (exactCatalog) {
+      const { id: _id, isCustom: _c, ...rest } = exactCatalog;
+      void _id;
+      void _c;
+      return {
+        draft: rest,
+        matchedParentName: exactCatalog.commonName,
+      };
+    }
+    const exactIndex = matchIndexEntry(entries, candidate, true);
+    if (exactIndex) {
+      const { aliases: _a, ...rest } = exactIndex;
+      void _a;
+      return {
+        draft: {
+          ...rest,
+          code: makeUniqueThreeLetterCode(makeThreeLetterCode(rest.commonName), rest.commonName, takenCodes),
+        },
+        matchedParentName: exactIndex.commonName,
+      };
+    }
+  }
+
+  return null;
 }
 
 function sanitizeDraft(raw: Record<string, unknown>, fallback: PlantSpeciesDraft): PlantSpeciesDraft {
@@ -529,23 +718,237 @@ export function extractTraitsFromSummary(
   };
 }
 
-interface INatTaxon {
-  id?: number;
-  name?: string;
-  rank?: string;
-  preferred_common_name?: string;
-  wikipedia_summary?: string;
-  wikipedia_url?: string;
+interface WikiSearchItem {
+  title?: string;
+  snippet?: string;
 }
 
-interface INatTaxaResponse {
-  results?: INatTaxon[];
-}
-
-interface MediaWikiResponse {
+interface MediaWikiSearchResponse {
   query?: {
-    pages?: Record<string, { title?: string; extract?: string }>;
+    search?: WikiSearchItem[];
+    pages?: Record<
+      string,
+      {
+        title?: string;
+        extract?: string;
+        pageprops?: {
+          wikibase_item?: string;
+        };
+      }
+    >;
   };
+}
+
+interface WikidataClaimValue {
+  mainsnak?: {
+    datavalue?: {
+      value?:
+        | string
+        | {
+            amount?: string;
+            unit?: string;
+          };
+    };
+  };
+}
+
+interface WikidataEntitiesResponse {
+  entities?: Record<
+    string,
+    {
+      labels?: {
+        en?: { value?: string };
+      };
+      claims?: Record<string, WikidataClaimValue[]>;
+    }
+  >;
+}
+
+const PLANT_SNIPPET_RE =
+  /\b(plant|tree|shrub|flower|flowering|perennial|cultivar|species|genus|botanical|flora|ornamental|herbaceous|deciduous|evergreen|vine|fern|grass|garden|horticultur)/i;
+const NON_PLANT_SNIPPET_RE =
+  /\b(song|album|film|movie|novel|band|video game|television|episode|football|basketball|politician|disambiguation)\b/i;
+
+function pickBestWikiSearchResult(
+  results: readonly WikiSearchItem[],
+  query: string,
+): WikiSearchItem | undefined {
+  if (results.length === 0) return undefined;
+  const q = query.trim().toLowerCase();
+
+  let best: WikiSearchItem | undefined;
+  let bestScore = -Infinity;
+
+  for (const item of results) {
+    const title = item.title?.trim() ?? '';
+    if (!title) continue;
+    const titleLower = title.toLowerCase();
+    const snippet = stripHtmlTags(item.snippet ?? '');
+
+    if (titleLower.includes('(disambiguation)') || /\bmay refer to\b/i.test(snippet)) {
+      continue;
+    }
+
+    let score = 0;
+    if (titleLower === q) score += 12;
+    else if (titleLower.includes(q)) score += 6;
+    if (PLANT_SNIPPET_RE.test(snippet) || PLANT_SNIPPET_RE.test(title)) score += 8;
+    if (NON_PLANT_SNIPPET_RE.test(snippet) || NON_PLANT_SNIPPET_RE.test(title)) score -= 15;
+
+    if (score > bestScore) {
+      bestScore = score;
+      best = item;
+    }
+  }
+
+  return bestScore > -5 ? best : undefined;
+}
+
+function parseWikidataQuantityFt(claims: WikidataClaimValue[] | undefined): number | undefined {
+  if (!Array.isArray(claims) || claims.length === 0) return undefined;
+  for (const claim of claims) {
+    const val = claim.mainsnak?.datavalue?.value;
+    if (!val || typeof val !== 'object') continue;
+    const rawAmount = Number(val.amount);
+    if (!Number.isFinite(rawAmount) || rawAmount <= 0) continue;
+    const unitUri = val.unit ?? '';
+    if (unitUri.endsWith('/Q11573')) {
+      return roundTenth(rawAmount * 3.28084); // meter
+    }
+    if (unitUri.endsWith('/Q174728')) {
+      return roundTenth(rawAmount / 30.48); // centimeter
+    }
+    if (unitUri.endsWith('/Q3710')) {
+      return roundTenth(rawAmount); // foot
+    }
+    if (unitUri.endsWith('/Q218593')) {
+      return roundTenth(rawAmount / 12); // inch
+    }
+  }
+  return undefined;
+}
+
+function parseWikidataStringClaim(claims: WikidataClaimValue[] | undefined): string | undefined {
+  if (!Array.isArray(claims) || claims.length === 0) return undefined;
+  for (const claim of claims) {
+    const val = claim.mainsnak?.datavalue?.value;
+    if (typeof val === 'string' && val.trim()) {
+      return val.trim();
+    }
+  }
+  return undefined;
+}
+
+async function fetchWikipediaAndWikidata(
+  searchQuery: string,
+  originalQuery: string,
+  fetchFn: typeof fetch,
+  takenCodes: ReadonlySet<string>,
+): Promise<{ draft: PlantSpeciesDraft; apiSourceLabel: string } | null> {
+  const searchUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
+    searchQuery,
+  )}&srlimit=5&format=json&origin=*`;
+
+  const searchData = await fetchJsonWithTimeout<MediaWikiSearchResponse>(fetchFn, searchUrl);
+  const searchHits = Array.isArray(searchData?.query?.search) ? searchData.query.search : [];
+  const bestHit = pickBestWikiSearchResult(searchHits, searchQuery);
+  if (!bestHit?.title) {
+    return null;
+  }
+
+  const pageUrl = `https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*&prop=extracts|pageprops&exintro=1&explaintext=1&redirects=1&titles=${encodeURIComponent(
+    bestHit.title,
+  )}`;
+  const pageData = await fetchJsonWithTimeout<MediaWikiSearchResponse>(fetchFn, pageUrl);
+  const pages = pageData?.query?.pages ? Object.values(pageData.query.pages) : [];
+  const matchedPage = pages.find((p) => typeof p.extract === 'string' && p.extract.trim());
+  const wikiExtract = matchedPage?.extract?.trim() ?? '';
+  if (!wikiExtract) {
+    return null;
+  }
+
+  const wikidataId = matchedPage?.pageprops?.wikibase_item?.trim();
+  let wikidataTaxonName: string | undefined;
+  let wikidataHeightFt: number | undefined;
+  let wikidataWidthFt: number | undefined;
+  let hasWikidata = false;
+
+  if (wikidataId) {
+    const wdUrl = `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${encodeURIComponent(
+      wikidataId,
+    )}&props=claims|labels&languages=en&format=json&origin=*`;
+    const wdData = await fetchJsonWithTimeout<WikidataEntitiesResponse>(fetchFn, wdUrl);
+    const entity = wdData?.entities?.[wikidataId];
+    if (entity?.claims) {
+      hasWikidata = true;
+      wikidataTaxonName = parseWikidataStringClaim(entity.claims.P225);
+      wikidataHeightFt = parseWikidataQuantityFt(entity.claims.P2048);
+      wikidataWidthFt = parseWikidataQuantityFt(entity.claims.P2049);
+    }
+  }
+
+  const pageTitle = matchedPage?.title?.trim() || bestHit.title.trim();
+  const commonName = originalQuery.trim() || pageTitle;
+  const botanicalName = wikidataTaxonName || pageTitle;
+  const apiSourceLabel = hasWikidata ? 'Wikipedia & Wikidata' : 'Wikipedia';
+
+  const heuristicBase = inferOfflineHeuristic(`${commonName} ${botanicalName}`);
+  const enriched = extractTraitsFromSummary(wikiExtract, {
+    ...heuristicBase,
+    commonName,
+    botanicalName,
+  });
+
+  const matureHeightFt =
+    wikidataHeightFt !== undefined && enriched.matureHeightFt === heuristicBase.matureHeightFt
+      ? clampNum(wikidataHeightFt, 0.2, 120, enriched.matureHeightFt)
+      : enriched.matureHeightFt;
+  const matureWidthFt =
+    wikidataWidthFt !== undefined && enriched.matureWidthFt === heuristicBase.matureWidthFt
+      ? clampNum(wikidataWidthFt, 0.5, 80, enriched.matureWidthFt)
+      : enriched.matureWidthFt;
+
+  return {
+    apiSourceLabel,
+    draft: {
+      ...enriched,
+      commonName,
+      botanicalName,
+      matureHeightFt,
+      matureWidthFt,
+      yearOneWidthFt: roundTenth(clampNum(matureWidthFt * 0.4, 0.25, matureWidthFt, enriched.yearOneWidthFt)),
+      code: makeUniqueThreeLetterCode(enriched.code, commonName, takenCodes),
+    },
+  };
+}
+
+async function lookupPublicBotanicalApi(
+  query: string,
+  fetchFn: typeof fetch,
+  takenCodes: ReadonlySet<string>,
+): Promise<{ draft: PlantSpeciesDraft; apiSourceLabel: string; matchedParentName?: string } | null> {
+  const parsed = parseCultivarQuery(query);
+  const direct = await fetchWikipediaAndWikidata(parsed.cleanedQuery, query, fetchFn, takenCodes);
+  if (direct) {
+    return direct;
+  }
+
+  if (parsed.strippedParent) {
+    const parentResult = await fetchWikipediaAndWikidata(
+      parsed.strippedParent,
+      query,
+      fetchFn,
+      takenCodes,
+    );
+    if (parentResult) {
+      return {
+        ...parentResult,
+        matchedParentName: parentResult.draft.botanicalName || parsed.strippedParent,
+      };
+    }
+  }
+
+  return null;
 }
 
 async function fetchJsonWithTimeout<T>(
@@ -568,82 +971,6 @@ async function fetchJsonWithTimeout<T>(
   } finally {
     if (timer !== null) clearTimeout(timer);
   }
-}
-
-function pickBestINatTaxon(results: readonly INatTaxon[], query: string): INatTaxon | undefined {
-  if (results.length === 0) return undefined;
-  const q = query.trim().toLowerCase();
-  return (
-    results.find(
-      (t) =>
-        t.preferred_common_name?.toLowerCase() === q ||
-        t.name?.toLowerCase() === q,
-    ) ??
-    results.find((t) => t.rank === 'species') ??
-    results[0]
-  );
-}
-
-function extractWikipediaTitle(wikipediaUrl: string | undefined, fallbackName: string): string {
-  if (wikipediaUrl) {
-    try {
-      const parsed = new URL(wikipediaUrl);
-      const lastSeg = parsed.pathname.split('/').filter(Boolean).pop();
-      if (lastSeg) return decodeURIComponent(lastSeg);
-    } catch {
-      // ignore invalid URL
-    }
-  }
-  return fallbackName;
-}
-
-async function lookupPublicBotanicalApi(
-  query: string,
-  fetchFn: typeof fetch,
-  takenCodes: ReadonlySet<string>,
-): Promise<{ draft: PlantSpeciesDraft; apiSourceLabel: string } | null> {
-  const inatUrl = `https://api.inaturalist.org/v1/taxa?q=${encodeURIComponent(
-    query,
-  )}&iconic_taxa=Plantae&rank=species,subspecies,variety&per_page=5`;
-
-  const inatData = await fetchJsonWithTimeout<INatTaxaResponse>(fetchFn, inatUrl);
-  const results = Array.isArray(inatData?.results) ? inatData.results : [];
-  const taxon = pickBestINatTaxon(results, query);
-  if (!taxon || !taxon.name) {
-    return null;
-  }
-
-  const botanicalName = taxon.name.trim();
-  const commonName = taxon.preferred_common_name?.trim() || query;
-  const wikiTitle = extractWikipediaTitle(taxon.wikipedia_url, botanicalName);
-
-  const wikiUrl = `https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*&prop=extracts&exintro=1&explaintext=1&redirects=1&titles=${encodeURIComponent(
-    wikiTitle,
-  )}`;
-  const wikiData = await fetchJsonWithTimeout<MediaWikiResponse>(fetchFn, wikiUrl);
-  const pages = wikiData?.query?.pages ? Object.values(wikiData.query.pages) : [];
-  const wikiExtract = pages.find((p) => typeof p.extract === 'string' && p.extract.trim())?.extract?.trim() ?? '';
-
-  const combinedSummary = wikiExtract || taxon.wikipedia_summary || '';
-  const hasWiki = Boolean(wikiExtract);
-  const apiSourceLabel = hasWiki ? 'iNaturalist & Wikipedia' : 'iNaturalist';
-
-  const heuristicBase = inferOfflineHeuristic(`${commonName} ${botanicalName}`);
-  const enriched = extractTraitsFromSummary(combinedSummary, {
-    ...heuristicBase,
-    commonName,
-    botanicalName,
-  });
-
-  return {
-    apiSourceLabel,
-    draft: {
-      ...enriched,
-      commonName,
-      botanicalName,
-      code: makeUniqueThreeLetterCode(enriched.code, commonName, takenCodes),
-    },
-  };
 }
 
 async function attemptDirectByokLookup(
@@ -677,12 +1004,12 @@ async function attemptDirectByokLookup(
   }
 }
 
-function buildFallbackResult(
+async function buildFallbackResult(
   trimmedQuery: string,
   heuristic: PlantSpeciesDraft,
   reasonPrefix: string,
   takenCodes: ReadonlySet<string>,
-): PlantLookupResult {
+): Promise<PlantLookupResult> {
   const catalogHit = findCatalogMatch(trimmedQuery);
   if (catalogHit) {
     const { id: _id, isCustom: _c, ...rest } = catalogHit;
@@ -694,6 +1021,19 @@ function buildFallbackResult(
       warning: reasonPrefix
         ? `${reasonPrefix}; loaded matching offline catalog template.`
         : undefined,
+    };
+  }
+  const indexHit = await findHorticulturalIndexMatch(trimmedQuery, takenCodes);
+  if (indexHit) {
+    const parentNote = indexHit.matchedParentName
+      ? `Matched parent species (${indexHit.matchedParentName}) — cultivar mature height/spread may differ.`
+      : undefined;
+    return {
+      source: 'horticultural-index',
+      draft: indexHit.draft,
+      warning: reasonPrefix
+        ? `${reasonPrefix}; ${parentNote ?? 'loaded matching horticultural index entry.'}`
+        : parentNote,
     };
   }
   return {
@@ -713,8 +1053,9 @@ function buildFallbackResult(
  * Chain:
  * 1. Configured AI (proxy `/api/vision/plant-lookup`, or direct BYOK fetch on static hosts)
  * 2. Starter Catalog match
- * 3. Keyless public botanical API (iNaturalist Taxa + Wikipedia summary parsing)
- * 4. Improved offline botanical heuristics
+ * 3. Lazy-loaded Horticultural Index (cultivars, flowers, trees, parent-species fallback)
+ * 4. Keyless CORS-enabled public botanical API (Wikipedia Search + Wikidata)
+ * 5. Deterministic offline botanical heuristics
  */
 export async function lookupPlantSpeciesSpecs(
   query: string,
@@ -799,7 +1140,7 @@ export async function lookupPlantSpeciesSpecs(
     }
   }
 
-  // 2. Starter Catalog match before external botanical API
+  // 2. Starter Catalog match before horticultural index / external API
   const catalogHit = findCatalogMatch(trimmed);
   if (catalogHit) {
     const { id: _id, isCustom: _c, ...rest } = catalogHit;
@@ -814,20 +1155,60 @@ export async function lookupPlantSpeciesSpecs(
     };
   }
 
-  // 3. Keyless, CORS-enabled Public Botanical API (iNaturalist + Wikipedia)
+  // 3. Lazy-loaded Horticultural Index (exact/substring match, plus explicit cultivar parent fallback)
+  const parsedQuery = parseCultivarQuery(trimmed);
+  const indexHit = await findHorticulturalIndexMatch(
+    trimmed,
+    takenCodes,
+    parsedQuery.hasExplicitCultivar,
+  );
+  if (indexHit) {
+    const parentNote = indexHit.matchedParentName
+      ? `Matched parent species (${indexHit.matchedParentName}) — cultivar mature height/spread may differ.`
+      : undefined;
+    return {
+      source: 'horticultural-index',
+      draft: indexHit.draft,
+      warning: aiFailureReason
+        ? `${aiFailureReason}; ${parentNote ?? 'loaded matching horticultural index entry.'}`
+        : parentNote,
+    };
+  }
+
+  // 4. Keyless, CORS-enabled Public Botanical API (Wikipedia Search + Wikidata)
   const botanicalResult = await lookupPublicBotanicalApi(trimmed, fetchFn, takenCodes);
   if (botanicalResult) {
+    const parentNote = botanicalResult.matchedParentName
+      ? `Matched parent species (${botanicalResult.matchedParentName}) via ${botanicalResult.apiSourceLabel} — cultivar mature height/spread may differ.`
+      : undefined;
     return {
       source: 'botanical-api',
       draft: botanicalResult.draft,
       apiSourceLabel: botanicalResult.apiSourceLabel,
       warning: aiFailureReason
-        ? `${aiFailureReason}; matched via ${botanicalResult.apiSourceLabel} — review sun/spread.`
-        : undefined,
+        ? `${aiFailureReason}; ${parentNote ?? `matched via ${botanicalResult.apiSourceLabel} — review sun/spread.`}`
+        : parentNote,
     };
   }
 
-  // 4. Deterministic offline heuristics
+  // 4b. Post-API parent-species fallback for unquoted multi-word nursery names
+  if (!parsedQuery.hasExplicitCultivar && parsedQuery.exactParentCandidates.length > 0) {
+    const postApiParentHit = await findHorticulturalIndexMatch(trimmed, takenCodes, true);
+    if (postApiParentHit) {
+      const parentNote = postApiParentHit.matchedParentName
+        ? `Matched parent species (${postApiParentHit.matchedParentName}) — cultivar mature height/spread may differ.`
+        : undefined;
+      return {
+        source: 'horticultural-index',
+        draft: postApiParentHit.draft,
+        warning: aiFailureReason
+          ? `${aiFailureReason}; ${parentNote ?? 'loaded matching horticultural index entry.'}`
+          : parentNote,
+      };
+    }
+  }
+
+  // 5. Deterministic offline heuristics
   return {
     source: 'offline-heuristic',
     draft: {

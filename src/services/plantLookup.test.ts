@@ -180,7 +180,7 @@ describe('plantLookup', () => {
     expect(fallbackRes.warning).toMatch(/offline/i);
   });
 
-  it('checks Starter Catalog before calling iNaturalist/Wikipedia when AI is unconfigured', async () => {
+  it('checks Starter Catalog before calling Wikipedia/Wikidata when AI is unconfigured', async () => {
     const fetchSpy = vi.fn();
     const res = await lookupPlantSpeciesSpecs('Oakleaf Hydrangea', {
       fetchFn: fetchSpy as unknown as typeof fetch,
@@ -189,26 +189,51 @@ describe('plantLookup', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it('looks up novel species via keyless iNaturalist + Wikipedia APIs and parses summary traits', async () => {
+  it('matches popular cultivars and flowers from the lazy-loaded horticultural index without network calls', async () => {
+    const fetchSpy = vi.fn();
+    const res = await lookupPlantSpeciesSpecs('Limelight Hydrangea', {
+      fetchFn: fetchSpy as unknown as typeof fetch,
+    });
+    expect(res.source).toBe('horticultural-index');
+    expect(res.draft.botanicalName).toBe("Hydrangea paniculata 'Limelight'");
+    expect(res.draft.stratum).toBe('Shrub');
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('falls back to parent species with a cultivar warning when an unknown cultivar is searched', async () => {
+    const fetchSpy = vi.fn();
+    const res = await lookupPlantSpeciesSpecs("Oakleaf Hydrangea 'Zzyzx Dwarf'", {
+      fetchFn: fetchSpy as unknown as typeof fetch,
+    });
+    expect(res.source).toBe('horticultural-index');
+    expect(res.draft.commonName).toMatch(/Oakleaf Hydrangea/i);
+    expect(res.warning).toMatch(/Matched parent species.*cultivar mature height\/spread may differ/i);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('looks up novel species via keyless Wikipedia Search + Wikidata APIs and parses traits', async () => {
     const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url.startsWith('https://api.inaturalist.org/v1/taxa')) {
+      if (url.startsWith('https://en.wikipedia.org/w/api.php') && url.includes('list=search')) {
         return new Response(
           JSON.stringify({
-            results: [
-              {
-                id: 12345,
-                name: 'Zzyzxia montana',
-                rank: 'species',
-                preferred_common_name: 'Zzyzx Mountain Shrub',
-                wikipedia_url: 'https://en.wikipedia.org/wiki/Zzyzxia_montana',
-              },
-            ],
+            query: {
+              search: [
+                {
+                  title: 'Zzyzx Shrub (song)',
+                  snippet: 'A 2019 pop song by Zzyzx.',
+                },
+                {
+                  title: 'Zzyzxia montana',
+                  snippet: 'Zzyzxia montana is an ornamental evergreen shrub.',
+                },
+              ],
+            },
           }),
           { status: 200, headers: { 'content-type': 'application/json' } },
         );
       }
-      if (url.startsWith('https://en.wikipedia.org/w/api.php')) {
+      if (url.startsWith('https://en.wikipedia.org/w/api.php') && url.includes('prop=extracts')) {
         return new Response(
           JSON.stringify({
             query: {
@@ -216,7 +241,40 @@ describe('plantLookup', () => {
                 '999': {
                   title: 'Zzyzxia montana',
                   extract:
-                    'Zzyzxia montana is an evergreen shrub that grows up to 6 ft tall with a spread of 5 ft. It thrives in full sun in hardiness zones 6-9 and blooms in spring with white flowers.',
+                    'Zzyzxia montana is an evergreen shrub that thrives in full sun in hardiness zones 6-9 and blooms in spring with white flowers.',
+                  pageprops: { wikibase_item: 'Q123456' },
+                },
+              },
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (url.startsWith('https://www.wikidata.org/w/api.php')) {
+        return new Response(
+          JSON.stringify({
+            entities: {
+              Q123456: {
+                claims: {
+                  P225: [{ mainsnak: { datavalue: { value: 'Zzyzxia montana' } } }],
+                  P2048: [
+                    {
+                      mainsnak: {
+                        datavalue: {
+                          value: { amount: '+6', unit: 'http://www.wikidata.org/entity/Q3710' },
+                        },
+                      },
+                    },
+                  ],
+                  P2049: [
+                    {
+                      mainsnak: {
+                        datavalue: {
+                          value: { amount: '+5', unit: 'http://www.wikidata.org/entity/Q3710' },
+                        },
+                      },
+                    },
+                  ],
                 },
               },
             },
@@ -232,9 +290,9 @@ describe('plantLookup', () => {
     });
 
     expect(res.source).toBe('botanical-api');
-    expect(res.apiSourceLabel).toBe('iNaturalist & Wikipedia');
+    expect(res.apiSourceLabel).toBe('Wikipedia & Wikidata');
     expect(res.draft.botanicalName).toBe('Zzyzxia montana');
-    expect(res.draft.commonName).toBe('Zzyzx Mountain Shrub');
+    expect(res.draft.commonName).toBe('Zzyzx Shrub');
     expect(res.draft.stratum).toBe('Shrub');
     expect(res.draft.foliage).toBe('Evergreen');
     expect(res.draft.matureHeightFt).toBe(6);
