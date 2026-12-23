@@ -23,9 +23,10 @@ describe('sampleSite and useProjectState', () => {
     expect(INITIAL_SCENARIOS[1]?.featureStatuses['west-cypress-screen']).toBe('Remove');
   });
 
-  it('manages workflow mode, scenario switching, units, grid snap, and pan tool cleanly', () => {
+  it('manages workflow mode, scenario switching, units, grid snap, and pan tool cleanly', async () => {
     const storage = createProjectStorage(createMemoryStorageAdapter());
     const { result } = renderHook(() => useProjectState({ storage }));
+    await waitFor(() => expect(result.current.isHydrated).toBe(true));
 
     expect(result.current.state.units).toBe('imperial');
     expect(result.current.state.snapToGrid).toBe(true);
@@ -246,9 +247,10 @@ describe('sampleSite and useProjectState', () => {
     expect(third.result.current.state.activeTab).toBe('site-review');
   });
 
-  it('isolates Keep/Remove feature statuses and sunOverrides per Design Scenario while updating SiteBase heights', () => {
+  it('isolates Keep/Remove feature statuses and sunOverrides per Design Scenario while updating SiteBase heights', async () => {
     const storage = createProjectStorage(createMemoryStorageAdapter());
     const { result } = renderHook(() => useProjectState({ storage }));
+    await waitFor(() => expect(result.current.isHydrated).toBe(true));
     const firstScenarioId = INITIAL_SCENARIOS[0]!.id;
     const secondScenarioId = INITIAL_SCENARIOS[1]!.id;
 
@@ -307,9 +309,10 @@ describe('sampleSite and useProjectState', () => {
     expect(result.current.activeScenario.featureHeightOverrides?.['front-red-maple']).toBeUndefined();
   });
 
-  it('authors new curved Garden Beds, edits metadata, reshapes/toggles/inserts/deletes vertices, and punches cutouts', () => {
+  it('authors new curved Garden Beds, edits metadata, reshapes/toggles/inserts/deletes vertices, and punches cutouts', async () => {
     const storage = createProjectStorage(createMemoryStorageAdapter());
     const { result } = renderHook(() => useProjectState({ storage }));
+    await waitFor(() => expect(result.current.isHydrated).toBe(true));
     const initialCount = result.current.activeScenario.gardenBeds.length;
 
     // 1. Draw a new 4-point Garden Bed
