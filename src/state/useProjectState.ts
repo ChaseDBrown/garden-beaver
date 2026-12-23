@@ -1538,6 +1538,7 @@ export function useProjectState(options: UseProjectStateOptions = {}) {
 
   const [state, rawDispatch] = useReducer(projectReducer, undefined, createInitialProjectState);
   const [isHydrated, setIsHydrated] = useState(false);
+  const [hasPersistedProject, setHasPersistedProject] = useState(false);
 
   const hasUserMutatedRef = useRef(false);
   const skipNextPersistRef = useRef(false);
@@ -1558,9 +1559,12 @@ export function useProjectState(options: UseProjectStateOptions = {}) {
     loadProjectRecord({ dbName })
       .then((record) => {
         if (cancelled) return;
-        if (record && !hasUserMutatedRef.current) {
-          skipNextPersistRef.current = true;
-          rawDispatch({ type: 'HYDRATE_PROJECT', record });
+        if (record) {
+          setHasPersistedProject(true);
+          if (!hasUserMutatedRef.current) {
+            skipNextPersistRef.current = true;
+            rawDispatch({ type: 'HYDRATE_PROJECT', record });
+          }
         }
         setIsHydrated(true);
       })
@@ -1974,6 +1978,7 @@ export function useProjectState(options: UseProjectStateOptions = {}) {
   return {
     ...state,
     isHydrated,
+    hasPersistedProject,
     activeScenario,
     selectedBed,
     allSpecies,
