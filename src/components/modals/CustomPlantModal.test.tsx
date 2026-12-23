@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { getDefaultVisionSettings, type VisionSettings } from '../../services/visionExtraction';
+import { getDefaultVisionSettings, type VisionSettings } from '../../services/appPrefs';
 import { CustomPlantModal } from './CustomPlantModal';
 
 describe('CustomPlantModal', () => {

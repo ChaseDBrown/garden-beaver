@@ -1,19 +1,21 @@
 import { describe, expect, it, vi } from 'vitest';
 import { INITIAL_SITE_BASE } from '../data/sampleSite';
 import {
-  applyObstacleSetbacks,
-  computeNorthAngleFromBearing,
   getDefaultVisionSettings,
   loadVisionSettings,
+  saveVisionSettings,
+  testVisionProvider,
+} from './appPrefs';
+import {
+  applyObstacleSetbacks,
+  computeNorthAngleFromBearing,
   parsePrintedScaleFtPerInch,
   parseVisionExtractionResponse,
   reoriginExtractionToLot,
   resolveExtractionCoordinates,
   runSitePhotoAnalysis,
   runVisionExtraction,
-  saveVisionSettings,
   stripExtraneousExtractedItems,
-  testVisionProvider,
 } from './visionExtraction';
 
 describe('visionExtraction schema validation and recovery', () => {

@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { INITIAL_SITE_BASE } from '../../data/sampleSite';
-import { getDefaultVisionSettings } from '../../services/visionExtraction';
+import { getDefaultVisionSettings } from '../../services/appPrefs';
 import type { SiteBase } from '../../types/domain';
 import { SiteReviewDrawer } from './SiteReviewDrawer';
 

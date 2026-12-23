@@ -5,7 +5,7 @@ import {
   type ProxyResponse,
 } from '../../vite-plugin-vision-proxy';
 import { lookupPlantSpeciesSpecs } from './plantLookup';
-import { getDefaultVisionSettings } from './visionExtraction';
+import { getDefaultVisionSettings } from './appPrefs';
 
 function createMiddlewareFetch(upstreamFetchImpl: typeof fetch): typeof fetch {
   const middleware = createVisionProxyMiddleware({ fetchImpl: upstreamFetchImpl });
