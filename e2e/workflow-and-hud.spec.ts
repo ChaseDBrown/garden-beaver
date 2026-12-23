@@ -442,3 +442,112 @@ for (const vp of VIEWPORTS) {
     });
   });
 }
+
+test.describe('Custom Plant Species Create, Edit, Persistence & Delete E2E', () => {
+  test.use({ viewport: { width: 1440, height: 900 }, actionTimeout: 8_000 });
+
+  test('creates, places, edits, persists across reload, and deletes a custom Plant Species', async ({
+    page,
+  }) => {
+    const errors = await setupOfflinePage(page);
+    await page.goto('/');
+
+    const welcomeModal = page.locator('[data-hud="welcome-modal"]');
+    await expect(welcomeModal).toBeVisible();
+    await welcomeModal.getByRole('button', { name: /Explore Sample Property/i }).click();
+    await expect(welcomeModal).toBeHidden();
+
+    const leftRail = page.locator('[data-hud="left-rail"]');
+    const catalog = page.locator('[data-hud="catalog-popup"]');
+    const dialog = page.locator('dialog[open]');
+    const inspector = page.locator('[data-hud="inspector-popup"]');
+
+    await test.step('1. Create custom Plant Species', async () => {
+      await leftRail.getByRole('button', { name: 'Plants' }).click();
+      await page.getByRole('button', { name: 'Add Plant' }).click();
+      await expect(catalog).toBeVisible();
+
+      await catalog.getByRole('button', { name: /^Custom$/i }).click();
+      await expect(dialog).toBeVisible();
+
+      const matureWidth = dialog.getByLabel(/Mature Width/i);
+      await matureWidth.fill('');
+      await expect(matureWidth).toHaveValue('');
+      await matureWidth.fill('5');
+
+      await dialog.getByLabel(/Common Name/i).fill('E2E Custom Berry');
+      await dialog.getByLabel(/Botanical Name/i).fill('Rubus e2e');
+      await dialog.getByLabel(/3-Letter Code/i).fill('ECB');
+      await dialog.getByLabel(/Vertical Stratum/i).selectOption('Shrub');
+      await dialog.getByRole('button', { name: /Save Plant Species/i }).click();
+      await expect(dialog).toBeHidden();
+    });
+
+    await test.step('2. Place custom Plant Species on canvas', async () => {
+      await expect(page.locator('[data-hud="armed-pill"]')).toContainText('E2E Custom Berry');
+      const pt = await worldToClient(page, 60, 20);
+      await page.mouse.click(pt.x, pt.y);
+
+      await expect(inspector).toBeVisible();
+      await expect(inspector).toContainText('E2E Custom Berry');
+      await expect(inspector).toContainText('ECB');
+
+      await page.locator('[data-hud="armed-pill"]').getByRole('button', { name: 'Done' }).click();
+    });
+
+    await test.step('3. Edit custom Plant Species from catalog', async () => {
+      await catalog.getByRole('button', { name: 'Edit E2E Custom Berry' }).click();
+      await expect(dialog).toBeVisible();
+      await expect(dialog.locator('h1')).toHaveText('Edit Custom Plant Species');
+      await expect(dialog.locator('.edit-notice')).toContainText(
+        'updates 1 existing Plant Placement across all Design Scenarios',
+      );
+
+      await dialog.getByLabel(/3-Letter Code/i).fill('RBD');
+      await dialog.getByRole('button', { name: 'Save Changes' }).click();
+      await expect(dialog.locator('.drawer-banner.warn')).toContainText(
+        'Code "RBD" is already used',
+      );
+
+      await dialog.getByLabel(/Common Name/i).fill('E2E Edited Tree');
+      await dialog.getByLabel(/3-Letter Code/i).fill('EET');
+      await dialog.getByLabel(/Vertical Stratum/i).selectOption('Tree');
+      await dialog.getByLabel(/Mature Width/i).fill('12');
+      await dialog.getByRole('button', { name: 'Save Changes' }).click();
+      await expect(dialog).toBeHidden();
+    });
+
+    await test.step('4. Verify inspector and Plant Schedule reflect edits', async () => {
+      await expect(inspector).toContainText('E2E Edited Tree');
+      await expect(inspector).toContainText('EET');
+      await expect(inspector).toContainText('Tree · Deciduous');
+
+      await page.getByRole('button', { name: 'Plant Schedule' }).click();
+      const schedule = page.locator('[data-hud="schedule-drawer"]');
+      await expect(schedule).toContainText('E2E Edited Tree');
+      await expect(schedule).toContainText('EET');
+      await schedule.getByRole('button', { name: /Close/i }).click();
+    });
+
+    await test.step('5. Verify persistence across page reload', async () => {
+      await page.waitForTimeout(400);
+      await page.reload();
+      await leftRail.getByRole('button', { name: 'Plants' }).click();
+      await page.getByRole('button', { name: 'Add Plant' }).click();
+      await expect(catalog.getByText('E2E Edited Tree')).toBeVisible();
+    });
+
+    await test.step('6. Delete custom Plant Species and verify cascading cleanup', async () => {
+      await catalog.getByRole('button', { name: 'Delete E2E Edited Tree' }).click();
+      const deleteDialog = page.locator('dialog[open]');
+      await expect(deleteDialog).toContainText(
+        '1 existing Plant Placement across all Design Scenarios',
+      );
+      await deleteDialog.getByRole('button', { name: 'Delete', exact: true }).click();
+      await expect(deleteDialog).toBeHidden();
+      await expect(catalog.getByText('E2E Edited Tree')).toBeHidden();
+    });
+
+    errors.assertNoErrors();
+  });
+});

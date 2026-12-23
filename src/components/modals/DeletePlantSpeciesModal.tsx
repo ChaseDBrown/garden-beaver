@@ -28,7 +28,11 @@ export const DeletePlantSpeciesModal: React.FC<DeletePlantSpeciesModalProps> = (
   const { dialogRef, closeDialog } = useLightDismissDialog({
     isOpen,
     lightDismiss: true,
-    onClose: onCancel,
+    onClose: (returnValue) => {
+      if (returnValue !== 'confirmed') {
+        onCancel();
+      }
+    },
   });
 
   return (
@@ -53,14 +57,14 @@ export const DeletePlantSpeciesModal: React.FC<DeletePlantSpeciesModalProps> = (
           type="button"
           className="icon-close-btn"
           aria-label="Close delete dialog"
-          onClick={onCancel}
+          onClick={() => closeDialog('cancel')}
         >
           <X size={16} aria-hidden="true" />
         </button>
       </div>
 
       <div className="dialog-actions">
-        <button type="button" className="btn-secondary" onClick={onCancel}>
+        <button type="button" className="btn-secondary" onClick={() => closeDialog('cancel')}>
           Cancel
         </button>
         <button
