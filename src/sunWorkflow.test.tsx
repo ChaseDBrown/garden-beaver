@@ -2,12 +2,12 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import App from './App';
 import { clearCanvasViewPrefs } from './services/canvasViewPrefs';
-import { clearProjectDb } from './services/persistence';
+import { projectStorage } from './services/projectStorage';
 
 describe('Sun Map & Manual Override Brush workflow in Sun & Beds mode', () => {
   beforeEach(async () => {
     clearCanvasViewPrefs();
-    await clearProjectDb();
+    await projectStorage.clear();
   });
   it('renders Sun Map and Slope Zones by default in Sun & Beds mode, updates live sun telemetry, and controls display via sun-popover', () => {
     const { container } = render(<App />);

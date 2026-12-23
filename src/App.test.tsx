@@ -2,12 +2,12 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 import { clearCanvasViewPrefs } from './services/canvasViewPrefs';
-import { clearProjectDb } from './services/persistence';
+import { projectStorage } from './services/projectStorage';
 
 describe('GardenBeaver App Shell and Calibrated Site Canvas', () => {
   beforeEach(async () => {
     clearCanvasViewPrefs();
-    await clearProjectDb();
+    await projectStorage.clear();
   });
 
   it('renders the Left Vertical Rail workspace with canonical data-hud landmarks and Site Base fixtures', () => {

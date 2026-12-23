@@ -9,12 +9,10 @@ import {
   scaleScenarioCoordinates,
 } from '../engine/calibration';
 import {
-  DEFAULT_DB_NAME,
-  loadProjectRecord,
-  pruneUnusedAssets,
-  saveProjectRecord,
+  projectStorage,
   type PersistedProjectRecord,
-} from '../services/persistence';
+  type ProjectStorage,
+} from '../services/projectStorage';
 import type { SitePhotoAnalysisOutput, VisionExtractionOutput } from '../services/visionExtraction';
 import type {
   CanvasTool,
@@ -148,7 +146,7 @@ export type ProjectAction =
   | { type: 'SET_CLEARANCE_SETTINGS'; settings: ClearanceSettings };
 
 export interface UseProjectStateOptions {
-  dbName?: string;
+  storage?: ProjectStorage;
   persistDebounceMs?: number;
   persistPaused?: boolean;
 }
@@ -1532,7 +1530,7 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
 }
 
 export function useProjectState(options: UseProjectStateOptions = {}) {
-  const dbName = options.dbName ?? DEFAULT_DB_NAME;
+  const storage = options.storage ?? projectStorage;
   const persistDebounceMs = options.persistDebounceMs ?? 150;
   const persistPaused = options.persistPaused ?? false;
 
@@ -1553,10 +1551,11 @@ export function useProjectState(options: UseProjectStateOptions = {}) {
     rawDispatch(action);
   }, []);
 
-  // Load persisted project from IndexedDB on mount
+  // Load persisted project from ProjectStorage on mount
   useEffect(() => {
     let cancelled = false;
-    loadProjectRecord({ dbName })
+    storage
+      .loadProject()
       .then((record) => {
         if (cancelled) return;
         if (record) {
@@ -1576,9 +1575,9 @@ export function useProjectState(options: UseProjectStateOptions = {}) {
     return () => {
       cancelled = true;
     };
-  }, [dbName]);
+  }, [storage]);
 
-  // Auto-save state mutations to IndexedDB
+  // Auto-save state mutations to ProjectStorage (which also prunes unused assets)
   useEffect(() => {
     if (!isHydrated && !hasUserMutatedRef.current) return;
     if (skipNextPersistRef.current) {
@@ -1593,30 +1592,27 @@ export function useProjectState(options: UseProjectStateOptions = {}) {
     const persistNow = () => {
       const s = latestStateRef.current;
       lastPersistedStateRef.current = s;
-      void saveProjectRecord(
-        {
-          site: s.site,
-          scenarios: s.scenarios,
-          activeScenarioId: s.activeScenarioId,
-          customSpecies: s.customSpecies,
-          settings: {
-            units: s.units,
-            activeTab: s.activeTab,
-            siteReviewComplete: s.siteReviewComplete,
-            snapToGrid: s.snapToGrid,
-            gridStepFt: s.gridStepFt,
-            clearanceSettings: s.clearanceSettings,
-          },
+      void storage.saveProject({
+        site: s.site,
+        scenarios: s.scenarios,
+        activeScenarioId: s.activeScenarioId,
+        customSpecies: s.customSpecies,
+        settings: {
+          units: s.units,
+          activeTab: s.activeTab,
+          siteReviewComplete: s.siteReviewComplete,
+          snapToGrid: s.snapToGrid,
+          gridStepFt: s.gridStepFt,
+          clearanceSettings: s.clearanceSettings,
         },
-        { dbName },
-      ).then(() => pruneUnusedAssets(s.site, { dbName }));
+      });
     };
 
     const timer = window.setTimeout(persistNow, persistDebounceMs);
     return () => {
       window.clearTimeout(timer);
     };
-  }, [state, isHydrated, dbName, persistDebounceMs, persistPaused]);
+  }, [state, isHydrated, storage, persistDebounceMs, persistPaused]);
 
   const activeScenario = useMemo(
     () => state.scenarios.find((s) => s.id === state.activeScenarioId) ?? state.scenarios[0]!,

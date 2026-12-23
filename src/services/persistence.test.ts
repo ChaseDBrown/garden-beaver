@@ -3,28 +3,34 @@ import { describe, expect, it } from 'vitest';
 import { INITIAL_SCENARIOS, INITIAL_SITE_BASE } from '../data/sampleSite';
 import type { DesignScenario, SiteBase } from '../types/domain';
 import {
-  clearProjectDb,
-  loadAssetBlob,
-  loadProjectRecord,
-  pruneUnusedAssets,
-  saveAssetBlob,
-  saveProjectRecord,
-  type PersistedProjectRecord,
+  createIndexedDbStorageAdapter,
+  createMemoryStorageAdapter,
+  type StorageAdapter,
 } from './persistence';
+import { createProjectStorage } from './projectStorage';
 
 function makeTestDbName(suffix: string): string {
-  return `garden-beaver-test-${suffix}-${Date.now()}`;
+  return `garden-beaver-test-${suffix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
-describe('IndexedDB Project & Binary Asset Persistence', () => {
-  it('returns null when loading from an empty IndexedDB store', async () => {
-    const dbName = makeTestDbName('empty');
-    const loaded = await loadProjectRecord({ dbName });
+describe.each<{ name: string; createAdapter: (suffix: string) => StorageAdapter }>([
+  {
+    name: 'IndexedDB adapter',
+    createAdapter: (suffix) => createIndexedDbStorageAdapter(makeTestDbName(suffix)),
+  },
+  {
+    name: 'In-memory adapter',
+    createAdapter: () => createMemoryStorageAdapter(),
+  },
+])('Project & Binary Asset Persistence ($name)', ({ createAdapter }) => {
+  it('returns null when loading from an empty store', async () => {
+    const storage = createProjectStorage(createAdapter('empty'));
+    const loaded = await storage.loadProject();
     expect(loaded).toBeNull();
   });
 
   it('round-trips SiteBase, multiple DesignScenarios, activeScenarioId, and custom settings', async () => {
-    const dbName = makeTestDbName('roundtrip');
+    const storage = createProjectStorage(createAdapter('roundtrip'));
     const customScenario: DesignScenario = {
       ...INITIAL_SCENARIOS[0]!,
       id: 'scenario-custom-1',
@@ -79,7 +85,7 @@ describe('IndexedDB Project & Binary Asset Persistence', () => {
       ],
     };
 
-    const record: Omit<PersistedProjectRecord, 'id' | 'schemaVersion' | 'updatedAt'> = {
+    await storage.saveProject({
       site: siteWithSurvey,
       scenarios: [customScenario, INITIAL_SCENARIOS[1]!],
       activeScenarioId: 'scenario-custom-1',
@@ -90,10 +96,8 @@ describe('IndexedDB Project & Binary Asset Persistence', () => {
         snapToGrid: false,
         gridStepFt: 0.5,
       },
-    };
-
-    await saveProjectRecord(record, { dbName });
-    const reloaded = await loadProjectRecord({ dbName });
+    });
+    const reloaded = await storage.loadProject();
 
     expect(reloaded).not.toBeNull();
     expect(reloaded?.site.propertyName).toBe('88 Oak Ridge');
@@ -109,13 +113,13 @@ describe('IndexedDB Project & Binary Asset Persistence', () => {
     expect(reloaded?.settings.snapToGrid).toBe(false);
   });
 
-  it('stores and reloads binary survey and photo Blobs in the assets store without base64 bloat', async () => {
-    const dbName = makeTestDbName('blobs');
+  it('stores and reloads binary survey and photo Blobs without base64 bloat', async () => {
+    const storage = createProjectStorage(createAdapter('blobs'));
     const binaryBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4, 5]);
     const originalBlob = new Blob([binaryBytes], { type: 'image/png' });
 
-    await saveAssetBlob('asset-survey-1', originalBlob, { dbName });
-    const loadedBlob = await loadAssetBlob('asset-survey-1', { dbName });
+    await storage.saveAsset('asset-survey-1', originalBlob);
+    const loadedBlob = await storage.loadAsset('asset-survey-1');
 
     expect(loadedBlob).not.toBeNull();
     expect(loadedBlob?.type).toBe('image/png');
@@ -129,17 +133,11 @@ describe('IndexedDB Project & Binary Asset Persistence', () => {
     expect(Array.from(loadedBytes)).toEqual(Array.from(binaryBytes));
   });
 
-  it('prunes orphaned binary assets and clears project DB cleanly', async () => {
-    const dbName = makeTestDbName('prune');
-    await saveAssetBlob('keep-survey', new Blob([new Uint8Array([1])], { type: 'image/png' }), {
-      dbName,
-    });
-    await saveAssetBlob('keep-photo', new Blob([new Uint8Array([2])], { type: 'image/jpeg' }), {
-      dbName,
-    });
-    await saveAssetBlob('orphan-asset', new Blob([new Uint8Array([3])], { type: 'image/png' }), {
-      dbName,
-    });
+  it('automatically prunes orphaned binary assets on saveProject and clears cleanly', async () => {
+    const storage = createProjectStorage(createAdapter('prune'));
+    await storage.saveAsset('keep-survey', new Blob([new Uint8Array([1])], { type: 'image/png' }));
+    await storage.saveAsset('keep-photo', new Blob([new Uint8Array([2])], { type: 'image/jpeg' }));
+    await storage.saveAsset('orphan-asset', new Blob([new Uint8Array([3])], { type: 'image/png' }));
 
     const site: SiteBase = {
       ...INITIAL_SITE_BASE,
@@ -170,14 +168,25 @@ describe('IndexedDB Project & Binary Asset Persistence', () => {
       ],
     };
 
-    await pruneUnusedAssets(site, { dbName });
+    await storage.saveProject({
+      site,
+      scenarios: INITIAL_SCENARIOS,
+      activeScenarioId: INITIAL_SCENARIOS[0]!.id,
+      settings: {
+        units: 'imperial',
+        activeTab: 'sun-beds',
+        siteReviewComplete: true,
+        snapToGrid: true,
+        gridStepFt: 1,
+      },
+    });
 
-    expect(await loadAssetBlob('keep-survey', { dbName })).not.toBeNull();
-    expect(await loadAssetBlob('keep-photo', { dbName })).not.toBeNull();
-    expect(await loadAssetBlob('orphan-asset', { dbName })).toBeNull();
+    expect(await storage.loadAsset('keep-survey')).not.toBeNull();
+    expect(await storage.loadAsset('keep-photo')).not.toBeNull();
+    expect(await storage.loadAsset('orphan-asset')).toBeNull();
 
-    await clearProjectDb({ dbName });
-    expect(await loadAssetBlob('keep-survey', { dbName })).toBeNull();
-    expect(await loadProjectRecord({ dbName })).toBeNull();
+    await storage.clear();
+    expect(await storage.loadAsset('keep-survey')).toBeNull();
+    expect(await storage.loadProject()).toBeNull();
   });
 });
