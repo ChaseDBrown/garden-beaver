@@ -959,7 +959,7 @@ describe('sampleSite and useProjectState', () => {
     expect(state.draftPoints).toEqual([]);
     expect(state.units).toBe('metric');
     expect(state.snapToGrid).toBe(false);
-    expect(state.gridStepFt).toBe(1);
+    expect(state.gridStepFt).toBeCloseTo(1 / 0.3048, 6);
 
     const storage = createProjectStorage(createMemoryStorageAdapter());
     const bytes = await storage.exportArchiveBytes({

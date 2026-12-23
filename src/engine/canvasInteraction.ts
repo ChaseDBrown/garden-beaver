@@ -27,7 +27,6 @@ import type {
   WorkflowTab,
 } from '../types/domain';
 import { normalizeDegrees } from '../utils/exif';
-import { FT_TO_M } from '../utils/units';
 
 export const MIN_ZOOM = 0.65;
 export const MAX_ZOOM = 4.0;
@@ -250,12 +249,13 @@ export interface CanvasDragVisuals {
 }
 
 export function computeSnapSteps(
-  units: UnitSystem,
+  _units: UnitSystem,
   gridStepFt: number,
 ): { effectiveSnapStepFt: number; fineSnapStepFt: number } {
+  const safeStep = Number.isFinite(gridStepFt) && gridStepFt > 0 ? gridStepFt : 1;
   return {
-    effectiveSnapStepFt: units === 'imperial' ? gridStepFt : 0.5 / FT_TO_M,
-    fineSnapStepFt: units === 'imperial' ? Math.min(gridStepFt, 0.5) : 0.25 / FT_TO_M,
+    effectiveSnapStepFt: safeStep,
+    fineSnapStepFt: safeStep / 2,
   };
 }
 

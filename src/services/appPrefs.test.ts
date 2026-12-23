@@ -84,6 +84,7 @@ describe('AppPrefs', () => {
     expect(loadCanvasViewPrefs()).toEqual(DEFAULT_CANVAS_VIEW_PREFS);
 
     const next = {
+      showGrid: false,
       showSunMap: false,
       showSlopeZones: false,
       showPlantLabels: true,

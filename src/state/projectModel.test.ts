@@ -327,4 +327,54 @@ describe('ProjectModel (pure in-process state & selectors)', () => {
       lotLineBufferFt: 1.5,
     });
   });
+
+  it('clamps SET_GRID_STEP, maps gridStepFt presets on TOGGLE_UNITS, and defaults missing gridStepFt on HYDRATE_PROJECT', () => {
+    let state = createInitialProjectState();
+    expect(state.gridStepFt).toBe(2);
+
+    // Clamps imperial gridStepFt to [0.25, 50]
+    state = reduceProjectState(state, { type: 'SET_GRID_STEP', gridStepFt: 0.05 });
+    expect(state.gridStepFt).toBe(0.25);
+    state = reduceProjectState(state, { type: 'SET_GRID_STEP', gridStepFt: 100 });
+    expect(state.gridStepFt).toBe(50);
+    state = reduceProjectState(state, { type: 'SET_GRID_STEP', gridStepFt: 5 });
+    expect(state.gridStepFt).toBe(5);
+
+    // Toggling imperial -> metric maps 5 ft -> 2 m (in ft)
+    state = reduceProjectState(state, { type: 'TOGGLE_UNITS' });
+    expect(state.units).toBe('metric');
+    expect(state.gridStepFt).toBeCloseTo(2 / 0.3048, 6);
+
+    // Clamps metric gridStepFt to [0.1 m, 20 m] in ft
+    state = reduceProjectState(state, { type: 'SET_GRID_STEP', gridStepFt: 0.01 });
+    expect(state.gridStepFt).toBeCloseTo(0.1 / 0.3048, 6);
+    state = reduceProjectState(state, { type: 'SET_GRID_STEP', gridStepFt: 1000 });
+    expect(state.gridStepFt).toBeCloseTo(20 / 0.3048, 6);
+
+    // Toggling metric -> imperial maps 0.5 m -> 1 ft, 1 m -> 2 ft, 5 m -> 10 ft
+    state = reduceProjectState(state, { type: 'SET_GRID_STEP', gridStepFt: 0.5 / 0.3048 });
+    state = reduceProjectState(state, { type: 'TOGGLE_UNITS' });
+    expect(state.units).toBe('imperial');
+    expect(state.gridStepFt).toBe(1);
+
+    // HYDRATE_PROJECT defaults missing gridStepFt by unit system
+    state = reduceProjectState(state, {
+      type: 'HYDRATE_PROJECT',
+      record: {
+        id: 'active-project',
+        schemaVersion: 1,
+        updatedAt: new Date().toISOString(),
+        site: INITIAL_SITE_BASE,
+        scenarios: INITIAL_SCENARIOS,
+        activeScenarioId: INITIAL_SCENARIOS[0]!.id,
+        settings: {
+          units: 'metric',
+          activeTab: 'sun-beds',
+          siteReviewComplete: true,
+          snapToGrid: true,
+        } as unknown as import('../services/persistence').PersistedProjectSettings,
+      },
+    });
+    expect(state.gridStepFt).toBeCloseTo(1 / 0.3048, 6);
+  });
 });

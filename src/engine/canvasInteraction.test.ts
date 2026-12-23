@@ -100,11 +100,12 @@ describe('canvasInteraction engine & viewport math', () => {
   it('computes snap steps and clamps points to lot boundaries', () => {
     expect(computeSnapSteps('imperial', 2)).toEqual({
       effectiveSnapStepFt: 2,
-      fineSnapStepFt: 0.5,
+      fineSnapStepFt: 1,
     });
-    const metric = computeSnapSteps('metric', 2);
-    expect(metric.effectiveSnapStepFt).toBeGreaterThan(1.5);
-    expect(metric.fineSnapStepFt).toBeLessThan(metric.effectiveSnapStepFt);
+    expect(computeSnapSteps('metric', 2)).toEqual({
+      effectiveSnapStepFt: 2,
+      fineSnapStepFt: 1,
+    });
 
     expect(clampPointToLot(INITIAL_SITE_BASE, { x: -10, y: 999 })).toEqual({
       x: 0,

@@ -36,6 +36,61 @@ import {
   isDefaultBlankCoordinates,
   normalizeDegrees,
 } from '../utils/exif';
+import { FT_TO_M } from '../utils/units';
+
+export const IMPERIAL_GRID_PRESETS_FT = [1, 2, 5, 10] as const;
+export const METRIC_GRID_PRESETS_M = [0.5, 1, 2, 5] as const;
+export const MIN_GRID_STEP_FT = 0.25;
+export const MAX_GRID_STEP_FT = 50;
+export const MIN_GRID_STEP_M = 0.1;
+export const MAX_GRID_STEP_M = 20;
+
+export function getDefaultGridStepFt(units: UnitSystem): number {
+  return units === 'metric' ? 1 / FT_TO_M : 2;
+}
+
+export function clampGridStepFt(gridStepFt: number, units: UnitSystem): number {
+  if (!Number.isFinite(gridStepFt) || gridStepFt <= 0) {
+    return getDefaultGridStepFt(units);
+  }
+  if (units === 'metric') {
+    const minFt = MIN_GRID_STEP_M / FT_TO_M;
+    const maxFt = MAX_GRID_STEP_M / FT_TO_M;
+    return Math.max(minFt, Math.min(maxFt, gridStepFt));
+  }
+  return Math.max(MIN_GRID_STEP_FT, Math.min(MAX_GRID_STEP_FT, gridStepFt));
+}
+
+export function mapGridStepForUnits(
+  gridStepFt: number,
+  fromUnits: UnitSystem,
+  toUnits: UnitSystem,
+): number {
+  if (fromUnits === toUnits) return gridStepFt;
+  if (fromUnits === 'imperial') {
+    let bestIdx = 0;
+    let bestDist = Infinity;
+    for (let i = 0; i < IMPERIAL_GRID_PRESETS_FT.length; i++) {
+      const dist = Math.abs(gridStepFt - IMPERIAL_GRID_PRESETS_FT[i]!);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestIdx = i;
+      }
+    }
+    return METRIC_GRID_PRESETS_M[bestIdx]! / FT_TO_M;
+  }
+  const currentMeters = gridStepFt * FT_TO_M;
+  let bestIdx = 0;
+  let bestDist = Infinity;
+  for (let i = 0; i < METRIC_GRID_PRESETS_M.length; i++) {
+    const dist = Math.abs(currentMeters - METRIC_GRID_PRESETS_M[i]!);
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestIdx = i;
+    }
+  }
+  return IMPERIAL_GRID_PRESETS_FT[bestIdx]!;
+}
 
 export interface ProjectState {
   site: SiteBase;
@@ -104,7 +159,7 @@ export type ProjectAction =
   | { type: 'SET_UNITS'; units: UnitSystem }
   | { type: 'SET_ACTIVE_TAB'; tab: WorkflowTab }
   | { type: 'TOGGLE_SNAP_TO_GRID' }
-  | { type: 'SET_GRID_STEP'; stepFt: number }
+  | { type: 'SET_GRID_STEP'; gridStepFt: number }
   | { type: 'SET_CANVAS_TOOL'; tool: CanvasTool }
   | { type: 'TOGGLE_PAN_TOOL' }
   | { type: 'SET_SITE_REVIEW_COMPLETE'; complete: boolean }
@@ -270,7 +325,7 @@ export function createInitialProjectState(): ProjectState {
     activeTab: 'sun-beds',
     siteReviewComplete: true,
     snapToGrid: true,
-    gridStepFt: 1,
+    gridStepFt: 2,
     canvasTool: 'select',
     clearanceSettings: DEFAULT_CLEARANCE_SETTINGS,
     selectedBedId: null,
@@ -1151,10 +1206,20 @@ export function reduceProjectState(state: ProjectState, action: ProjectAction): 
           }),
         },
       };
-    case 'TOGGLE_UNITS':
-      return { ...state, units: state.units === 'imperial' ? 'metric' : 'imperial' };
+    case 'TOGGLE_UNITS': {
+      const nextUnits: UnitSystem = state.units === 'imperial' ? 'metric' : 'imperial';
+      return {
+        ...state,
+        units: nextUnits,
+        gridStepFt: mapGridStepForUnits(state.gridStepFt, state.units, nextUnits),
+      };
+    }
     case 'SET_UNITS':
-      return { ...state, units: action.units };
+      return {
+        ...state,
+        units: action.units,
+        gridStepFt: mapGridStepForUnits(state.gridStepFt, state.units, action.units),
+      };
     case 'SET_ACTIVE_TAB':
       return {
         ...state,
@@ -1173,8 +1238,12 @@ export function reduceProjectState(state: ProjectState, action: ProjectAction): 
       };
     case 'TOGGLE_SNAP_TO_GRID':
       return { ...state, snapToGrid: !state.snapToGrid };
-    case 'SET_GRID_STEP':
-      return { ...state, gridStepFt: action.stepFt };
+    case 'SET_GRID_STEP': {
+      if (!Number.isFinite(action.gridStepFt) || action.gridStepFt <= 0) {
+        return state;
+      }
+      return { ...state, gridStepFt: clampGridStepFt(action.gridStepFt, state.units) };
+    }
     case 'SET_CANVAS_TOOL':
       return {
         ...state,
@@ -1211,7 +1280,12 @@ export function reduceProjectState(state: ProjectState, action: ProjectAction): 
         activeTab: record.settings.activeTab,
         siteReviewComplete: record.settings.siteReviewComplete,
         snapToGrid: record.settings.snapToGrid,
-        gridStepFt: record.settings.gridStepFt,
+        gridStepFt:
+          typeof record.settings.gridStepFt === 'number' &&
+          Number.isFinite(record.settings.gridStepFt) &&
+          record.settings.gridStepFt > 0
+            ? record.settings.gridStepFt
+            : getDefaultGridStepFt(record.settings.units),
         clearanceSettings: record.settings.clearanceSettings ?? DEFAULT_CLEARANCE_SETTINGS,
         selectedBedId: null,
         selectedPlacementId: null,
