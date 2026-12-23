@@ -6,6 +6,7 @@ import { useCanvasInteraction } from '../../hooks/useCanvasInteraction';
 import type { ProjectDispatch } from '../../state/projectModel';
 import type {
   CanvasTool,
+  ClearanceSettings,
   DesignScenario,
   PlacementDiagnostics,
   PlantColorMode,
@@ -83,6 +84,7 @@ export interface SiteCanvasProps {
   onSelectVertex: (index: number | null) => void;
   speciesMap?: ReadonlyMap<string, PlantSpecies>;
   diagnosticsById?: Readonly<Record<string, PlacementDiagnostics>>;
+  clearanceSettings?: ClearanceSettings;
   plantColorMode?: PlantColorMode;
   canopyViewMode?: CanopyViewMode;
   selectedPlacementId?: string | null;
@@ -134,6 +136,7 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = React.memo(({
   onSelectVertex,
   speciesMap = EMPTY_SPECIES_MAP,
   diagnosticsById = EMPTY_DIAGNOSTICS,
+  clearanceSettings,
   plantColorMode = 'stratum',
   canopyViewMode = 'mature',
   selectedPlacementId = null,
@@ -402,6 +405,7 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = React.memo(({
           gardenBeds={activeScenario.gardenBeds}
           speciesMap={speciesMap}
           diagnosticsById={diagnosticsById}
+          clearanceSettings={clearanceSettings}
           colorMode={plantColorMode}
           canopyViewMode={canopyViewMode}
           activeTab={activeTab}

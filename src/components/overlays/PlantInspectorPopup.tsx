@@ -35,6 +35,7 @@ export const PlantInspectorPopup: React.FC<PlantInspectorPopupProps> = ({
 }) => {
   const spacingSelectId = useId();
   const minClearanceInputId = useId();
+  const allowOverhangId = useId();
   const bedDefault = bed?.defaultSpacingMode ?? 'Natural Touch';
   const effectiveMode = placement.spacingMode ?? bedDefault;
   const selectValue = placement.spacingMode ?? 'inherit';
@@ -132,7 +133,7 @@ export const PlantInspectorPopup: React.FC<PlantInspectorPopupProps> = ({
       <div className="control-row">
         <div className="control-label-row">
           <label className="control-label" htmlFor={minClearanceInputId}>
-            Minimum Clearance ({units === 'metric' ? 'm' : 'ft'})
+            Canopy Gap / Overlap ({units === 'metric' ? 'm' : 'ft'})
           </label>
           {placement.minClearanceFt !== undefined ? (
             <button
@@ -172,7 +173,22 @@ export const PlantInspectorPopup: React.FC<PlantInspectorPopupProps> = ({
             }
           }}
         />
+        <span className="micro-caption">
+          0 = canopies touch · negative = overlap · positive = gap
+        </span>
       </div>
+
+      <label className="control-checkbox-row" htmlFor={allowOverhangId}>
+        <input
+          id={allowOverhangId}
+          type="checkbox"
+          checked={placement.allowOverhang ?? false}
+          onChange={(e) =>
+            onUpdatePlacement(placement.id, { allowOverhang: e.target.checked || undefined })
+          }
+        />
+        <span>Allow canopy overhang (foundations, hardscape &amp; lot line)</span>
+      </label>
 
       <div className="plant-meta-chips">
         <span className="snap-chip">
@@ -203,19 +219,78 @@ export const PlantInspectorPopup: React.FC<PlantInspectorPopupProps> = ({
           </div>
         ) : (
           <ul className="violation-list">
-            {violations.map((v) => (
-              <li
-                key={v.id}
-                className={v.severity === 'warning' ? 'violation-item warn' : 'violation-item info'}
-              >
-                {v.severity === 'warning' ? (
-                  <AlertTriangle size={13} aria-hidden="true" />
-                ) : (
-                  <Info size={13} aria-hidden="true" />
-                )}
-                <span>{v.message}</span>
-              </li>
-            ))}
+            {violations.map((v) => {
+              const canAllowOverhang =
+                !placement.allowOverhang &&
+                (v.kind === 'foundation' ||
+                  (v.kind === 'hardscape' && species.stratum !== 'Tree') ||
+                  (v.kind === 'lot-line' && !v.message.includes('center sits outside')));
+              const canMassingDrift =
+                v.kind === 'spacing' &&
+                v.severity === 'warning' &&
+                !v.id.includes('-trunk-') &&
+                effectiveMode !== 'Massing Drift';
+              const canSetOverlap =
+                v.kind === 'spacing' &&
+                v.severity === 'warning' &&
+                v.suggestedClearanceFt !== undefined;
+
+              return (
+                <li
+                  key={v.id}
+                  className={v.severity === 'warning' ? 'violation-item warn' : 'violation-item info'}
+                >
+                  {v.severity === 'warning' ? (
+                    <AlertTriangle size={13} aria-hidden="true" />
+                  ) : (
+                    <Info size={13} aria-hidden="true" />
+                  )}
+                  <div className="violation-body">
+                    <span>{v.message}</span>
+                    {(canAllowOverhang || canMassingDrift || canSetOverlap) && (
+                      <div className="violation-actions">
+                        {canAllowOverhang && (
+                          <button
+                            type="button"
+                            className="violation-fix-btn"
+                            onClick={() =>
+                              onUpdatePlacement(placement.id, { allowOverhang: true })
+                            }
+                          >
+                            Allow overhang
+                          </button>
+                        )}
+                        {canMassingDrift && (
+                          <button
+                            type="button"
+                            className="violation-fix-btn"
+                            onClick={() =>
+                              onUpdatePlacement(placement.id, { spacingMode: 'Massing Drift' })
+                            }
+                          >
+                            Set to Massing Drift
+                          </button>
+                        )}
+                        {canSetOverlap && (
+                          <button
+                            type="button"
+                            className="violation-fix-btn"
+                            onClick={() =>
+                              onUpdatePlacement(placement.id, {
+                                minClearanceFt: v.suggestedClearanceFt,
+                              })
+                            }
+                          >
+                            Allow {formatLength(Math.abs(v.suggestedClearanceFt!), units, 2)}{' '}
+                            {v.suggestedClearanceFt! < 0 ? 'overlap' : 'gap'}
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
           </ul>
         )}
       </div>

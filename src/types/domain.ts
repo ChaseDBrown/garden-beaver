@@ -241,6 +241,8 @@ export interface PlantPlacement {
   spacingMode?: SpacingMode;
   /** Optional edge-to-edge canopy clearance override in feet (0 = touching, positive = gap, negative = overlap). */
   minClearanceFt?: number;
+  /** When true, suppresses canopy overhang warnings against foundations, hardscape, and property boundaries. */
+  allowOverhang?: boolean;
 }
 
 export interface SunOverrideStroke {
@@ -307,6 +309,8 @@ export interface ClearanceViolation {
   kind: ViolationKind;
   severity: ViolationSeverity;
   message: string;
+  /** Optional Canopy Gap / Overlap override (ft) that clears a spacing violation. */
+  suggestedClearanceFt?: number;
 }
 
 export interface PlacementDiagnostics {

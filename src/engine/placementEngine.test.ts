@@ -694,10 +694,20 @@ describe('placementEngine', () => {
       minimalFt: 3.5,
       idealFt: 3.5,
     });
-    // Tightening both plants in Strict to -0.5 ft overlap: minimal = 1.5, ideal stays 2.4
+    // Tightening both plants in Strict to -0.5 ft overlap: minimal = 1.5, ideal clamped to 1.5
     expect(effectivePairClearance(1, 1, 'Strict', -0.5, -0.5)).toEqual({
       minimalFt: 1.5,
-      idealFt: 2.4,
+      idealFt: 1.5,
+    });
+    // Single-plant negative override takes precedence over neighbor's default mode threshold
+    expect(effectivePairClearance(1, 1, 'Strict', -0.5, undefined)).toEqual({
+      minimalFt: 1.5,
+      idealFt: 1.5,
+    });
+    // Both explicitly set: stricter explicit override wins
+    expect(effectivePairClearance(1, 1, 'Strict', -0.5, 0.25)).toEqual({
+      minimalFt: 2.25,
+      idealFt: 2.25,
     });
 
     const sunGrid = makeUniformSunGrid(60, 60, 7);
@@ -753,10 +763,71 @@ describe('placementEngine', () => {
     const warnCustom = diagnostics['custom-a']!.violations.filter((v) => v.kind === 'spacing');
     expect(warnCustom).toHaveLength(1);
     expect(warnCustom[0]!.severity).toBe('warning');
+    expect(warnCustom[0]!.suggestedClearanceFt).toBe(1);
 
     expect(
       diagnostics['custom-ok-a']!.violations.filter((v) => v.kind === 'spacing'),
     ).toHaveLength(0);
+  });
+
+  it('allows Trees outside Garden Beds and over hardscape canopy, and honors allowOverhang', () => {
+    const sunGrid = makeUniformSunGrid(60, 60, 6.5);
+    const scenario = makeScenario({
+      gardenBeds: [
+        {
+          id: 'bed-tiny',
+          name: 'Small Bed',
+          vertices: [
+            { x: 6, y: 18, smooth: false },
+            { x: 12, y: 18, smooth: false },
+            { x: 12, y: 24, smooth: false },
+            { x: 6, y: 24, smooth: false },
+          ],
+          cutouts: [],
+          mulchType: 'Bark',
+          mulchDepthInches: 3,
+          defaultSpacingMode: 'Natural Touch',
+        },
+      ],
+      plantPlacements: [
+        // Tree (r=5) in open lawn, canopy overlaps walkway (x=28..32), trunk at x=25 is 3 ft away -> no out-of-bed, no hardscape warning
+        { id: 'tree-lawn', bedId: '', speciesId: 'test-tree', x: 25, y: 28 },
+        // Tree trunk right next to walkway (x=27.5, y=26 -> dist=0.5 < 1.0) -> hardscape trunk warning
+        { id: 'tree-trunk-hit', bedId: '', speciesId: 'test-tree', x: 27.5, y: 26 },
+        // Shrub near foundation with allowOverhang: true -> no foundation warning
+        {
+          id: 'shrub-overhang-ok',
+          bedId: 'bed-tiny',
+          speciesId: 'test-shrub',
+          x: 10,
+          y: 18.5,
+          allowOverhang: true,
+        },
+        // Shrub outside lot boundary with allowOverhang: true -> still warns because center is outside lot
+        {
+          id: 'shrub-outside-lot',
+          bedId: 'bed-tiny',
+          speciesId: 'test-shrub',
+          x: 1,
+          y: 30,
+          allowOverhang: true,
+        },
+      ],
+    });
+
+    const diagnostics = evaluateScenarioPlacements(
+      BASE_SITE,
+      scenario,
+      TEST_CATALOG,
+      sunGrid,
+      DEFAULT_CLEARANCE,
+    );
+
+    expect(diagnostics['tree-lawn']!.violations.some((v) => v.kind === 'out-of-bed')).toBe(false);
+    expect(diagnostics['tree-lawn']!.violations.some((v) => v.kind === 'hardscape')).toBe(false);
+    expect(diagnostics['tree-trunk-hit']!.violations.some((v) => v.kind === 'hardscape')).toBe(true);
+    expect(diagnostics['shrub-overhang-ok']!.violations.some((v) => v.kind === 'foundation')).toBe(false);
+    expect(diagnostics['shrub-outside-lot']!.violations.some((v) => v.kind === 'lot-line')).toBe(true);
   });
 
   it('applies minimal/ideal two-tier checks and minClearanceFt against kept Existing Features', () => {

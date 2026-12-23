@@ -79,7 +79,11 @@ export function requiredCenterDistance(rA: number, rB: number, mode: SpacingMode
   return requiredClearanceDistances(rA, rB, mode).idealFt;
 }
 
-/** Resolves effective Minimal and Ideal thresholds (ft) for a pair, applying stricter-wins custom overrides. */
+/** Resolves effective Minimal and Ideal thresholds (ft) for a pair.
+ * An explicit per-placement override takes precedence over a neighbor's default mode threshold
+ * so intentional overlap can be set directly on the placement; when both specify overrides,
+ * the stricter explicit override wins.
+ */
 export function effectivePairClearance(
   rA: number,
   rB: number,
@@ -89,10 +93,25 @@ export function effectivePairClearance(
 ): ClearanceThresholds {
   const modeThresholds = requiredClearanceDistances(rA, rB, mode);
   const touch = rA + rB;
-  const minA = minClearanceAFt !== undefined ? touch + minClearanceAFt : modeThresholds.minimalFt;
-  const minB = minClearanceBFt !== undefined ? touch + minClearanceBFt : modeThresholds.minimalFt;
-  const minimalFt = Math.max(minA, minB);
-  const idealFt = Math.max(modeThresholds.idealFt, minimalFt);
+  const hasA = minClearanceAFt !== undefined;
+  const hasB = minClearanceBFt !== undefined;
+
+  if (!hasA && !hasB) {
+    return modeThresholds;
+  }
+
+  let minimalFt: number;
+  if (hasA && hasB) {
+    minimalFt = touch + Math.max(minClearanceAFt, minClearanceBFt);
+  } else if (hasA) {
+    minimalFt = touch + minClearanceAFt;
+  } else {
+    minimalFt = touch + (minClearanceBFt as number);
+  }
+
+  // Clamp ideal to minimal when explicitly overridden so an intentional overlap
+  // doesn't leave behind a lingering "Below ideal clearance" info notice.
+  const idealFt = minimalFt;
   return { minimalFt, idealFt };
 }
 
@@ -156,8 +175,8 @@ function evaluateSinglePlacement(
     });
   }
 
-  // 2. Garden Bed containment (outer curve minus cutouts)
-  if (!bed || !pointInBed(pt, bed)) {
+  // 2. Garden Bed containment (outer curve minus cutouts). Trees are allowed in open lawn.
+  if (species.stratum !== 'Tree' && (!bed || !pointInBed(pt, bed))) {
     violations.push({
       id: `${pl.id}-out-of-bed`,
       placementId: pl.id,
@@ -170,10 +189,12 @@ function evaluateSinglePlacement(
   }
 
   // 3. Foundation & Hardscape Clearance Buffers
+  const TREE_TRUNK_CLEARANCE_RADIUS_FT = 1.0;
   for (const obs of site.obstacles) {
     if (!obs.isFoundation && !obs.isHardscape) continue;
     const signedDist = signedDistanceToPolygon(pt, obs.points);
     if (obs.isFoundation) {
+      if (pl.allowOverhang) continue;
       const needed = radius + clearance.foundationBufferFt;
       if (signedDist < needed - 0.05) {
         const shortfall = needed - signedDist;
@@ -186,16 +207,30 @@ function evaluateSinglePlacement(
         });
       }
     } else if (obs.isHardscape) {
-      const needed = radius + clearance.hardscapeBufferFt;
-      if (signedDist < needed - 0.05) {
-        const overhang = needed - signedDist;
-        violations.push({
-          id: `${pl.id}-hardscape-${obs.id}`,
-          placementId: pl.id,
-          kind: 'hardscape',
-          severity: 'warning',
-          message: `Mature canopy overhangs ${obs.name} by ${overhang.toFixed(1)} ft.`,
-        });
+      if (species.stratum === 'Tree') {
+        const trunkNeeded = TREE_TRUNK_CLEARANCE_RADIUS_FT + clearance.hardscapeBufferFt;
+        if (signedDist < trunkNeeded - 0.05) {
+          const shortfall = trunkNeeded - signedDist;
+          violations.push({
+            id: `${pl.id}-hardscape-${obs.id}`,
+            placementId: pl.id,
+            kind: 'hardscape',
+            severity: 'warning',
+            message: `Tree trunk / root flare encroaches on ${obs.name} by ${shortfall.toFixed(1)} ft.`,
+          });
+        }
+      } else if (!pl.allowOverhang) {
+        const needed = radius + clearance.hardscapeBufferFt;
+        if (signedDist < needed - 0.05) {
+          const overhang = needed - signedDist;
+          violations.push({
+            id: `${pl.id}-hardscape-${obs.id}`,
+            placementId: pl.id,
+            kind: 'hardscape',
+            severity: 'warning',
+            message: `Mature canopy overhangs ${obs.name} by ${overhang.toFixed(1)} ft.`,
+          });
+        }
       }
     }
   }
@@ -204,13 +239,15 @@ function evaluateSinglePlacement(
   const insideLot = pointInPolygon(pt, site.lotBoundary);
   const distToLotEdge = distancePointToPolygonEdges(pt, site.lotBoundary);
   const lotNeed = radius + clearance.lotLineBufferFt;
-  if (!insideLot || distToLotEdge < lotNeed - 0.05) {
+  if (!insideLot || (!pl.allowOverhang && distToLotEdge < lotNeed - 0.05)) {
     violations.push({
       id: `${pl.id}-lot-line`,
       placementId: pl.id,
       kind: 'lot-line',
       severity: 'warning',
-      message: `Mature canopy crosses the property boundary clearance (${clearance.lotLineBufferFt.toFixed(1)} ft buffer).`,
+      message: !insideLot
+        ? 'Plant center sits outside the property boundary.'
+        : `Mature canopy crosses the property boundary clearance (${clearance.lotLineBufferFt.toFixed(1)} ft buffer).`,
     });
   }
 
@@ -233,6 +270,8 @@ function evaluateSinglePlacement(
     );
 
     if (dist < minimalFt - 0.08) {
+      const actualEdgeGap = dist - (radius + otherSpecies.matureWidthFt / 2);
+      const suggestedClearanceFt = Math.max(-5, Math.floor(actualEdgeGap * 4) / 4);
       violations.push({
         id: `${pl.id}-space-${other.id}`,
         placementId: pl.id,
@@ -240,6 +279,7 @@ function evaluateSinglePlacement(
         kind: 'spacing',
         severity: 'warning',
         message: `Crowds ${otherSpecies.commonName} (${dist.toFixed(1)} ft apart; ${pairMode} minimal is ${minimalFt.toFixed(1)} ft).`,
+        suggestedClearanceFt,
       });
     } else if (dist < idealFt - 0.08) {
       violations.push({
@@ -277,15 +317,19 @@ function evaluateSinglePlacement(
       const touch = radius + feat.canopyRadiusFt;
       const minimalFt =
         pl.minClearanceFt !== undefined ? touch + pl.minClearanceFt : modeThresholds.minimalFt;
-      const idealFt = Math.max(modeThresholds.idealFt, minimalFt);
+      const idealFt =
+        pl.minClearanceFt !== undefined ? minimalFt : Math.max(modeThresholds.idealFt, minimalFt);
 
       if (d < minimalFt - 0.08) {
+        const actualEdgeGap = d - touch;
+        const suggestedClearanceFt = Math.max(-5, Math.floor(actualEdgeGap * 4) / 4);
         violations.push({
           id: `${pl.id}-existing-${feat.id}`,
           placementId: pl.id,
           kind: 'spacing',
           severity: 'warning',
           message: `Crowds ${feat.name} (Fixed existing · ${d.toFixed(1)} ft apart; minimal ${minimalFt.toFixed(1)} ft, or mark Remove).`,
+          suggestedClearanceFt,
         });
       } else if (d < idealFt - 0.08) {
         violations.push({

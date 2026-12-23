@@ -328,6 +328,7 @@ const PlantPlacementSchema = z.object({
   y: z.number().finite(),
   spacingMode: z.enum(['Strict', 'Natural Touch', 'Massing Drift']).optional(),
   minClearanceFt: z.number().finite().min(-10).max(20).optional(),
+  allowOverhang: z.boolean().optional(),
 }) satisfies z.ZodType<PlantPlacement>;
 
 const SunOverrideStrokeSchema = z.object({
