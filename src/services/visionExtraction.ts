@@ -15,10 +15,12 @@ import { extractSurveyPdfSegments, type CadSegmentPx } from './surveyPdf';
 import {
   buildOfflineFixtureExtraction,
   buildOfflineFixturePhotoAnalysis,
-  type ProviderTargetConfig,
-  type VisionImageInput,
-  type VisionSitePhotoInput,
-} from './visionProviders';
+} from './offlineFixtures';
+import type {
+  ProviderTargetConfig,
+  VisionImageInput,
+  VisionSitePhotoInput,
+} from './providerTransport';
 import {
   buildExistingSiteSummary,
   computeNorthAngleFromBearing,
@@ -37,10 +39,9 @@ import {
   type UnderlayUpdatePayload,
   type VisionExtractionOutput,
 } from './visionSchemas';
-import { toProviderTargetConfig, type VisionSettings } from './visionSettings';
+import { toProviderTargetConfig, type VisionSettings } from './appPrefs';
 
 export * from './visionSchemas';
-export * from './visionSettings';
 export * from './visionGeometry';
 
 async function blobToBase64(blob: Blob): Promise<string> {

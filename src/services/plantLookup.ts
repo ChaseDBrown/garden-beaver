@@ -4,11 +4,11 @@ import {
   loadVisionSettings,
   toProviderTargetConfig,
   type VisionSettings,
-} from './visionExtraction';
+} from './appPrefs';
 import {
   extractTextFromProviderResponse,
   formatProviderPlantLookupRequest,
-} from './visionProviders';
+} from './providerTransport';
 
 export type PlantLookupProvider = 'auto' | 'local-openai' | 'byok' | 'offline';
 

@@ -6,13 +6,13 @@ import {
   INITIAL_SCENARIOS,
   INITIAL_SITE_BASE,
 } from './data/sampleSite';
-import { clearCanvasViewPrefs } from './services/canvasViewPrefs';
 import { projectStorage } from './services/projectStorage';
 import {
+  clearCanvasViewPrefs,
   clearWelcomeDismissed,
   isWelcomeDismissed,
   markWelcomeDismissed,
-} from './services/welcomePrefs';
+} from './services/appPrefs';
 
 describe('Welcome Card & Spotlight Quick Tour Workflows', () => {
   beforeEach(async () => {

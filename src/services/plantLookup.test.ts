@@ -3,7 +3,7 @@ import {
   getDefaultVisionSettings,
   saveVisionSettings,
   type VisionSettings,
-} from './visionExtraction';
+} from './appPrefs';
 import { lookupPlantSpeciesSpecs } from './plantLookup';
 
 describe('plantLookup', () => {

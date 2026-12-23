@@ -1,6 +1,6 @@
 import React, { useId } from 'react';
 import { Layers, X } from 'lucide-react';
-import type { CanvasViewPrefs } from '../../services/canvasViewPrefs';
+import type { CanvasViewPrefs } from '../../services/appPrefs';
 import type { WorkflowTab } from '../../types/domain';
 
 export interface LayersPopupProps {

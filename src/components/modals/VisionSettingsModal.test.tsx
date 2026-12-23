@@ -4,7 +4,7 @@ import {
   getDefaultVisionSettings,
   type VisionSettings,
   type VisionTestResult,
-} from '../../services/visionExtraction';
+} from '../../services/appPrefs';
 import { VisionSettingsModal } from './VisionSettingsModal';
 
 beforeAll(() => {

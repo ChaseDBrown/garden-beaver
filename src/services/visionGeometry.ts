@@ -7,7 +7,7 @@ import {
 import type { Point, SiteBase } from '../types/domain';
 import { snapPolygonEdgesToCadSegments } from '../utils/imageProcessing';
 import type { CadSegmentPx } from './surveyPdf';
-import type { ExistingSiteSummary } from './visionProviders';
+import type { ExistingSiteSummary } from './providerTransport';
 import {
   mapExtractionPoints,
   roundTenths,

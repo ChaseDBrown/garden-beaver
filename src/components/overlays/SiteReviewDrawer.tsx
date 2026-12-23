@@ -29,11 +29,13 @@ import {
 import {
   formatVisionProviderSummary,
   getDefaultVisionSettings,
+  type VisionSettings,
+} from '../../services/appPrefs';
+import {
   runSitePhotoAnalysis,
   runVisionExtraction,
   type SitePhotoAnalysisOutput,
   type VisionExtractionOutput,
-  type VisionSettings,
 } from '../../services/visionExtraction';
 import type {
   ExtractionRunMetadata,

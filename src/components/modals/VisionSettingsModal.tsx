@@ -7,8 +7,8 @@ import {
   testVisionProvider,
   type VisionSettings,
   type VisionTestResult,
-} from '../../services/visionExtraction';
-import type { ByokProvider, VisionProviderMode } from '../../services/visionProviders';
+} from '../../services/appPrefs';
+import type { ByokProvider, VisionProviderMode } from '../../services/providerTransport';
 
 export interface VisionSettingsModalProps {
   open: boolean;
