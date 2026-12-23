@@ -50,7 +50,6 @@ import {
   saveVisionSettings,
   type VisionSettings,
 } from './services/appPrefs';
-import type { VisionExtractionOutput } from './services/visionExtraction';
 import {
   countSpeciesPlacements,
   selectExportableProjectData,
@@ -237,8 +236,7 @@ export function App(): React.ReactElement {
     saveVisionSettings(nextSettings);
   };
 
-  const handleApplyVisionExtraction = (extraction: Partial<VisionExtractionOutput>) => {
-    dispatch({ type: 'APPLY_VISION_EXTRACTION', extraction });
+  const handleExtractionApplied = () => {
     setSurveyComparisonMode('extracted-base');
     setFitViewTrigger((n) => n + 1);
   };
@@ -755,10 +753,9 @@ export function App(): React.ReactElement {
               surveyComparisonMode={surveyComparisonMode}
               onSelectPhoto={handleSelectPhoto}
               onClearSiteBase={handleClearSiteBase}
-              onRegisterAssetBlob={assetRegistry.registerAssetBlob}
               onToggleCalibrationRuler={setShowCalibrationRuler}
               onOpenVisionSettings={() => setIsVisionSettingsOpen(true)}
-              onApplyExtraction={handleApplyVisionExtraction}
+              onExtractionApplied={handleExtractionApplied}
               onChangeComparisonMode={setSurveyComparisonMode}
               onDone={() => {
                 dispatch({ type: 'SET_SITE_REVIEW_COMPLETE', complete: true });

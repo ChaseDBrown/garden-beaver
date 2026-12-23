@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { Sparkles, X } from 'lucide-react';
 import { useLightDismissDialog } from '../../hooks/useLightDismissDialog';
 import { lookupPlantSpeciesSpecs, type PlantSpeciesDraft } from '../../services/plantLookup';
@@ -35,8 +35,8 @@ function draftFromSpecies(species: PlantSpecies): PlantSpeciesDraft {
     zoneMax: species.zoneMax,
     moisture: [...species.moisture],
     bloomSeason: species.bloomSeason,
-    bloomColor: species.bloomColor,
-    foliageColor: species.foliageColor,
+    bloomColor: species.bloomColor || '#D46A8E',
+    foliageColor: species.foliageColor || '#4E7D48',
     notes: species.notes,
   };
 }
@@ -63,6 +63,29 @@ const INITIAL_DRAFT: PlantSpeciesDraft = {
 
 const MOISTURE_OPTIONS: readonly MoistureLevel[] = ['Dry', 'Medium', 'Wet'];
 
+type NumericDraftKey =
+  | 'matureWidthFt'
+  | 'yearOneWidthFt'
+  | 'matureHeightFt'
+  | 'sunMinHours'
+  | 'sunMaxHours'
+  | 'zoneMin'
+  | 'zoneMax';
+
+type NumericDraftStrings = Record<NumericDraftKey, string>;
+
+function numericStringsFromDraft(d: PlantSpeciesDraft): NumericDraftStrings {
+  return {
+    matureWidthFt: String(d.matureWidthFt),
+    yearOneWidthFt: String(d.yearOneWidthFt),
+    matureHeightFt: String(d.matureHeightFt),
+    sunMinHours: String(d.sunMinHours),
+    sunMaxHours: String(d.sunMaxHours),
+    zoneMin: String(d.zoneMin),
+    zoneMax: String(d.zoneMax),
+  };
+}
+
 export const CustomPlantModal: React.FC<CustomPlantModalProps> = ({
   isOpen,
   visionSettings,
@@ -76,9 +99,13 @@ export const CustomPlantModal: React.FC<CustomPlantModalProps> = ({
   const titleId = useId();
   const isEditing = Boolean(initialSpecies);
   const [draft, setDraft] = useState<PlantSpeciesDraft>(INITIAL_DRAFT);
+  const [numInputs, setNumInputs] = useState<NumericDraftStrings>(() =>
+    numericStringsFromDraft(INITIAL_DRAFT),
+  );
   const [lookupStatus, setLookupStatus] = useState<string | null>(null);
   const [isLookingUp, setIsLookingUp] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const lookupGenRef = useRef(0);
 
   const { dialogRef, closeDialog } = useLightDismissDialog({
     isOpen,
@@ -87,18 +114,33 @@ export const CustomPlantModal: React.FC<CustomPlantModalProps> = ({
   });
 
   useEffect(() => {
+    lookupGenRef.current += 1;
+    setIsLookingUp(false);
     if (isOpen) {
-      setDraft(initialSpecies ? draftFromSpecies(initialSpecies) : INITIAL_DRAFT);
+      const nextDraft = initialSpecies ? draftFromSpecies(initialSpecies) : INITIAL_DRAFT;
+      setDraft(nextDraft);
+      setNumInputs(numericStringsFromDraft(nextDraft));
       setLookupStatus(null);
       setError(null);
     }
   }, [isOpen, initialSpecies]);
+
+  const setNumericField = (key: NumericDraftKey, raw: string) => {
+    setNumInputs((prev) => ({ ...prev, [key]: raw }));
+    if (raw.trim() !== '') {
+      const parsed = Number(raw);
+      if (Number.isFinite(parsed)) {
+        setDraft((d) => ({ ...d, [key]: parsed }));
+      }
+    }
+  };
 
   const handleAutoFill = async () => {
     if (!draft.commonName.trim()) {
       setError('Enter a Common Name first to auto-fill specs.');
       return;
     }
+    const gen = ++lookupGenRef.current;
     setError(null);
     setIsLookingUp(true);
     try {
@@ -106,7 +148,9 @@ export const CustomPlantModal: React.FC<CustomPlantModalProps> = ({
         visionSettings,
         existingCodes,
       });
+      if (lookupGenRef.current !== gen) return;
       setDraft(result.draft);
+      setNumInputs(numericStringsFromDraft(result.draft));
       if (result.warning) {
         setLookupStatus(result.warning);
       } else if (result.source === 'ai-provider') {
@@ -121,7 +165,9 @@ export const CustomPlantModal: React.FC<CustomPlantModalProps> = ({
         setLookupStatus('Pre-filled from offline botanical heuristics; review values below.');
       }
     } finally {
-      setIsLookingUp(false);
+      if (lookupGenRef.current === gen) {
+        setIsLookingUp(false);
+      }
     }
   };
 
@@ -149,15 +195,28 @@ export const CustomPlantModal: React.FC<CustomPlantModalProps> = ({
       setError(`Code "${cleanCode}" is already used by another Plant Species.`);
       return;
     }
-    const matureWidthFt = Math.max(0.5, Number(draft.matureWidthFt) || 2);
+    const parseNum = (key: NumericDraftKey, fallback: number): number => {
+      const raw = numInputs[key].trim();
+      if (!raw) return fallback;
+      const n = Number(raw);
+      return Number.isFinite(n) ? n : fallback;
+    };
+    const matureWidthFt = Math.max(0.5, parseNum('matureWidthFt', 2) || 2);
     const yearOneWidthFt = Math.max(
       0.25,
-      Math.min(matureWidthFt, Number(draft.yearOneWidthFt) || matureWidthFt * 0.5),
+      Math.min(matureWidthFt, parseNum('yearOneWidthFt', matureWidthFt * 0.5) || matureWidthFt * 0.5),
     );
-    const sunMinHours = Math.max(0, Math.min(12, Number(draft.sunMinHours) || 0));
-    const sunMaxHours = Math.max(sunMinHours, Math.min(12, Number(draft.sunMaxHours) || sunMinHours));
-    const zoneMin = Math.max(2, Math.min(11, Math.round(Number(draft.zoneMin) || 5)));
-    const zoneMax = Math.max(zoneMin, Math.min(11, Math.round(Number(draft.zoneMax) || 8)));
+    const matureHeightFt = Math.max(0.2, parseNum('matureHeightFt', 2) || 2);
+    const sunMinHours = Math.max(0, Math.min(12, parseNum('sunMinHours', 0)));
+    const sunMaxHours = Math.max(
+      sunMinHours,
+      Math.min(12, parseNum('sunMaxHours', sunMinHours)),
+    );
+    const zoneMin = Math.max(2, Math.min(11, Math.round(parseNum('zoneMin', 5) || 5)));
+    const zoneMax = Math.max(
+      zoneMin,
+      Math.min(11, Math.round(parseNum('zoneMax', 8) || 8)),
+    );
 
     const newSpecies: PlantSpecies = {
       ...draft,
@@ -167,7 +226,7 @@ export const CustomPlantModal: React.FC<CustomPlantModalProps> = ({
       botanicalName: draft.botanicalName.trim() || `${trimmedName} spp.`,
       matureWidthFt,
       yearOneWidthFt,
-      matureHeightFt: Math.max(0.2, Number(draft.matureHeightFt) || 2),
+      matureHeightFt,
       sunMinHours,
       sunMaxHours,
       zoneMin,
@@ -300,8 +359,8 @@ export const CustomPlantModal: React.FC<CustomPlantModalProps> = ({
               min={0.5}
               max={80}
               step="any"
-              value={draft.matureWidthFt}
-              onChange={(e) => setDraft((d) => ({ ...d, matureWidthFt: Number(e.target.value) }))}
+              value={numInputs.matureWidthFt}
+              onChange={(e) => setNumericField('matureWidthFt', e.target.value)}
             />
           </label>
           <label className="control-row">
@@ -311,8 +370,8 @@ export const CustomPlantModal: React.FC<CustomPlantModalProps> = ({
               min={0.25}
               max={40}
               step="any"
-              value={draft.yearOneWidthFt}
-              onChange={(e) => setDraft((d) => ({ ...d, yearOneWidthFt: Number(e.target.value) }))}
+              value={numInputs.yearOneWidthFt}
+              onChange={(e) => setNumericField('yearOneWidthFt', e.target.value)}
             />
           </label>
           <label className="control-row">
@@ -322,8 +381,8 @@ export const CustomPlantModal: React.FC<CustomPlantModalProps> = ({
               min={0.2}
               max={120}
               step="any"
-              value={draft.matureHeightFt}
-              onChange={(e) => setDraft((d) => ({ ...d, matureHeightFt: Number(e.target.value) }))}
+              value={numInputs.matureHeightFt}
+              onChange={(e) => setNumericField('matureHeightFt', e.target.value)}
             />
           </label>
         </div>
@@ -336,8 +395,8 @@ export const CustomPlantModal: React.FC<CustomPlantModalProps> = ({
               min={0}
               max={12}
               step="any"
-              value={draft.sunMinHours}
-              onChange={(e) => setDraft((d) => ({ ...d, sunMinHours: Number(e.target.value) }))}
+              value={numInputs.sunMinHours}
+              onChange={(e) => setNumericField('sunMinHours', e.target.value)}
             />
           </label>
           <label className="control-row">
@@ -347,8 +406,8 @@ export const CustomPlantModal: React.FC<CustomPlantModalProps> = ({
               min={0}
               max={12}
               step="any"
-              value={draft.sunMaxHours}
-              onChange={(e) => setDraft((d) => ({ ...d, sunMaxHours: Number(e.target.value) }))}
+              value={numInputs.sunMaxHours}
+              onChange={(e) => setNumericField('sunMaxHours', e.target.value)}
             />
           </label>
           <label className="control-row">
@@ -358,8 +417,8 @@ export const CustomPlantModal: React.FC<CustomPlantModalProps> = ({
               min={2}
               max={11}
               step={1}
-              value={draft.zoneMin}
-              onChange={(e) => setDraft((d) => ({ ...d, zoneMin: Number(e.target.value) }))}
+              value={numInputs.zoneMin}
+              onChange={(e) => setNumericField('zoneMin', e.target.value)}
             />
           </label>
           <label className="control-row">
@@ -369,8 +428,8 @@ export const CustomPlantModal: React.FC<CustomPlantModalProps> = ({
               min={2}
               max={11}
               step={1}
-              value={draft.zoneMax}
-              onChange={(e) => setDraft((d) => ({ ...d, zoneMax: Number(e.target.value) }))}
+              value={numInputs.zoneMax}
+              onChange={(e) => setNumericField('zoneMax', e.target.value)}
             />
           </label>
         </div>
