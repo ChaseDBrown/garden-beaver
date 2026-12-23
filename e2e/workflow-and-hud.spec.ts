@@ -436,7 +436,7 @@ for (const vp of VIEWPORTS) {
 }
 
 test.describe('Custom Plant Species Create, Edit, Persistence & Delete E2E', () => {
-  test.use({ viewport: { width: 1440, height: 900 } });
+  test.use({ viewport: { width: 1440, height: 900 }, actionTimeout: 8_000 });
 
   test('creates, places, edits, persists across reload, and deletes a custom Plant Species', async ({
     page,
