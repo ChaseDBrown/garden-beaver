@@ -216,4 +216,170 @@ describe('CustomPlantModal', () => {
     });
     expect(screen.getByLabelText(/Botanical Name/i)).toHaveValue('Zzyzxia fernalis');
   });
+
+  it('pre-populates all fields in edit mode, preserves id, and shows placement count notice', () => {
+    const existing = {
+      id: 'custom-test-1',
+      code: 'TBE',
+      commonName: 'Test Berry',
+      botanicalName: 'Rubus testus',
+      stratum: 'Shrub' as const,
+      foliage: 'Evergreen' as const,
+      matureWidthFt: 6,
+      yearOneWidthFt: 2.5,
+      matureHeightFt: 5,
+      sunMinHours: 3,
+      sunMaxHours: 7,
+      zoneMin: 5,
+      zoneMax: 8,
+      moisture: ['Dry', 'Medium'] as ('Dry' | 'Medium' | 'Wet')[],
+      bloomSeason: 'Spring',
+      bloomColor: '#AABBCC',
+      foliageColor: '#224422',
+      isCustom: true,
+      notes: 'Original notes',
+    };
+    const onClose = vi.fn();
+    const onSave = vi.fn();
+
+    render(
+      <CustomPlantModal
+        isOpen={true}
+        initialSpecies={existing}
+        placementCount={3}
+        isCodeTaken={(code) => code === 'RBD'}
+        onClose={onClose}
+        onSave={onSave}
+      />,
+    );
+
+    expect(screen.getByRole('heading', { name: 'Edit Custom Plant Species' })).toBeInTheDocument();
+    expect(screen.getByLabelText(/Common Name/i)).toHaveValue('Test Berry');
+    expect(screen.getByLabelText(/Botanical Name/i)).toHaveValue('Rubus testus');
+    expect(screen.getByLabelText(/3-Letter Code/i)).toHaveValue('TBE');
+    expect(screen.getByLabelText(/Vertical Stratum/i)).toHaveValue('Shrub');
+    expect(screen.getByLabelText(/^Foliage$/i)).toHaveValue('Evergreen');
+    expect(screen.getByLabelText(/Mature Width/i)).toHaveValue(6);
+    expect(screen.getByLabelText(/Year 1 Width/i)).toHaveValue(2.5);
+    expect(screen.getByLabelText(/Mature Height/i)).toHaveValue(5);
+    expect(screen.getByLabelText(/Sun Min/i)).toHaveValue(3);
+    expect(screen.getByLabelText(/Sun Max/i)).toHaveValue(7);
+    expect(screen.getByLabelText(/Zone Min/i)).toHaveValue(5);
+    expect(screen.getByLabelText(/Zone Max/i)).toHaveValue(8);
+    expect(screen.getByLabelText(/Bloom Season/i)).toHaveValue('Spring');
+    expect(screen.getByLabelText(/Horticultural Notes/i)).toHaveValue('Original notes');
+    expect(
+      screen.getByText(/Editing this Plant Species updates 3 existing Plant Placements/i),
+    ).toBeInTheDocument();
+
+    // Duplicate code is rejected
+    fireEvent.change(screen.getByLabelText(/3-Letter Code/i), { target: { value: 'RBD' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+    expect(screen.getByText(/Code "RBD" is already used/i)).toBeInTheDocument();
+    expect(onSave).not.toHaveBeenCalled();
+
+    // Valid edit saves with original id
+    fireEvent.change(screen.getByLabelText(/3-Letter Code/i), { target: { value: 'TBR' } });
+    fireEvent.change(screen.getByLabelText(/Common Name/i), {
+      target: { value: 'Updated Berry' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+
+    expect(onSave).toHaveBeenCalledTimes(1);
+    const saved = onSave.mock.calls[0]![0];
+    expect(saved.id).toBe('custom-test-1');
+    expect(saved.code).toBe('TBR');
+    expect(saved.commonName).toBe('Updated Berry');
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('allows clearing numeric inputs without snapping to 0 and preserves sunMinHours=0 on save', () => {
+    const onSave = vi.fn();
+    render(<CustomPlantModal isOpen={true} onClose={vi.fn()} onSave={onSave} />);
+
+    const matureWidth = screen.getByLabelText(/Mature Width/i) as HTMLInputElement;
+    fireEvent.change(matureWidth, { target: { value: '' } });
+    expect(matureWidth.value).toBe('');
+
+    fireEvent.change(matureWidth, { target: { value: '7.5' } });
+    expect(matureWidth.value).toBe('7.5');
+
+    const sunMin = screen.getByLabelText(/Sun Min/i) as HTMLInputElement;
+    fireEvent.change(sunMin, { target: { value: '0' } });
+    fireEvent.change(screen.getByLabelText(/Common Name/i), { target: { value: 'Shade Moss' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save Plant Species/i }));
+
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(onSave.mock.calls[0]![0].matureWidthFt).toBe(7.5);
+    expect(onSave.mock.calls[0]![0].sunMinHours).toBe(0);
+  });
+
+  it('ignores stale in-flight Auto-Fill Specs responses after modal closes and reopens', async () => {
+    let resolveLookup: (value: Response) => void = () => {};
+    vi.spyOn(globalThis, 'fetch').mockImplementation(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveLookup = resolve;
+        }),
+    );
+
+    const existing = {
+      id: 'custom-existing',
+      code: 'EXS',
+      commonName: 'Existing Plant',
+      botanicalName: 'Plantus existus',
+      stratum: 'Perennial' as const,
+      foliage: 'Deciduous' as const,
+      matureWidthFt: 3,
+      yearOneWidthFt: 1.5,
+      matureHeightFt: 2,
+      sunMinHours: 4,
+      sunMaxHours: 8,
+      zoneMin: 5,
+      zoneMax: 8,
+      moisture: ['Medium'] as ('Dry' | 'Medium' | 'Wet')[],
+      bloomSeason: 'Summer',
+      bloomColor: '#D46A8E',
+      foliageColor: '#4E7D48',
+      isCustom: true,
+      notes: '',
+    };
+
+    const { rerender } = render(
+      <CustomPlantModal isOpen={true} onClose={vi.fn()} onSave={vi.fn()} />,
+    );
+
+    fireEvent.change(screen.getByLabelText(/Common Name/i), {
+      target: { value: 'Zzyzx Lookup' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Auto-Fill Specs/i }));
+    expect(screen.getByRole('button', { name: /Looking up/i })).toBeDisabled();
+
+    // Close and reopen in edit mode for a different species before lookup resolves
+    rerender(<CustomPlantModal isOpen={false} onClose={vi.fn()} onSave={vi.fn()} />);
+    rerender(
+      <CustomPlantModal
+        isOpen={true}
+        initialSpecies={existing}
+        onClose={vi.fn()}
+        onSave={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: /Auto-Fill Specs/i })).toBeEnabled();
+    expect(screen.getByLabelText(/Common Name/i)).toHaveValue('Existing Plant');
+
+    // Now resolve the stale lookup response
+    resolveLookup(
+      new Response(
+        JSON.stringify({
+          results: [{ name: 'Zzyzxia wrong', rank: 'species', preferred_common_name: 'Wrong' }],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+    );
+    await waitFor(() => {
+      expect(screen.getByLabelText(/Common Name/i)).toHaveValue('Existing Plant');
+    });
+  });
 });
