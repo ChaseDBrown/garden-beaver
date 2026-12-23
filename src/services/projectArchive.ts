@@ -20,12 +20,6 @@ import type {
 } from '../types/domain';
 import {
   collectReferencedAssetIds,
-  DEFAULT_DB_NAME,
-  loadAssetBlob,
-  loadProjectRecord,
-  pruneUnusedAssets,
-  saveAssetBlob,
-  saveProjectRecord,
   type PersistedProjectRecord,
   type PersistedProjectSettings,
 } from './persistence';
@@ -59,14 +53,18 @@ export type ExportableProjectData = Omit<
 >;
 
 export interface ExportArchiveOptions {
-  dbName?: string;
   assetBlobs?: Readonly<Record<string, Blob>>;
 }
 
-export interface ImportArchiveOptions {
-  dbName?: string;
+export interface ArchiveValidationOptions {
   maxEntries?: number;
   maxUncompressedBytes?: number;
+}
+
+export interface UnpackedProjectArchive {
+  payload: ExportableProjectData;
+  manifest: ProjectArchiveManifest;
+  assets: Array<{ assetId: string; blob: Blob }>;
 }
 
 export interface ImportedProjectArchive {
@@ -88,7 +86,7 @@ function sanitizeArchiveSegment(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'asset';
 }
 
-async function readBlobAsUint8Array(blob: Blob): Promise<Uint8Array> {
+export async function readBlobAsUint8Array(blob: Blob): Promise<Uint8Array> {
   if (typeof blob.arrayBuffer === 'function') {
     return new Uint8Array(await blob.arrayBuffer());
   }
@@ -122,19 +120,18 @@ export function buildArchiveFileName(propertyName: string): string {
  * Packages the shared SiteBase, all DesignScenarios, custom PlantSpecies, settings,
  * and raw binary Property Survey / Site Photo assets into a `.gardenbeaver` ZIP archive.
  */
-export async function exportProjectArchiveBytes(
+export async function packProjectArchiveBytes(
   projectData: ExportableProjectData,
+  loadAsset: (assetId: string) => Promise<Blob | null>,
   options: ExportArchiveOptions = {},
 ): Promise<Uint8Array> {
-  const dbName = options.dbName ?? DEFAULT_DB_NAME;
   const assetIds = Array.from(collectReferencedAssetIds(projectData.site));
 
   const zipEntries: Zippable = {};
   const assetManifest: Record<string, ArchiveAssetManifestEntry> = {};
 
   for (const assetId of assetIds) {
-    const blob =
-      options.assetBlobs?.[assetId] ?? (await loadAssetBlob(assetId, { dbName }));
+    const blob = options.assetBlobs?.[assetId] ?? (await loadAsset(assetId));
     if (!blob) continue;
 
     const bytes = await readBlobAsUint8Array(blob);
@@ -170,11 +167,12 @@ export async function exportProjectArchiveBytes(
 /**
  * Exports a `.gardenbeaver` ZIP archive as a Blob ready for download.
  */
-export async function exportProjectArchiveBlob(
+export async function packProjectArchiveBlob(
   projectData: ExportableProjectData,
+  loadAsset: (assetId: string) => Promise<Blob | null>,
   options: ExportArchiveOptions = {},
 ): Promise<Blob> {
-  const bytes = await exportProjectArchiveBytes(projectData, options);
+  const bytes = await packProjectArchiveBytes(projectData, loadAsset, options);
   const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
   return new Blob([buffer], { type: 'application/zip' });
 }
@@ -452,14 +450,13 @@ function validateArchiveManifest(parsed: unknown): ProjectArchiveManifest {
 }
 
 /**
- * Unpacks a `.gardenbeaver` ZIP archive, persists the project record and raw binary
- * assets into IndexedDB, prunes stale assets, and returns the hydrated PersistedProjectRecord.
+ * Unpacks and validates a `.gardenbeaver` ZIP archive against size/entry limits,
+ * path traversal rules, and the Zod project manifest schema.
  */
-export async function importProjectArchiveBytes(
+export function unpackProjectArchiveBytes(
   archiveBytes: Uint8Array,
-  options: ImportArchiveOptions = {},
-): Promise<ImportedProjectArchive> {
-  const dbName = options.dbName ?? DEFAULT_DB_NAME;
+  options: ArchiveValidationOptions = {},
+): UnpackedProjectArchive {
   const maxEntries = options.maxEntries ?? MAX_ARCHIVE_ENTRIES;
   const maxUncompressedBytes = options.maxUncompressedBytes ?? MAX_ARCHIVE_UNCOMPRESSED_BYTES;
 
@@ -523,7 +520,7 @@ export async function importProjectArchiveBytes(
   }
 
   const manifest = validateArchiveManifest(parsedJson);
-  const importedAssetIds: string[] = [];
+  const assets: Array<{ assetId: string; blob: Blob }> = [];
 
   for (const [assetId, meta] of Object.entries(manifest.assets)) {
     if (!Object.hasOwn(manifest.assets, assetId)) continue;
@@ -540,8 +537,7 @@ export async function importProjectArchiveBytes(
       rawBytes.byteOffset + rawBytes.byteLength,
     ) as ArrayBuffer;
     const blob = new Blob([buffer], { type: meta.mimeType || 'application/octet-stream' });
-    await saveAssetBlob(assetId, blob, { dbName });
-    importedAssetIds.push(assetId);
+    assets.push({ assetId, blob });
   }
 
   const payload: ExportableProjectData = {
@@ -552,29 +548,7 @@ export async function importProjectArchiveBytes(
     settings: manifest.settings,
   };
 
-  await saveProjectRecord(payload, { dbName });
-  await pruneUnusedAssets(manifest.site, { dbName });
-
-  const stored = await loadProjectRecord({ dbName });
-  const record: PersistedProjectRecord = stored ?? {
-    id: 'active-project',
-    schemaVersion: 1,
-    updatedAt: new Date().toISOString(),
-    ...payload,
-  };
-
-  return { record, importedAssetIds };
-}
-
-/**
- * Imports a `.gardenbeaver` File or Blob into IndexedDB.
- */
-export async function importProjectArchiveFile(
-  file: Blob,
-  options: ImportArchiveOptions = {},
-): Promise<ImportedProjectArchive> {
-  const bytes = await readBlobAsUint8Array(file);
-  return importProjectArchiveBytes(bytes, options);
+  return { payload, manifest, assets };
 }
 
 /**

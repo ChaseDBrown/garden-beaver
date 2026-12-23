@@ -1,11 +1,11 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import App from './App';
-import { clearProjectDb } from './services/persistence';
+import { projectStorage } from './services/projectStorage';
 
 describe('Planting Mode Workflow: Catalog, Placement, Inspection & Validation', () => {
   beforeEach(async () => {
-    await clearProjectDb();
+    await projectStorage.clear();
   });
 
   async function createCustomSpecies(
@@ -274,5 +274,66 @@ describe('Planting Mode Workflow: Catalog, Placement, Inspection & Validation', 
     const foundationSlider = within(buffersPopover).getByLabelText(/Foundation buffer/i);
     fireEvent.change(foundationSlider, { target: { value: '3' } });
     expect(within(buffersPopover).getByText('3.0 ft')).toBeInTheDocument();
+  });
+
+  it('propagates edited custom Plant Species specs to inspector, canvas, and Plant Schedule', async () => {
+    const { container } = render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: /Plants/i }));
+
+    const dialog = await createCustomSpecies(container, 'Edit Propagate Shrub', 'EPS');
+    const catalogPopup = container.querySelector('[data-hud="catalog-popup"]') as HTMLElement;
+
+    // Place the newly created (and armed) custom species on the canvas
+    const svg = container.querySelector('svg[data-canvas="site-svg"]') as SVGSVGElement;
+    const beforeCount = container.querySelectorAll('[data-placement-id]').length;
+    fireEvent.pointerDown(svg, { clientX: 300, clientY: 300, button: 0 });
+    fireEvent.pointerUp(svg);
+    await waitFor(() =>
+      expect(container.querySelectorAll('[data-placement-id]').length).toBe(beforeCount + 1),
+    );
+
+    const inspector = container.querySelector('[data-hud="inspector-popup"]') as HTMLElement;
+    expect(within(inspector).getByText('Edit Propagate Shrub')).toBeInTheDocument();
+    expect(within(inspector).getByText('EPS')).toBeInTheDocument();
+
+    // Edit the custom species in the catalog
+    fireEvent.click(
+      within(catalogPopup).getByRole('button', { name: 'Edit Edit Propagate Shrub' }),
+    );
+    await waitFor(() => expect(dialog.hasAttribute('open')).toBe(true));
+    expect(
+      within(dialog).getByText(/updates 1 existing Plant Placement across all Design Scenarios/i),
+    ).toBeInTheDocument();
+
+    fireEvent.change(within(dialog).getByLabelText(/Common Name/i), {
+      target: { value: 'Updated Propagate Tree' },
+    });
+    fireEvent.change(within(dialog).getByLabelText(/3-Letter Code/i), {
+      target: { value: 'UPT' },
+    });
+    fireEvent.change(within(dialog).getByLabelText(/Vertical Stratum/i), {
+      target: { value: 'Tree' },
+    });
+    fireEvent.change(within(dialog).getByLabelText(/Mature Width/i), {
+      target: { value: '14' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(dialog.hasAttribute('open')).toBe(false));
+
+    // Plant Inspector updates immediately
+    expect(within(inspector).getByText('Updated Propagate Tree')).toBeInTheDocument();
+    expect(within(inspector).getByText('UPT')).toBeInTheDocument();
+    expect(within(inspector).getByText(/Tree · Deciduous/i)).toBeInTheDocument();
+    expect(within(inspector).getByText(/14\.0 ft/)).toBeInTheDocument();
+
+    // Armed pill updates too if still armed
+    const armedPill = container.querySelector('[data-hud="armed-pill"]') as HTMLElement;
+    expect(within(armedPill).getByText(/Updated Propagate Tree/i)).toBeInTheDocument();
+
+    // Plant Schedule reflects the updated species
+    fireEvent.click(screen.getByRole('button', { name: /Plant Schedule/i }));
+    const scheduleDrawer = container.querySelector('[data-hud="schedule-drawer"]') as HTMLElement;
+    expect(within(scheduleDrawer).getByText('Updated Propagate Tree')).toBeInTheDocument();
+    expect(within(scheduleDrawer).getByText('UPT')).toBeInTheDocument();
   });
 });

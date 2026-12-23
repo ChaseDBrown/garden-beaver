@@ -39,10 +39,9 @@ import { useAssetUrls } from './hooks/useAssetUrls';
 import { useCanvasViewport } from './hooks/useCanvasViewport';
 import {
   buildArchiveFileName,
-  exportProjectArchiveBlob,
-  importProjectArchiveFile,
+  projectStorage,
   triggerBlobDownload,
-} from './services/projectArchive';
+} from './services/projectStorage';
 import {
   type CanvasViewPrefs,
   isWelcomeDismissed,
@@ -402,7 +401,7 @@ export function App(): React.ReactElement {
     setArchiveError(null);
     setIsArchiveBusy(true);
     try {
-      const blob = await exportProjectArchiveBlob({
+      const blob = await projectStorage.exportArchive({
         site,
         scenarios,
         activeScenarioId: activeScenario.id,
@@ -430,7 +429,7 @@ export function App(): React.ReactElement {
     setArchiveError(null);
     setIsArchiveBusy(true);
     try {
-      const { record } = await importProjectArchiveFile(file);
+      const { record } = await projectStorage.importArchive(file);
       hydrateProject(record);
       assetRegistry.refreshAssets();
       pendingFitRef.current = true;

@@ -2,9 +2,10 @@ import 'fake-indexeddb/auto';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { INITIAL_SCENARIOS, INITIAL_SITE_BASE } from '../data/sampleSite';
-import * as persistence from '../services/persistence';
-import { clearProjectDb, loadProjectRecord, saveProjectRecord } from '../services/persistence';
-import { exportProjectArchiveBytes, importProjectArchiveBytes } from '../services/projectArchive';
+import {
+  createMemoryStorageAdapter,
+  createProjectStorage,
+} from '../services/projectStorage';
 import type { Obstacle, SitePhoto } from '../types/domain';
 import { createInitialProjectState, projectReducer, useProjectState } from './useProjectState';
 
@@ -19,8 +20,8 @@ describe('sampleSite and useProjectState', () => {
   });
 
   it('manages workflow mode, scenario switching, units, grid snap, and pan tool cleanly', () => {
-    const dbName = `test-state-basic-${Date.now()}`;
-    const { result } = renderHook(() => useProjectState({ dbName }));
+    const storage = createProjectStorage(createMemoryStorageAdapter());
+    const { result } = renderHook(() => useProjectState({ storage }));
 
     expect(result.current.units).toBe('imperial');
     expect(result.current.snapToGrid).toBe(true);
@@ -196,11 +197,10 @@ describe('sampleSite and useProjectState', () => {
   });
 
   it('auto-saves mutations to IndexedDB and hydrates cleanly across hook remounts', async () => {
-    const dbName = `test-state-persist-${Date.now()}`;
-    await clearProjectDb({ dbName });
+    const storage = createProjectStorage(createMemoryStorageAdapter());
 
     // Pre-seed or mutate via first hook mount
-    const first = renderHook(() => useProjectState({ dbName, persistDebounceMs: 10 }));
+    const first = renderHook(() => useProjectState({ storage, persistDebounceMs: 10 }));
     await waitFor(() => expect(first.result.current.isHydrated).toBe(true));
 
     act(() => {
@@ -209,7 +209,7 @@ describe('sampleSite and useProjectState', () => {
     });
 
     await waitFor(async () => {
-      const saved = await loadProjectRecord({ dbName });
+      const saved = await storage.loadProject();
       expect(saved?.scenarios.some((s) => s.name === 'Shade Sanctuary')).toBe(true);
       expect(saved?.settings.units).toBe('metric');
     });
@@ -217,37 +217,34 @@ describe('sampleSite and useProjectState', () => {
     first.unmount();
 
     // Second hook mount simulates browser refresh
-    const second = renderHook(() => useProjectState({ dbName, persistDebounceMs: 10 }));
+    const second = renderHook(() => useProjectState({ storage, persistDebounceMs: 10 }));
     await waitFor(() => expect(second.result.current.isHydrated).toBe(true));
     expect(second.result.current.activeScenario.name).toBe('Shade Sanctuary');
     expect(second.result.current.units).toBe('metric');
 
     // Also verify hydrating when a record was already persisted externally
-    await saveProjectRecord(
-      {
-        site: { ...INITIAL_SITE_BASE, propertyName: 'Reloaded Lot' },
-        scenarios: INITIAL_SCENARIOS,
-        activeScenarioId: INITIAL_SCENARIOS[1]!.id,
-        settings: {
-          units: 'imperial',
-          activeTab: 'site-review',
-          siteReviewComplete: false,
-          snapToGrid: true,
-          gridStepFt: 1,
-        },
+    await storage.saveProject({
+      site: { ...INITIAL_SITE_BASE, propertyName: 'Reloaded Lot' },
+      scenarios: INITIAL_SCENARIOS,
+      activeScenarioId: INITIAL_SCENARIOS[1]!.id,
+      settings: {
+        units: 'imperial',
+        activeTab: 'site-review',
+        siteReviewComplete: false,
+        snapToGrid: true,
+        gridStepFt: 1,
       },
-      { dbName },
-    );
+    });
 
-    const third = renderHook(() => useProjectState({ dbName, persistDebounceMs: 10 }));
+    const third = renderHook(() => useProjectState({ storage, persistDebounceMs: 10 }));
     await waitFor(() => expect(third.result.current.site.propertyName).toBe('Reloaded Lot'));
     expect(third.result.current.activeScenario.id).toBe(INITIAL_SCENARIOS[1]!.id);
     expect(third.result.current.activeTab).toBe('site-review');
   });
 
   it('isolates Keep/Remove feature statuses and sunOverrides per Design Scenario while updating SiteBase heights', () => {
-    const dbName = `test-state-sun-${Date.now()}`;
-    const { result } = renderHook(() => useProjectState({ dbName }));
+    const storage = createProjectStorage(createMemoryStorageAdapter());
+    const { result } = renderHook(() => useProjectState({ storage }));
     const firstScenarioId = INITIAL_SCENARIOS[0]!.id;
     const secondScenarioId = INITIAL_SCENARIOS[1]!.id;
 
@@ -300,8 +297,8 @@ describe('sampleSite and useProjectState', () => {
   });
 
   it('authors new curved Garden Beds, edits metadata, reshapes/toggles/inserts/deletes vertices, and punches cutouts', () => {
-    const dbName = `test-state-beds-${Date.now()}`;
-    const { result } = renderHook(() => useProjectState({ dbName }));
+    const storage = createProjectStorage(createMemoryStorageAdapter());
+    const { result } = renderHook(() => useProjectState({ storage }));
     const initialCount = result.current.activeScenario.gardenBeds.length;
 
     // 1. Draw a new 4-point Garden Bed
@@ -411,9 +408,8 @@ describe('sampleSite and useProjectState', () => {
   });
 
   it('manages Plant Placements, Custom Plant Species, and Clearance Settings with persistence', async () => {
-    const dbName = `test-state-plants-${Date.now()}`;
-    await clearProjectDb({ dbName });
-    const { result, unmount } = renderHook(() => useProjectState({ dbName, persistDebounceMs: 10 }));
+    const storage = createProjectStorage(createMemoryStorageAdapter());
+    const { result, unmount } = renderHook(() => useProjectState({ storage, persistDebounceMs: 10 }));
     await waitFor(() => expect(result.current.isHydrated).toBe(true));
 
     const firstBed = result.current.activeScenario.gardenBeds[0]!;
@@ -498,7 +494,7 @@ describe('sampleSite and useProjectState', () => {
     });
 
     await waitFor(async () => {
-      const saved = await loadProjectRecord({ dbName });
+      const saved = await storage.loadProject();
       expect(saved?.customSpecies).toHaveLength(1);
       expect(saved?.settings.clearanceSettings?.foundationBufferFt).toBe(2.0);
     });
@@ -513,7 +509,7 @@ describe('sampleSite and useProjectState', () => {
 
     unmount();
 
-    const remount = renderHook(() => useProjectState({ dbName, persistDebounceMs: 10 }));
+    const remount = renderHook(() => useProjectState({ storage, persistDebounceMs: 10 }));
     await waitFor(() => expect(remount.result.current.isHydrated).toBe(true));
     expect(remount.result.current.customSpecies).toHaveLength(1);
     expect(remount.result.current.clearanceSettings).toEqual({
@@ -920,29 +916,26 @@ describe('sampleSite and useProjectState', () => {
     expect(state.snapToGrid).toBe(false);
     expect(state.gridStepFt).toBe(1);
 
-    const dbName = `test-blank-archive-${Date.now()}`;
-    const bytes = await exportProjectArchiveBytes(
-      {
-        site: state.site,
-        scenarios: state.scenarios,
-        activeScenarioId: state.activeScenarioId,
-        customSpecies: state.customSpecies,
-        settings: {
-          units: state.units,
-          activeTab: state.activeTab,
-          siteReviewComplete: state.siteReviewComplete,
-          snapToGrid: state.snapToGrid,
-          gridStepFt: state.gridStepFt,
-          clearanceSettings: state.clearanceSettings,
-        },
+    const storage = createProjectStorage(createMemoryStorageAdapter());
+    const bytes = await storage.exportArchiveBytes({
+      site: state.site,
+      scenarios: state.scenarios,
+      activeScenarioId: state.activeScenarioId,
+      customSpecies: state.customSpecies,
+      settings: {
+        units: state.units,
+        activeTab: state.activeTab,
+        siteReviewComplete: state.siteReviewComplete,
+        snapToGrid: state.snapToGrid,
+        gridStepFt: state.gridStepFt,
+        clearanceSettings: state.clearanceSettings,
       },
-      { dbName },
-    );
-    const imported = await importProjectArchiveBytes(bytes, { dbName });
+    });
+    const imported = await storage.importArchive(bytes);
     expect(imported.record.site.propertyName).toBe('Untitled Site');
     expect(imported.record.site.slopeZones).toEqual([]);
     expect(imported.record.scenarios).toHaveLength(1);
-    await clearProjectDb({ dbName });
+    await storage.clear();
   });
 
   it('draws, updates, reshapes vertices, and deletes Slope Zones in Site Review', () => {
@@ -1336,14 +1329,13 @@ describe('sampleSite and useProjectState', () => {
   });
 
   it('pauses IndexedDB auto-save while persistPaused is true and avoids redundant saves on non-mutating release', async () => {
-    const dbName = `test-state-pause-${Date.now()}`;
-    await clearProjectDb({ dbName });
-    const saveSpy = vi.spyOn(persistence, 'saveProjectRecord');
+    const storage = createProjectStorage(createMemoryStorageAdapter());
+    const saveSpy = vi.spyOn(storage, 'saveProject');
 
     try {
       const { result, rerender } = renderHook(
         ({ persistPaused }: { persistPaused: boolean }) =>
-          useProjectState({ dbName, persistDebounceMs: 10, persistPaused }),
+          useProjectState({ storage, persistDebounceMs: 10, persistPaused }),
         { initialProps: { persistPaused: false } },
       );
       await waitFor(() => expect(result.current.isHydrated).toBe(true));

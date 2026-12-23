@@ -19,7 +19,7 @@ import {
   computeCalibrationMetrics,
   deriveUsdaZoneFromLatitude,
 } from '../../engine/calibration';
-import { DEFAULT_DB_NAME, loadAssetBlob } from '../../services/persistence';
+import { projectStorage } from '../../services/projectStorage';
 import {
   getSurveyPdfPageDimensions,
   processSurveyUpload,
@@ -59,7 +59,6 @@ export type SurveyComparisonMode = 'overlay' | 'original-survey' | 'extracted-ba
 export interface SiteReviewDrawerProps {
   site: SiteBase;
   units?: UnitSystem;
-  dbName?: string;
   showCalibrationRuler?: boolean;
   hasChipBar?: boolean;
   selectedPhotoId: string | null;
@@ -108,7 +107,6 @@ function stripExtension(name: string): string {
 export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
   site,
   units = 'imperial',
-  dbName = DEFAULT_DB_NAME,
   showCalibrationRuler = true,
   hasChipBar = false,
   selectedPhotoId,
@@ -234,7 +232,7 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
       if (onRenderPdfPage) {
         rendered = await onRenderPdfPage(survey.pdfAssetId, nextPage);
       } else {
-        const pdfBlob = await loadAssetBlob(survey.pdfAssetId, { dbName });
+        const pdfBlob = await projectStorage.loadAsset(survey.pdfAssetId);
         if (!pdfBlob) {
           throw new Error('Original PDF asset is unavailable in local storage.');
         }
@@ -372,12 +370,12 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
     try {
       let surveyBlob: Blob | null = null;
       if (survey?.assetId) {
-        surveyBlob = await loadAssetBlob(survey.assetId, { dbName }).catch(() => null);
+        surveyBlob = await projectStorage.loadAsset(survey.assetId).catch(() => null);
       }
 
       let pdfBlob: Blob | null = null;
       if (survey?.sourceType === 'pdf' && survey.pdfAssetId) {
-        pdfBlob = await loadAssetBlob(survey.pdfAssetId, { dbName }).catch(() => null);
+        pdfBlob = await projectStorage.loadAsset(survey.pdfAssetId).catch(() => null);
       }
 
       let effectivePdfRenderScale = survey?.pdfRenderScale;
@@ -528,7 +526,7 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
       const photoBlobs: Record<string, Blob> = {};
       for (const photo of site.sitePhotos) {
         if (!photo.assetId) continue;
-        const blob = await loadAssetBlob(photo.assetId, { dbName }).catch(() => null);
+        const blob = await projectStorage.loadAsset(photo.assetId).catch(() => null);
         if (blob) {
           photoBlobs[photo.assetId] = blob;
         }

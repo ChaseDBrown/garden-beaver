@@ -6,19 +6,19 @@ import {
   INITIAL_SCENARIOS,
   INITIAL_SITE_BASE,
 } from './data/sampleSite';
+import { projectStorage } from './services/projectStorage';
 import {
   clearCanvasViewPrefs,
   clearWelcomeDismissed,
   isWelcomeDismissed,
   markWelcomeDismissed,
 } from './services/appPrefs';
-import { clearProjectDb, saveProjectRecord } from './services/persistence';
 
 describe('Welcome Card & Spotlight Quick Tour Workflows', () => {
   beforeEach(async () => {
     clearCanvasViewPrefs();
     clearWelcomeDismissed();
-    await clearProjectDb();
+    await projectStorage.clear();
   });
 
   it('auto-opens the Welcome card on first visit and dismisses via Explore Sample Property', async () => {
@@ -52,7 +52,7 @@ describe('Welcome Card & Spotlight Quick Tour Workflows', () => {
     firstRender.unmount();
 
     clearWelcomeDismissed();
-    await saveProjectRecord({
+    await projectStorage.saveProject({
       site: INITIAL_SITE_BASE,
       scenarios: INITIAL_SCENARIOS,
       activeScenarioId: INITIAL_SCENARIOS[0]!.id,
