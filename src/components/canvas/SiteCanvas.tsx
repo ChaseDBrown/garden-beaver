@@ -69,6 +69,7 @@ export interface SiteCanvasProps {
   onDragStateChange?: (dragging: boolean) => void;
   sunMapGrid?: SunMapGrid;
   showSunMap?: boolean;
+  showGrid?: boolean;
   sunDisplayMode?: SunDisplayMode;
   sunTimeframe?: SunTimeframe;
   sunMapOpacity?: number;
@@ -119,6 +120,7 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = React.memo(({
   onDragStateChange,
   sunMapGrid,
   showSunMap = true,
+  showGrid = true,
   sunDisplayMode = 'continuous',
   sunTimeframe = 'growing-season',
   sunMapOpacity = 0.62,
@@ -319,6 +321,8 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = React.memo(({
           lotHeightFt={site.lotHeightFt}
           viewBox={viewport.viewBox}
           units={units}
+          gridStepFt={gridStepFt}
+          showGrid={showGrid}
           propertySurvey={effectivePropertySurvey}
           surveyAssetUrl={surveyAssetUrl}
           surveyComparisonMode={surveyComparisonMode}

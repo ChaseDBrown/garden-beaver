@@ -433,6 +433,7 @@ export function App(): React.ReactElement {
     setCanvasViewPrefs((prev) => {
       const next = { ...prev, ...patch };
       if (
+        next.showGrid === prev.showGrid &&
         next.showSunMap === prev.showSunMap &&
         next.showSlopeZones === prev.showSlopeZones &&
         next.showPlantLabels === prev.showPlantLabels &&
@@ -662,6 +663,7 @@ export function App(): React.ReactElement {
             cursorStore={cursorStore}
             onDragStateChange={setIsDraggingCanvas}
             sunMapGrid={sunMapGrid}
+            showGrid={canvasViewPrefs.showGrid}
             showSunMap={canvasViewPrefs.showSunMap}
             sunDisplayMode={sunDisplayMode}
             sunTimeframe={sunTimeframe}
@@ -842,7 +844,12 @@ export function App(): React.ReactElement {
             <LayersPopup
               activeTab={activeTab}
               prefs={canvasViewPrefs}
+              units={units}
+              gridStepFt={gridStepFt}
               onChangePrefs={handleChangeViewPrefs}
+              onChangeGridStep={(stepFt) =>
+                dispatch({ type: 'SET_GRID_STEP', gridStepFt: stepFt })
+              }
               onClose={() => setActiveDockPopover('none')}
             />
           )}
@@ -1019,6 +1026,7 @@ export function App(): React.ReactElement {
           activeScenario={activeScenario}
           units={units}
           snapToGrid={snapToGrid}
+          gridStepFt={gridStepFt}
           cursorStore={cursorStore}
           sunMapGrid={sunMapGrid}
         />

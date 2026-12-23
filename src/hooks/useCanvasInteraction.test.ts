@@ -1,4 +1,5 @@
-import { act, renderHook } from '@testing-library/react';
+import React from 'react';
+import { act, render, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { STARTER_PLANT_CATALOG } from '../data/plantCatalog';
 import { INITIAL_SCENARIOS, INITIAL_SITE_BASE } from '../data/sampleSite';
@@ -300,5 +301,141 @@ describe('useCanvasInteraction', () => {
     });
     expect(result.current.hoverState.hoverWorld).toBeNull();
     expect(cursorStore.getSnapshot()).toBeNull();
+  });
+
+  it('performs two-finger pinch-to-zoom centered on midpoint regardless of canvasTool', () => {
+    const dispatch = vi.fn<(action: ProjectAction) => void>();
+    const params = makeBaseParams({
+      activeTab: 'sun-beds',
+      canvasTool: 'draw-bed',
+      dispatch,
+    });
+
+    const { result } = renderHook(() => useCanvasInteraction(params));
+    const initialViewBox = result.current.viewport.viewBox;
+
+    // First finger down at (500, 410), second finger down at (700, 410) -> midpoint (600, 410), dist 200
+    act(() => {
+      result.current.handlers.onPointerDown(
+        makePointerEvent({ pointerType: 'touch', pointerId: 1, clientX: 500, clientY: 410 }),
+      );
+      result.current.handlers.onPointerDown(
+        makePointerEvent({ pointerType: 'touch', pointerId: 2, clientX: 700, clientY: 410 }),
+      );
+    });
+
+    const midWorldBefore = result.current.viewport.clientToWorldPoint(600, 410);
+
+    // Spread fingers to (400, 410) and (800, 410) -> dist 400 (2x zoom), midpoint still (600, 410)
+    act(() => {
+      result.current.handlers.onPointerMove(
+        makePointerEvent({ pointerType: 'touch', pointerId: 1, clientX: 400, clientY: 410 }),
+      );
+      result.current.handlers.onPointerMove(
+        makePointerEvent({ pointerType: 'touch', pointerId: 2, clientX: 800, clientY: 410 }),
+      );
+    });
+
+    expect(result.current.viewport.zoom).toBeCloseTo(2, 1);
+    expect(result.current.viewport.viewBox.width).toBeCloseTo(initialViewBox.width / 2, 1);
+
+    // Pinch midpoint in world coordinates stays anchored
+    const midWorldAfter = result.current.viewport.clientToWorldPoint(600, 410);
+    expect(midWorldAfter.x).toBeCloseTo(midWorldBefore.x, 1);
+    expect(midWorldAfter.y).toBeCloseTo(midWorldBefore.y, 1);
+
+    act(() => {
+      result.current.handlers.onPointerUp(
+        makePointerEvent({ pointerType: 'touch', pointerId: 1, clientX: 400, clientY: 410 }),
+      );
+      result.current.handlers.onPointerUp(
+        makePointerEvent({ pointerType: 'touch', pointerId: 2, clientX: 800, clientY: 410 }),
+      );
+    });
+  });
+
+  it('performs two-finger pan when both touch pointers move together', () => {
+    const params = makeBaseParams({ canvasTool: 'select' });
+    const { result } = renderHook(() => useCanvasInteraction(params));
+    const initialViewBox = result.current.viewport.viewBox;
+
+    act(() => {
+      result.current.handlers.onPointerDown(
+        makePointerEvent({ pointerType: 'touch', pointerId: 10, clientX: 500, clientY: 400 }),
+      );
+      result.current.handlers.onPointerDown(
+        makePointerEvent({ pointerType: 'touch', pointerId: 11, clientX: 600, clientY: 400 }),
+      );
+    });
+
+    // Move both fingers right by 120px and down by 80px (distance stays 100px -> no zoom, pure pan)
+    act(() => {
+      result.current.handlers.onPointerMove(
+        makePointerEvent({ pointerType: 'touch', pointerId: 10, clientX: 620, clientY: 480 }),
+      );
+      result.current.handlers.onPointerMove(
+        makePointerEvent({ pointerType: 'touch', pointerId: 11, clientX: 720, clientY: 480 }),
+      );
+    });
+
+    expect(result.current.viewport.zoom).toBeCloseTo(1, 3);
+    expect(result.current.viewport.viewBox.x).toBeLessThan(initialViewBox.x);
+    expect(result.current.viewport.viewBox.y).toBeLessThan(initialViewBox.y);
+  });
+
+  it('omits 380px leftInsetPx on narrow mobile containers in site-review mode', () => {
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect');
+    rectSpy.mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 390,
+      height: 700,
+      right: 390,
+      bottom: 700,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    } as DOMRect);
+
+    let narrowResult: ReturnType<typeof useCanvasInteraction> | null = null;
+    function NarrowProbe() {
+      const res = useCanvasInteraction(makeBaseParams({ activeTab: 'site-review' }));
+      narrowResult = res;
+      return React.createElement('div', { ref: res.viewport.containerRef });
+    }
+
+    render(React.createElement(NarrowProbe));
+    const narrowViewBox = narrowResult!.viewport.viewBox;
+
+    // On mobile (390px <= 768px), leftInsetPx is 0, so property center aligns with viewBox center
+    const narrowCenterX = narrowViewBox.x + narrowViewBox.width / 2;
+    const siteCenterX = INITIAL_SITE_BASE.lotWidthFt / 2;
+    expect(narrowCenterX).toBeCloseTo(siteCenterX, 1);
+
+    rectSpy.mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 1200,
+      height: 820,
+      right: 1200,
+      bottom: 820,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    } as DOMRect);
+
+    let wideResult: ReturnType<typeof useCanvasInteraction> | null = null;
+    function WideProbe() {
+      const res = useCanvasInteraction(makeBaseParams({ activeTab: 'site-review' }));
+      wideResult = res;
+      return React.createElement('div', { ref: res.viewport.containerRef });
+    }
+
+    render(React.createElement(WideProbe));
+    const wideViewBox = wideResult!.viewport.viewBox;
+
+    // On desktop (1200px > 768px), leftInsetPx is 380, shifting viewBox left so property sits right of drawer
+    const wideCenterX = wideViewBox.x + wideViewBox.width / 2;
+    expect(wideCenterX).toBeLessThan(siteCenterX - 5);
   });
 });

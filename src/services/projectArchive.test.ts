@@ -2,6 +2,7 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
 import { INITIAL_SCENARIOS, INITIAL_SITE_BASE } from '../data/sampleSite';
 import type { PlantSpecies, SiteBase } from '../types/domain';
+import { unpackProjectArchiveBytes } from './projectArchive';
 import {
   createMemoryStorageAdapter,
   createProjectStorage,
@@ -450,5 +451,29 @@ describe('.gardenbeaver ZIP Project Archive', () => {
     expect(imported.record.site.propertySurvey?.underlayOffsetXFt).toBe(-5.5);
     expect(imported.record.site.propertySurvey?.underlayWidthFt).toBe(90);
     expect(imported.importedAssetIds).toContain('survey-crop');
+  });
+
+  it('defaults missing gridStepFt when unpacking older archives without gridStepFt', () => {
+    const manifest = {
+      format: 'gardenbeaver-archive',
+      schemaVersion: 1,
+      exportedAt: '2026-01-01T00:00:00.000Z',
+      site: INITIAL_SITE_BASE,
+      scenarios: INITIAL_SCENARIOS,
+      activeScenarioId: INITIAL_SCENARIOS[0]!.id,
+      customSpecies: [],
+      settings: {
+        units: 'metric',
+        activeTab: 'sun-beds',
+        siteReviewComplete: true,
+        snapToGrid: true,
+      },
+      assets: {},
+    };
+    const bytes = zipSync({
+      'project.json': strToU8(JSON.stringify(manifest)),
+    });
+    const unpacked = unpackProjectArchiveBytes(bytes);
+    expect(unpacked.payload.settings.gridStepFt).toBeCloseTo(1 / 0.3048, 6);
   });
 });

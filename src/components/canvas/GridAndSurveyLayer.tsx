@@ -11,10 +11,17 @@ export interface GridAndSurveyLayerProps {
   lotHeightFt: number;
   viewBox: ViewBox;
   units: UnitSystem;
+  gridStepFt?: number;
+  showGrid?: boolean;
   propertySurvey?: PropertySurvey;
   surveyAssetUrl?: string;
   showSurveyUnderlay?: boolean;
   surveyComparisonMode?: 'overlay' | 'original-survey' | 'extracted-base';
+}
+
+function formatGridTickLabel(value: number, unitLabel: string): string {
+  const rounded = Number(value.toFixed(2));
+  return `${Object.is(rounded, -0) ? 0 : rounded}${unitLabel}`;
 }
 
 export const GridAndSurveyLayer: React.FC<GridAndSurveyLayerProps> = React.memo(({
@@ -23,6 +30,8 @@ export const GridAndSurveyLayer: React.FC<GridAndSurveyLayerProps> = React.memo(
   lotHeightFt,
   viewBox,
   units,
+  gridStepFt,
+  showGrid = true,
   propertySurvey,
   surveyAssetUrl,
   showSurveyUnderlay = false,
@@ -31,9 +40,11 @@ export const GridAndSurveyLayer: React.FC<GridAndSurveyLayerProps> = React.memo(
   const { canvas } = BOTANICAL_ATLAS_THEME;
 
   // Calibrated Coordinate Grid spacing (adaptive multiplier for large lots):
-  // Imperial: 2 ft minor, 10 ft major; Metric: 1 m minor, 5 m major (converted to feet world units)
-  const baseMinorStepFt = units === 'imperial' ? 2 : 1 / FT_TO_M;
-  const baseMajorDisplay = units === 'imperial' ? 10 : 5;
+  const defaultMinorStepFt = units === 'imperial' ? 2 : 1 / FT_TO_M;
+  const baseMinorStepFt =
+    gridStepFt !== undefined && Number.isFinite(gridStepFt) && gridStepFt > 0
+      ? gridStepFt
+      : defaultMinorStepFt;
   const unitLabel = units === 'imperial' ? 'ft' : 'm';
 
   const maxSpan = Math.max(1, viewBox.width, viewBox.height);
@@ -45,51 +56,61 @@ export const GridAndSurveyLayer: React.FC<GridAndSurveyLayerProps> = React.memo(
   const majorStepFt = minorStepFt * 5;
   const strokeScale = Math.max(1, maxSpan / 240);
 
-  const startX = Math.floor(viewBox.x / minorStepFt) * minorStepFt;
-  const endX = Math.ceil((viewBox.x + viewBox.width) / minorStepFt) * minorStepFt;
-  const startY = Math.floor(viewBox.y / minorStepFt) * minorStepFt;
-  const endY = Math.ceil((viewBox.y + viewBox.height) / minorStepFt) * minorStepFt;
-
-  const yMin = viewBox.y - 20 * strokeScale;
-  const yMax = viewBox.y + viewBox.height + 20 * strokeScale;
-  const xMin = viewBox.x - 20 * strokeScale;
-  const xMax = viewBox.x + viewBox.width + 20 * strokeScale;
-
   let minorPath = '';
   let majorPath = '';
-  for (let i = Math.round(startX / minorStepFt); i <= Math.round(endX / minorStepFt); i++) {
-    const x = i * minorStepFt;
-    const seg = `M${x} ${yMin}V${yMax}`;
-    if (i % 5 === 0) {
-      majorPath += seg;
-    } else {
-      minorPath += seg;
-    }
-  }
-  for (let i = Math.round(startY / minorStepFt); i <= Math.round(endY / minorStepFt); i++) {
-    const y = i * minorStepFt;
-    const seg = `M${xMin} ${y}H${xMax}`;
-    if (i % 5 === 0) {
-      majorPath += seg;
-    } else {
-      minorPath += seg;
-    }
-  }
-
   const majorTicksX: { x: number; label: string }[] = [];
-  const startMajorX = Math.ceil(0 / majorStepFt);
-  const endMajorX = Math.floor(lotWidthFt / majorStepFt);
-  for (let k = startMajorX; k <= endMajorX; k++) {
-    const val = k * baseMajorDisplay * stepMult;
-    majorTicksX.push({ x: k * majorStepFt, label: `${val}${unitLabel}` });
-  }
-
   const majorTicksY: { y: number; label: string }[] = [];
-  const startMajorY = Math.ceil(0 / majorStepFt);
-  const endMajorY = Math.floor(lotHeightFt / majorStepFt);
-  for (let k = startMajorY; k <= endMajorY; k++) {
-    const val = k * baseMajorDisplay * stepMult;
-    majorTicksY.push({ y: k * majorStepFt, label: `${val}${unitLabel}` });
+
+  if (showGrid) {
+    const startX = Math.floor(viewBox.x / minorStepFt) * minorStepFt;
+    const endX = Math.ceil((viewBox.x + viewBox.width) / minorStepFt) * minorStepFt;
+    const startY = Math.floor(viewBox.y / minorStepFt) * minorStepFt;
+    const endY = Math.ceil((viewBox.y + viewBox.height) / minorStepFt) * minorStepFt;
+
+    const yMin = viewBox.y - 20 * strokeScale;
+    const yMax = viewBox.y + viewBox.height + 20 * strokeScale;
+    const xMin = viewBox.x - 20 * strokeScale;
+    const xMax = viewBox.x + viewBox.width + 20 * strokeScale;
+
+    for (let i = Math.round(startX / minorStepFt); i <= Math.round(endX / minorStepFt); i++) {
+      const x = i * minorStepFt;
+      const seg = `M${x} ${yMin}V${yMax}`;
+      if (i % 5 === 0) {
+        majorPath += seg;
+      } else {
+        minorPath += seg;
+      }
+    }
+    for (let i = Math.round(startY / minorStepFt); i <= Math.round(endY / minorStepFt); i++) {
+      const y = i * minorStepFt;
+      const seg = `M${xMin} ${y}H${xMax}`;
+      if (i % 5 === 0) {
+        majorPath += seg;
+      } else {
+        minorPath += seg;
+      }
+    }
+
+    const majorDisplayStep =
+      units === 'imperial' ? majorStepFt : majorStepFt * FT_TO_M;
+
+    const startMajorX = Math.ceil(0 / majorStepFt);
+    const endMajorX = Math.floor(lotWidthFt / majorStepFt);
+    for (let k = startMajorX; k <= endMajorX; k++) {
+      majorTicksX.push({
+        x: k * majorStepFt,
+        label: formatGridTickLabel(k * majorDisplayStep, unitLabel),
+      });
+    }
+
+    const startMajorY = Math.ceil(0 / majorStepFt);
+    const endMajorY = Math.floor(lotHeightFt / majorStepFt);
+    for (let k = startMajorY; k <= endMajorY; k++) {
+      majorTicksY.push({
+        y: k * majorStepFt,
+        label: formatGridTickLabel(k * majorDisplayStep, unitLabel),
+      });
+    }
   }
 
   return (
@@ -154,32 +175,19 @@ export const GridAndSurveyLayer: React.FC<GridAndSurveyLayerProps> = React.memo(
       )}
 
       {/* Calibrated axis tick labels */}
-      <g
-        fill={canvas.gridLabel}
-        fontFamily="var(--font-mono)"
-        fontSize={1.55 * strokeScale}
-        fontWeight={500}
-        pointerEvents="none"
-      >
-        {majorTicksX.map((t) => (
-          <text
-            key={`tx-${t.x}`}
-            x={t.x + 0.6 * strokeScale}
-            y={2.4 * strokeScale}
-            paintOrder="stroke"
-            stroke={canvas.labelHalo}
-            strokeWidth={0.35 * strokeScale}
-          >
-            {t.label}
-          </text>
-        ))}
-        {majorTicksY
-          .filter((t) => t.y > 0)
-          .map((t) => (
+      {showGrid && (
+        <g
+          fill={canvas.gridLabel}
+          fontFamily="var(--font-mono)"
+          fontSize={1.55 * strokeScale}
+          fontWeight={500}
+          pointerEvents="none"
+        >
+          {majorTicksX.map((t) => (
             <text
-              key={`ty-${t.y}`}
-              x={0.6 * strokeScale}
-              y={t.y - 0.6 * strokeScale}
+              key={`tx-${t.x}`}
+              x={t.x + 0.6 * strokeScale}
+              y={2.4 * strokeScale}
               paintOrder="stroke"
               stroke={canvas.labelHalo}
               strokeWidth={0.35 * strokeScale}
@@ -187,7 +195,22 @@ export const GridAndSurveyLayer: React.FC<GridAndSurveyLayerProps> = React.memo(
               {t.label}
             </text>
           ))}
-      </g>
+          {majorTicksY
+            .filter((t) => t.y > 0)
+            .map((t) => (
+              <text
+                key={`ty-${t.y}`}
+                x={0.6 * strokeScale}
+                y={t.y - 0.6 * strokeScale}
+                paintOrder="stroke"
+                stroke={canvas.labelHalo}
+                strokeWidth={0.35 * strokeScale}
+              >
+                {t.label}
+              </text>
+            ))}
+        </g>
+      )}
     </g>
   );
 });

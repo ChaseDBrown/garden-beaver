@@ -98,6 +98,7 @@ export function clearWelcomeDismissed(storage?: StorageLike): void {
 // ---------------------------------------------------------------------------
 
 export interface CanvasViewPrefs {
+  showGrid: boolean;
   showSunMap: boolean;
   showSlopeZones: boolean;
   showPlantLabels: boolean;
@@ -106,6 +107,7 @@ export interface CanvasViewPrefs {
 }
 
 export const DEFAULT_CANVAS_VIEW_PREFS: CanvasViewPrefs = {
+  showGrid: true,
   showSunMap: true,
   showSlopeZones: true,
   showPlantLabels: false,
@@ -124,6 +126,8 @@ export function loadCanvasViewPrefs(storage?: StorageLike): CanvasViewPrefs {
     const parsed = JSON.parse(raw) as Partial<CanvasViewPrefs> | null;
     if (!parsed || typeof parsed !== 'object') return defaults;
     return {
+      showGrid:
+        typeof parsed.showGrid === 'boolean' ? parsed.showGrid : defaults.showGrid,
       showSunMap:
         typeof parsed.showSunMap === 'boolean' ? parsed.showSunMap : defaults.showSunMap,
       showSlopeZones:

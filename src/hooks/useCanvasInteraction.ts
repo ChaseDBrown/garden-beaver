@@ -177,7 +177,7 @@ export function useCanvasInteraction(
     height: 820,
   });
 
-  const leftInsetPx = activeTab === 'site-review' ? 380 : 0;
+  const leftInsetPx = activeTab === 'site-review' && containerSize.width > 768 ? 380 : 0;
   const bounds = useMemo(
     () => computeCanvasBounds(site, activeTab, surveyComparisonMode),
     [activeTab, site, surveyComparisonMode],
@@ -361,6 +361,12 @@ export function useCanvasInteraction(
     useState<HoveredPlacementTooltip | null>(null);
   const lastBrushPtRef = useRef<Point | null>(null);
   const lastCursorRef = useRef<Point | null>(null);
+  const activeTouchPointersRef = useRef<Map<number, { clientX: number; clientY: number }>>(
+    new Map(),
+  );
+  const pinchStateRef = useRef<{ lastDist: number; lastMidX: number; lastMidY: number } | null>(
+    null,
+  );
 
   const { effectiveSnapStepFt, fineSnapStepFt } = useMemo(
     () => computeSnapSteps(units, gridStepFt),
@@ -555,6 +561,29 @@ export function useCanvasInteraction(
   const onPointerDown = useCallback(
     (e: React.PointerEvent<SVGSVGElement>) => {
       refreshRect();
+      if (e.pointerType === 'touch') {
+        activeTouchPointersRef.current.set(e.pointerId, {
+          clientX: e.clientX,
+          clientY: e.clientY,
+        });
+        if (activeTouchPointersRef.current.size >= 2) {
+          e.preventDefault();
+          cancelDrag();
+          cancelBrush();
+          if (activeTouchPointersRef.current.size === 2) {
+            const pts = Array.from(activeTouchPointersRef.current.values());
+            const p1 = pts[0]!;
+            const p2 = pts[1]!;
+            pinchStateRef.current = {
+              lastDist: Math.hypot(p2.clientX - p1.clientX, p2.clientY - p1.clientY),
+              lastMidX: (p1.clientX + p2.clientX) / 2,
+              lastMidY: (p1.clientY + p2.clientY) / 2,
+            };
+          }
+          return;
+        }
+      }
+
       const wantsPan = canvasTool === 'pan' || e.button === 1 || e.shiftKey;
       if (wantsPan) {
         e.preventDefault();
@@ -608,6 +637,10 @@ export function useCanvasInteraction(
       if (activeTab === 'sun-beds' && canvasTool === 'select') {
         onSelectBed(null);
         onSelectVertex(null);
+        if (e.pointerType === 'touch') {
+          e.preventDefault();
+          beginDrag({ type: 'pan', lastClientX: e.clientX, lastClientY: e.clientY }, e.pointerId);
+        }
         return;
       }
 
@@ -620,6 +653,10 @@ export function useCanvasInteraction(
         }
         if (canvasTool === 'select') {
           onSelectPlacement?.(null);
+          if (e.pointerType === 'touch') {
+            e.preventDefault();
+            beginDrag({ type: 'pan', lastClientX: e.clientX, lastClientY: e.clientY }, e.pointerId);
+          }
           return;
         }
       }
@@ -627,6 +664,10 @@ export function useCanvasInteraction(
       if (activeTab === 'site-review' && canvasTool === 'select') {
         onSelectPhoto?.(null);
         onSelectSiteItem?.(null);
+        if (e.pointerType === 'touch' && !placingPhotoId) {
+          e.preventDefault();
+          beginDrag({ type: 'pan', lastClientX: e.clientX, lastClientY: e.clientY }, e.pointerId);
+        }
       }
     },
     [
@@ -635,6 +676,8 @@ export function useCanvasInteraction(
       beginDrag,
       brushHours,
       brushRadiusFt,
+      cancelBrush,
+      cancelDrag,
       canvasTool,
       clientToWorldPoint,
       dispatch,
@@ -659,6 +702,42 @@ export function useCanvasInteraction(
   const onPointerMove = useCallback(
     (e: React.PointerEvent<SVGSVGElement>) => {
       if (!Number.isFinite(e.clientX) || !Number.isFinite(e.clientY)) return;
+
+      if (e.pointerType === 'touch' && activeTouchPointersRef.current.has(e.pointerId)) {
+        activeTouchPointersRef.current.set(e.pointerId, {
+          clientX: e.clientX,
+          clientY: e.clientY,
+        });
+        if (activeTouchPointersRef.current.size === 2 && pinchStateRef.current) {
+          const pts = Array.from(activeTouchPointersRef.current.values());
+          const p1 = pts[0]!;
+          const p2 = pts[1]!;
+          const newDist = Math.hypot(p2.clientX - p1.clientX, p2.clientY - p1.clientY);
+          const newMidX = (p1.clientX + p2.clientX) / 2;
+          const newMidY = (p1.clientY + p2.clientY) / 2;
+          const prev = pinchStateRef.current;
+          const dx = newMidX - prev.lastMidX;
+          const dy = newMidY - prev.lastMidY;
+          if (dx !== 0 || dy !== 0) {
+            panByPixels(dx, dy);
+          }
+          if (prev.lastDist > 0 && newDist > 0) {
+            const factor = newDist / prev.lastDist;
+            if (Math.abs(factor - 1) > 1e-4) {
+              zoomByFactor(factor, { x: newMidX, y: newMidY });
+            }
+          }
+          pinchStateRef.current = {
+            lastDist: newDist,
+            lastMidX: newMidX,
+            lastMidY: newMidY,
+          };
+          return;
+        }
+        if (activeTouchPointersRef.current.size > 2) {
+          return;
+        }
+      }
 
       const activeDrag = dragRef.current;
       if (activeDrag) {
@@ -733,17 +812,25 @@ export function useCanvasInteraction(
       effectiveSnapStepFt,
       emitCursor,
       isDrawingPolygon,
+      panByPixels,
       renderSlopeZones,
       scheduleDragMove,
       site,
       snapToGrid,
       speciesMap,
       surveyComparisonMode,
+      zoomByFactor,
     ],
   );
 
   const onPointerUp = useCallback(
     (e: React.PointerEvent<SVGSVGElement>) => {
+      if (e.pointerType === 'touch') {
+        activeTouchPointersRef.current.delete(e.pointerId);
+        if (activeTouchPointersRef.current.size < 2) {
+          pinchStateRef.current = null;
+        }
+      }
       const activeDrag = finishDrag();
       if (activeDrag) {
         svgRef.current?.releasePointerCapture?.(e.pointerId);
@@ -956,7 +1043,9 @@ export function useCanvasInteraction(
   const cursor: CanvasCursorState = useMemo(
     () => ({
       svgClassName: computeSvgClasses(canvasTool, dragVisuals.isPanning),
-      svgStyle: placingPhotoId ? { cursor: 'crosshair' } : undefined,
+      svgStyle: placingPhotoId
+        ? { cursor: 'crosshair', touchAction: 'none' }
+        : { touchAction: 'none' },
     }),
     [canvasTool, dragVisuals.isPanning, placingPhotoId],
   );

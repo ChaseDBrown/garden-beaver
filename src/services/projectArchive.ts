@@ -23,6 +23,7 @@ import {
   type PersistedProjectRecord,
   type PersistedProjectSettings,
 } from './persistence';
+import { FT_TO_M } from '../utils/units';
 
 export const ARCHIVE_FORMAT_ID = 'gardenbeaver-archive' as const;
 export const ARCHIVE_SCHEMA_VERSION = 1 as const;
@@ -382,9 +383,9 @@ const PersistedProjectSettingsSchema = z.object({
   activeTab: z.enum(['site-review', 'sun-beds', 'planting']),
   siteReviewComplete: z.boolean(),
   snapToGrid: z.boolean(),
-  gridStepFt: z.number().finite().positive(),
+  gridStepFt: z.number().finite().positive().optional(),
   clearanceSettings: ClearanceSettingsSchema.optional(),
-}) satisfies z.ZodType<PersistedProjectSettings>;
+});
 
 const ArchiveAssetManifestEntrySchema = z.object({
   path: z.string().min(1),
@@ -436,6 +437,12 @@ function validateArchiveManifest(parsed: unknown): ProjectArchiveManifest {
       ? data.activeScenarioId
       : data.scenarios[0]!.id;
 
+  const settings: PersistedProjectSettings = {
+    ...data.settings,
+    gridStepFt:
+      data.settings.gridStepFt ?? (data.settings.units === 'metric' ? 1 / FT_TO_M : 2),
+  };
+
   return {
     format: ARCHIVE_FORMAT_ID,
     schemaVersion: ARCHIVE_SCHEMA_VERSION,
@@ -444,7 +451,7 @@ function validateArchiveManifest(parsed: unknown): ProjectArchiveManifest {
     scenarios: data.scenarios,
     activeScenarioId,
     customSpecies: data.customSpecies ?? [],
-    settings: data.settings,
+    settings,
     assets: data.assets ?? {},
   };
 }

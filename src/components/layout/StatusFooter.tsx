@@ -3,7 +3,7 @@ import { Compass } from 'lucide-react';
 import { classifySunBand, sampleSunHoursAt } from '../../engine/solarEngine';
 import type { DesignScenario, Point, SunMapGrid, UnitSystem } from '../../types/domain';
 import type { CursorStore } from '../../utils/cursorStore';
-import { formatLength } from '../../utils/units';
+import { formatLength, FT_TO_M } from '../../utils/units';
 
 const NOOP_SUBSCRIBE = () => () => {};
 const NOOP_SNAPSHOT = (): Point | null => null;
@@ -12,15 +12,27 @@ export interface StatusFooterProps {
   activeScenario: DesignScenario;
   units: UnitSystem;
   snapToGrid: boolean;
+  gridStepFt: number;
   cursorWorld?: Point | null;
   cursorStore?: CursorStore;
   sunMapGrid?: SunMapGrid;
+}
+
+function formatSnapStep(gridStepFt: number, units: UnitSystem): string {
+  const safeStep = Number.isFinite(gridStepFt) && gridStepFt > 0 ? gridStepFt : 2;
+  if (units === 'metric') {
+    const meters = Number((safeStep * FT_TO_M).toFixed(2));
+    return `Snap ${meters} m`;
+  }
+  const feet = Number(safeStep.toFixed(2));
+  return `Snap ${feet} ft`;
 }
 
 export const StatusFooter: React.FC<StatusFooterProps> = ({
   activeScenario,
   units,
   snapToGrid,
+  gridStepFt,
   cursorWorld,
   cursorStore,
   sunMapGrid,
@@ -31,11 +43,7 @@ export const StatusFooter: React.FC<StatusFooterProps> = ({
   );
   const effectiveCursor = cursorStore ? storeCursor : (cursorWorld ?? null);
 
-  const snapLabel = snapToGrid
-    ? units === 'imperial'
-      ? 'Snap 1 ft'
-      : 'Snap 0.5 m'
-    : 'Free';
+  const snapLabel = snapToGrid ? formatSnapStep(gridStepFt, units) : 'Free';
 
   const cursorSun =
     effectiveCursor && sunMapGrid ? sampleSunHoursAt(sunMapGrid, effectiveCursor) : null;
