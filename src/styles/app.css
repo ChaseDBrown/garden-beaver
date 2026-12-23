@@ -3285,3 +3285,200 @@ dialog.gb-dialog-wide {
   align-items: center;
   gap: 6px;
 }
+
+/* ==========================================================================
+   Mobile & Tablet Responsive Layout
+   ========================================================================== */
+
+@media (max-width: 768px) {
+  .app-shell {
+    padding-block-end: calc(56px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .left-rail {
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    flex: none;
+    inline-size: 100%;
+    height: calc(56px + env(safe-area-inset-bottom, 0px));
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-around;
+    padding-block: 4px max(4px, env(safe-area-inset-bottom, 0px));
+    padding-inline: 8px;
+    border-inline-end: none;
+    border-block-start: 1px solid var(--border);
+    z-index: 40;
+  }
+
+  .brand-mark {
+    display: none;
+  }
+
+  .rail-nav,
+  .rail-bottom {
+    flex-direction: row;
+    inline-size: auto;
+    margin-block: 0;
+    gap: 4px;
+  }
+
+  .rail-btn,
+  .rail-util {
+    inline-size: auto;
+    min-inline-size: 48px;
+    min-block-size: 44px;
+    padding: 4px 8px;
+  }
+
+  .dock-cluster {
+    position: fixed;
+    bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+    left: 50%;
+    transform: translateX(-50%);
+    max-width: calc(100vw - 16px);
+    max-inline-size: calc(100vw - 16px);
+    z-index: 25;
+  }
+
+  .floating-dock {
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    max-inline-size: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+
+  .dock-mode-badge,
+  .dock-mode-sep {
+    display: none;
+  }
+
+  .status-bar {
+    display: none;
+  }
+
+  .rail-context-chip {
+    top: 8px;
+    left: 8px;
+    max-width: calc(100vw - 16px);
+    max-inline-size: calc(100vw - 16px);
+  }
+
+  .scenario-popover {
+    inline-size: min(312px, calc(100vw - 16px));
+    max-block-size: 70dvh;
+    overflow-y: auto;
+  }
+
+  .compass-overlay {
+    top: 58px;
+    right: 8px;
+  }
+
+  .zoom-hud {
+    top: 132px;
+    right: 8px;
+    bottom: auto;
+  }
+
+  .floating-status-pill {
+    top: 58px;
+    left: 8px;
+  }
+
+  .floating-armed-pill {
+    top: 58px;
+  }
+
+  .floating-legend {
+    bottom: calc(116px + env(safe-area-inset-bottom, 0px));
+    left: 8px;
+  }
+
+  .site-review-drawer,
+  .left-popup,
+  .right-popup,
+  .dock-popover,
+  .schedule-drawer,
+  .catalog-popup,
+  .plant-schedule-panel,
+  .plant-catalog-popover,
+  .bed-inspector-popover,
+  .plant-inspector-popover,
+  .site-fixture-inspector,
+  .site-photo-inspector,
+  .layers-popover,
+  .sun-controls-popover,
+  .buffers-popover,
+  .existing-trees-popover {
+    position: fixed;
+    top: auto;
+    left: 8px;
+    right: 8px;
+    bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+    transform: none;
+    width: auto;
+    inline-size: auto;
+    max-width: none;
+    max-inline-size: none;
+    max-height: 62dvh;
+    max-block-size: 62dvh;
+    overflow-y: auto;
+    z-index: 30;
+  }
+
+  .gb-modal,
+  dialog.gb-dialog-wide {
+    max-inline-size: 95vw;
+    max-block-size: 90dvh;
+  }
+
+  .modal-card,
+  .planting-plan-modal {
+    max-width: 95vw;
+    max-height: 90dvh;
+  }
+
+  .modal-body,
+  .planting-plan-scroll {
+    overflow-y: auto;
+    min-block-size: 0;
+  }
+}
+
+@media (min-width: 769px) and (max-width: 1024px) {
+  .site-review-drawer,
+  .left-popup,
+  .dock-popover,
+  .schedule-drawer,
+  .plant-schedule-panel,
+  .plant-catalog-popover,
+  .bed-inspector-popover,
+  .plant-inspector-popover,
+  .site-fixture-inspector,
+  .layers-popover,
+  .sun-controls-popover,
+  .buffers-popover,
+  .existing-trees-popover {
+    max-width: calc(100vw - 104px);
+    max-height: min(calc(100% - 140px), calc(100dvh - 140px));
+    overflow-y: auto;
+  }
+
+  .catalog-popup {
+    max-width: calc(100vw - 104px);
+    max-height: min(calc(100% - 280px), calc(100dvh - 140px));
+    overflow-y: auto;
+  }
+
+  .right-popup,
+  .site-photo-inspector {
+    max-width: calc(100vw - 104px);
+    max-height: min(calc(100% - 172px), calc(100dvh - 140px));
+    overflow-y: auto;
+  }
+}
