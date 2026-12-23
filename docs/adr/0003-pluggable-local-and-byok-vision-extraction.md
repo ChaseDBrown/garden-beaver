@@ -10,4 +10,4 @@ First-pass extraction of geometry, scale, compass North, location, obstacle heig
 
 ## Consequences
 
-- The companion proxy is a Vite dev/preview middleware. Static hosts (e.g. GitHub Pages) have no `/api/vision/*` routes, so survey/photo vision extraction is unavailable on hosted builds, while custom **Plant Species** lookup falls back through direct browser fetch for CORS-capable BYOK providers, Starter Catalog matching, keyless iNaturalist & Wikipedia lookup, and deterministic offline heuristics.
+- The companion proxy is a Vite dev/preview middleware. Static hosts (e.g. GitHub Pages) have no `/api/vision/*` routes, so survey/photo vision extraction is unavailable on hosted builds, while custom **Plant Species** lookup falls back through direct browser fetch for CORS-capable BYOK providers, Starter Catalog matching, a lazy-loaded horticultural index, keyless Wikipedia & Wikidata lookup, and deterministic offline heuristics.

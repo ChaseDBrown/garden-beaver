@@ -157,9 +157,11 @@ export const CustomPlantModal: React.FC<CustomPlantModalProps> = ({
         setLookupStatus('Auto-filled from configured AI provider.');
       } else if (result.source === 'catalog-match') {
         setLookupStatus('Pre-filled from matching North American catalog template.');
+      } else if (result.source === 'horticultural-index') {
+        setLookupStatus('Pre-filled from horticultural plant index.');
       } else if (result.source === 'botanical-api') {
         setLookupStatus(
-          `Matched via ${result.apiSourceLabel ?? 'iNaturalist & Wikipedia'} — review sun/spread.`,
+          `Matched via ${result.apiSourceLabel ?? 'Wikipedia & Wikidata'} — review sun/spread.`,
         );
       } else {
         setLookupStatus('Pre-filled from offline botanical heuristics; review values below.');
@@ -258,7 +260,7 @@ export const CustomPlantModal: React.FC<CustomPlantModalProps> = ({
           <p className="dialog-subtitle">
             {isEditing
               ? 'Changes apply to every placement of this Plant Species across all Design Scenarios.'
-              : 'Define horticultural specs manually or auto-fill via AI, starter catalog, or iNaturalist & Wikipedia.'}
+              : 'Define horticultural specs manually or auto-fill via AI, plant index, or Wikipedia & Wikidata.'}
           </p>
         </div>
         <button
