@@ -105,6 +105,14 @@ test.describe('GardenBeaver Core-Loop E2E Smoke Test', () => {
     await expect(page.getByText(/Mature Red Maple · Removed/i)).toBeVisible();
     await layersPopover.getByLabel('Plants').uncheck();
 
+    // Switching Grid Size between 2 ft and 1 ft updates rendered grid ticks
+    const gridLayer = page.locator('[data-layer="grid-and-survey"]');
+    await expect(gridLayer.getByText('5ft', { exact: true })).toHaveCount(0);
+    await layersPopover.getByRole('button', { name: '1 ft', exact: true }).click();
+    await expect(gridLayer.getByText('5ft', { exact: true }).first()).toBeVisible();
+    await layersPopover.getByRole('button', { name: '2 ft', exact: true }).click();
+    await expect(gridLayer.getByText('5ft', { exact: true })).toHaveCount(0);
+
     // Open Sun Map controls (mutually exclusive with trees-popover) and scrub timeframe
     await page.getByRole('button', { name: 'Sun Map controls' }).click();
     await expect(treesPopover).toBeHidden();
