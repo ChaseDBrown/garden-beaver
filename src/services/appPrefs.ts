@@ -1,12 +1,166 @@
-import { VISION_SETTINGS_STORAGE_KEY } from '../constants/storageKeys';
-import { readStorageItem, writeStorageItem, type StorageLike } from '../utils/storage';
+import {
+  CANVAS_VIEW_PREFS_STORAGE_KEY,
+  VISION_SETTINGS_STORAGE_KEY,
+  WELCOME_PREFS_STORAGE_KEY,
+  type StorageKey,
+} from '../constants/storageKeys';
 import type {
   ByokProvider,
   ProviderTargetConfig,
   VisionProviderMode,
-} from './visionProviders';
+} from './providerTransport';
 
-export { VISION_SETTINGS_STORAGE_KEY };
+export {
+  CANVAS_VIEW_PREFS_STORAGE_KEY,
+  VISION_SETTINGS_STORAGE_KEY,
+  WELCOME_PREFS_STORAGE_KEY,
+};
+
+export type StorageLike = Pick<Storage, 'getItem' | 'setItem'> &
+  Partial<Pick<Storage, 'removeItem'>>;
+
+const inMemoryFallback = new Map<StorageKey, string>();
+
+function resolveStorage(storage?: StorageLike): StorageLike | null {
+  if (storage) return storage;
+  try {
+    if (
+      typeof globalThis.localStorage !== 'undefined' &&
+      typeof globalThis.localStorage?.getItem === 'function' &&
+      typeof globalThis.localStorage?.setItem === 'function'
+    ) {
+      return globalThis.localStorage;
+    }
+  } catch {
+    // Ignore restricted storage access
+  }
+  return null;
+}
+
+function readStorageItem(key: StorageKey, storage?: StorageLike): string | null {
+  const target = resolveStorage(storage);
+  if (target) {
+    try {
+      return target.getItem(key);
+    } catch {
+      return inMemoryFallback.get(key) ?? null;
+    }
+  }
+  return inMemoryFallback.get(key) ?? null;
+}
+
+function writeStorageItem(key: StorageKey, value: string, storage?: StorageLike): void {
+  const target = resolveStorage(storage);
+  if (target) {
+    try {
+      target.setItem(key, value);
+      return;
+    } catch {
+      // Fall back to in-memory map if quota/security blocks localStorage
+    }
+  }
+  inMemoryFallback.set(key, value);
+}
+
+function removeStorageItem(key: StorageKey, storage?: StorageLike): void {
+  inMemoryFallback.delete(key);
+  const target = resolveStorage(storage);
+  if (target && typeof target.removeItem === 'function') {
+    try {
+      target.removeItem(key);
+    } catch {
+      // Ignore restricted storage access
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Welcome / Quick Tour preferences
+// ---------------------------------------------------------------------------
+
+/** Returns true when the user has already dismissed the first-load Welcome card. */
+export function isWelcomeDismissed(storage?: StorageLike): boolean {
+  return readStorageItem(WELCOME_PREFS_STORAGE_KEY, storage) === '1';
+}
+
+/** Persist that the user has dismissed the first-load Welcome card. */
+export function markWelcomeDismissed(storage?: StorageLike): void {
+  writeStorageItem(WELCOME_PREFS_STORAGE_KEY, '1', storage);
+}
+
+/** Clear the persisted Welcome dismissal flag (useful for tests/reset). */
+export function clearWelcomeDismissed(storage?: StorageLike): void {
+  removeStorageItem(WELCOME_PREFS_STORAGE_KEY, storage);
+}
+
+// ---------------------------------------------------------------------------
+// Canvas overlay & label visibility preferences
+// ---------------------------------------------------------------------------
+
+export interface CanvasViewPrefs {
+  showSunMap: boolean;
+  showSlopeZones: boolean;
+  showPlantLabels: boolean;
+  showStructureLabels: boolean;
+  showAreaLabels: boolean;
+}
+
+export const DEFAULT_CANVAS_VIEW_PREFS: CanvasViewPrefs = {
+  showSunMap: true,
+  showSlopeZones: true,
+  showPlantLabels: false,
+  showStructureLabels: false,
+  showAreaLabels: false,
+};
+
+/** Load persisted canvas overlay and label visibility preferences. */
+export function loadCanvasViewPrefs(storage?: StorageLike): CanvasViewPrefs {
+  const defaults = { ...DEFAULT_CANVAS_VIEW_PREFS };
+  const raw = readStorageItem(CANVAS_VIEW_PREFS_STORAGE_KEY, storage);
+
+  if (!raw) return defaults;
+
+  try {
+    const parsed = JSON.parse(raw) as Partial<CanvasViewPrefs> | null;
+    if (!parsed || typeof parsed !== 'object') return defaults;
+    return {
+      showSunMap:
+        typeof parsed.showSunMap === 'boolean' ? parsed.showSunMap : defaults.showSunMap,
+      showSlopeZones:
+        typeof parsed.showSlopeZones === 'boolean'
+          ? parsed.showSlopeZones
+          : defaults.showSlopeZones,
+      showPlantLabels:
+        typeof parsed.showPlantLabels === 'boolean'
+          ? parsed.showPlantLabels
+          : defaults.showPlantLabels,
+      showStructureLabels:
+        typeof parsed.showStructureLabels === 'boolean'
+          ? parsed.showStructureLabels
+          : defaults.showStructureLabels,
+      showAreaLabels:
+        typeof parsed.showAreaLabels === 'boolean'
+          ? parsed.showAreaLabels
+          : defaults.showAreaLabels,
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+/** Persist canvas overlay and label visibility preferences. */
+export function saveCanvasViewPrefs(prefs: CanvasViewPrefs, storage?: StorageLike): void {
+  writeStorageItem(CANVAS_VIEW_PREFS_STORAGE_KEY, JSON.stringify(prefs), storage);
+}
+
+/** Reset persisted canvas overlay and label visibility preferences. */
+export function clearCanvasViewPrefs(storage?: StorageLike): void {
+  removeStorageItem(CANVAS_VIEW_PREFS_STORAGE_KEY, storage);
+}
+
+// ---------------------------------------------------------------------------
+// Vision extraction & BYOK provider preferences
+// ---------------------------------------------------------------------------
 
 export interface VisionSettings {
   mode: VisionProviderMode;
@@ -140,6 +294,10 @@ export function saveVisionSettings(settings: VisionSettings, storage?: StorageLi
   writeStorageItem(VISION_SETTINGS_STORAGE_KEY, JSON.stringify(settings), storage);
 }
 
+export function clearVisionSettings(storage?: StorageLike): void {
+  removeStorageItem(VISION_SETTINGS_STORAGE_KEY, storage);
+}
+
 export function toProviderTargetConfig(settings: VisionSettings): ProviderTargetConfig {
   if (settings.mode === 'offline-fixture') {
     return { mode: 'offline-fixture' };
@@ -232,4 +390,10 @@ export async function testVisionProvider(
           : 'Unable to reach local vision proxy.',
     };
   }
+}
+
+export function clearAllAppPrefs(storage?: StorageLike): void {
+  clearWelcomeDismissed(storage);
+  clearCanvasViewPrefs(storage);
+  clearVisionSettings(storage);
 }

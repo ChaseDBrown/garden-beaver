@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   extractTextFromProviderResponse,
-  formatProviderExtractRequest,
   formatProviderPlantLookupRequest,
   formatProviderTestRequest,
   normalizeOpenAiEndpoint,
-} from './visionProviders';
+} from './providerTransport';
+import { formatProviderExtractRequest } from './visionProviders';
 
 describe('visionProviders adapter request and response formatting', () => {
   it('normalizes local OpenAI-compatible URLs and rejects unsafe protocols', () => {

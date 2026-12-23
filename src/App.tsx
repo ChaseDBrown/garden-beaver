@@ -45,16 +45,15 @@ import {
 } from './services/projectArchive';
 import {
   type CanvasViewPrefs,
+  isWelcomeDismissed,
   loadCanvasViewPrefs,
-  saveCanvasViewPrefs,
-} from './services/canvasViewPrefs';
-import { isWelcomeDismissed, markWelcomeDismissed } from './services/welcomePrefs';
-import {
   loadVisionSettings,
+  markWelcomeDismissed,
+  saveCanvasViewPrefs,
   saveVisionSettings,
-  type VisionExtractionOutput,
   type VisionSettings,
-} from './services/visionExtraction';
+} from './services/appPrefs';
+import type { VisionExtractionOutput } from './services/visionExtraction';
 import { useProjectState } from './state/useProjectState';
 import type {
   DesignScenario,

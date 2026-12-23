@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import App from './App';
-import { clearCanvasViewPrefs } from './services/canvasViewPrefs';
+import { clearCanvasViewPrefs } from './services/appPrefs';
 import { clearProjectDb } from './services/persistence';
 
 describe('Sun Map & Manual Override Brush workflow in Sun & Beds mode', () => {

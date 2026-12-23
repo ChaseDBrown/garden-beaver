@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { DEFAULT_CANVAS_VIEW_PREFS } from '../../services/canvasViewPrefs';
+import { DEFAULT_CANVAS_VIEW_PREFS } from '../../services/appPrefs';
 import { LayersPopup } from './LayersPopup';
 
 describe('LayersPopup', () => {

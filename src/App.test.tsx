@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
-import { clearCanvasViewPrefs } from './services/canvasViewPrefs';
+import { clearCanvasViewPrefs } from './services/appPrefs';
 import { clearProjectDb } from './services/persistence';
 
 describe('GardenBeaver App Shell and Calibrated Site Canvas', () => {

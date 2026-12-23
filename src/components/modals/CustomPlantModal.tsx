@@ -2,7 +2,7 @@ import React, { useEffect, useId, useState } from 'react';
 import { Sparkles, X } from 'lucide-react';
 import { useLightDismissDialog } from '../../hooks/useLightDismissDialog';
 import { lookupPlantSpeciesSpecs, type PlantSpeciesDraft } from '../../services/plantLookup';
-import type { VisionSettings } from '../../services/visionExtraction';
+import type { VisionSettings } from '../../services/appPrefs';
 import type { FoliageType, MoistureLevel, PlantSpecies, VerticalStratum } from '../../types/domain';
 
 export interface CustomPlantModalProps {

@@ -2,8 +2,9 @@ import type { Connect, Plugin } from 'vite';
 import {
   buildOfflineFixtureExtraction,
   buildOfflineFixturePhotoAnalysis,
+} from './src/services/offlineFixtures';
+import {
   extractTextFromProviderResponse,
-  formatProviderExtractRequest,
   formatProviderPlantLookupRequest,
   formatProviderTestRequest,
   type ByokProvider,
@@ -11,7 +12,8 @@ import {
   type VisionExtractionRequestPayload,
   type VisionPlantLookupRequestPayload,
   type VisionTestRequestPayload,
-} from './src/services/visionProviders';
+} from './src/services/providerTransport';
+import { formatProviderExtractRequest } from './src/services/visionProviders';
 
 export interface ProxyRequest {
   url?: string;
