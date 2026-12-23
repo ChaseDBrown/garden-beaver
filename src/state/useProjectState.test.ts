@@ -7,7 +7,11 @@ import {
   createProjectStorage,
 } from '../services/projectStorage';
 import type { Obstacle, SitePhoto } from '../types/domain';
-import { createInitialProjectState, projectReducer, useProjectState } from './useProjectState';
+import {
+  createInitialProjectState,
+  reduceProjectState as projectReducer,
+} from './projectModel';
+import { useProjectState } from './useProjectState';
 
 describe('sampleSite and useProjectState', () => {
   it('defines canonical SiteBase and DesignScenarios matching GLOSSARY terminology', () => {
@@ -23,28 +27,28 @@ describe('sampleSite and useProjectState', () => {
     const storage = createProjectStorage(createMemoryStorageAdapter());
     const { result } = renderHook(() => useProjectState({ storage }));
 
-    expect(result.current.units).toBe('imperial');
-    expect(result.current.snapToGrid).toBe(true);
-    expect(result.current.activeTab).toBe('sun-beds');
-    expect(result.current.siteReviewComplete).toBe(true);
-    expect(result.current.canvasTool).toBe('select');
+    expect(result.current.state.units).toBe('imperial');
+    expect(result.current.state.snapToGrid).toBe(true);
+    expect(result.current.state.activeTab).toBe('sun-beds');
+    expect(result.current.state.siteReviewComplete).toBe(true);
+    expect(result.current.state.canvasTool).toBe('select');
     expect(result.current.activeScenario.id).toBe(INITIAL_SCENARIOS[0]!.id);
 
     act(() => {
-      result.current.toggleUnits();
-      result.current.toggleSnapToGrid();
-      result.current.setCanvasTool('pan');
-      result.current.setActiveTab('planting');
-      result.current.selectScenario(INITIAL_SCENARIOS[1]!.id);
+      result.current.dispatch({ type: 'TOGGLE_UNITS' });
+      result.current.dispatch({ type: 'TOGGLE_SNAP_TO_GRID' });
+      result.current.dispatch({ type: 'SET_CANVAS_TOOL', tool: 'pan' });
+      result.current.dispatch({ type: 'SET_ACTIVE_TAB', tab: 'planting' });
+      result.current.dispatch({ type: 'SELECT_SCENARIO', scenarioId: INITIAL_SCENARIOS[1]!.id });
     });
 
-    expect(result.current.units).toBe('metric');
-    expect(result.current.snapToGrid).toBe(false);
-    expect(result.current.canvasTool).toBe('pan');
-    expect(result.current.activeTab).toBe('planting');
+    expect(result.current.state.units).toBe('metric');
+    expect(result.current.state.snapToGrid).toBe(false);
+    expect(result.current.state.canvasTool).toBe('pan');
+    expect(result.current.state.activeTab).toBe('planting');
     expect(result.current.activeScenario.id).toBe(INITIAL_SCENARIOS[1]!.id);
     // SiteBase remains shared and unmodified across scenario switches
-    expect(result.current.site.existingFeatures.length).toBe(INITIAL_SITE_BASE.existingFeatures.length);
+    expect(result.current.state.site.existingFeatures.length).toBe(INITIAL_SITE_BASE.existingFeatures.length);
   });
 
   it('creates, duplicates (deep-cloning beds/placements), renames, and deletes Design Scenarios without duplicating SiteBase', () => {
@@ -204,8 +208,8 @@ describe('sampleSite and useProjectState', () => {
     await waitFor(() => expect(first.result.current.isHydrated).toBe(true));
 
     act(() => {
-      first.result.current.createScenario('Shade Sanctuary');
-      first.result.current.setUnits('metric');
+      first.result.current.dispatch({ type: 'CREATE_SCENARIO', name: 'Shade Sanctuary' });
+      first.result.current.dispatch({ type: 'SET_UNITS', units: 'metric' });
     });
 
     await waitFor(async () => {
@@ -220,7 +224,7 @@ describe('sampleSite and useProjectState', () => {
     const second = renderHook(() => useProjectState({ storage, persistDebounceMs: 10 }));
     await waitFor(() => expect(second.result.current.isHydrated).toBe(true));
     expect(second.result.current.activeScenario.name).toBe('Shade Sanctuary');
-    expect(second.result.current.units).toBe('metric');
+    expect(second.result.current.state.units).toBe('metric');
 
     // Also verify hydrating when a record was already persisted externally
     await storage.saveProject({
@@ -237,9 +241,9 @@ describe('sampleSite and useProjectState', () => {
     });
 
     const third = renderHook(() => useProjectState({ storage, persistDebounceMs: 10 }));
-    await waitFor(() => expect(third.result.current.site.propertyName).toBe('Reloaded Lot'));
+    await waitFor(() => expect(third.result.current.state.site.propertyName).toBe('Reloaded Lot'));
     expect(third.result.current.activeScenario.id).toBe(INITIAL_SCENARIOS[1]!.id);
-    expect(third.result.current.activeTab).toBe('site-review');
+    expect(third.result.current.state.activeTab).toBe('site-review');
   });
 
   it('isolates Keep/Remove feature statuses and sunOverrides per Design Scenario while updating SiteBase heights', () => {
@@ -252,45 +256,52 @@ describe('sampleSite and useProjectState', () => {
     expect(result.current.activeScenario.featureStatuses['front-red-maple']).toBe('Keep');
 
     act(() => {
-      result.current.setFeatureStatus('front-red-maple', 'Remove');
-      result.current.addSunOverrideStroke({
-        id: 'stroke-1',
-        x: 20,
-        y: 80,
-        radiusFt: 6,
-        hours: 8,
+      result.current.dispatch({
+        type: 'SET_FEATURE_STATUS',
+        featureId: 'front-red-maple',
+        status: 'Remove',
+      });
+      result.current.dispatch({
+        type: 'ADD_SUN_OVERRIDE_STROKE',
+        stroke: {
+          id: 'stroke-1',
+          x: 20,
+          y: 80,
+          radiusFt: 6,
+          hours: 8,
+        },
       });
     });
 
     expect(result.current.activeScenario.featureStatuses['front-red-maple']).toBe('Remove');
     expect(result.current.activeScenario.sunOverrides).toHaveLength(1);
-    expect(result.current.site.existingFeatures.find((f) => f.id === 'front-red-maple')).toBeDefined();
+    expect(result.current.state.site.existingFeatures.find((f) => f.id === 'front-red-maple')).toBeDefined();
 
     // Switching to second scenario shows independent featureStatuses and sunOverrides
     act(() => {
-      result.current.selectScenario(secondScenarioId);
+      result.current.dispatch({ type: 'SELECT_SCENARIO', scenarioId: secondScenarioId });
     });
     expect(result.current.activeScenario.featureStatuses['front-red-maple']).toBe('Keep');
     expect(result.current.activeScenario.sunOverrides).toHaveLength(0);
 
     // Clearing overrides on first scenario does not affect others; height sliders store scenario-scoped overrides without mutating SiteBase
-    const baseHouseHeight = result.current.site.obstacles.find((o) => o.id === 'house-main')?.heightFt;
-    const baseMapleHeight = result.current.site.existingFeatures.find((f) => f.id === 'front-red-maple')?.heightFt;
+    const baseHouseHeight = result.current.state.site.obstacles.find((o) => o.id === 'house-main')?.heightFt;
+    const baseMapleHeight = result.current.state.site.existingFeatures.find((f) => f.id === 'front-red-maple')?.heightFt;
     act(() => {
-      result.current.selectScenario(firstScenarioId);
-      result.current.clearSunOverrides();
-      result.current.setObstacleHeight('house-main', 30);
-      result.current.setFeatureHeight('front-red-maple', 40);
+      result.current.dispatch({ type: 'SELECT_SCENARIO', scenarioId: firstScenarioId });
+      result.current.dispatch({ type: 'CLEAR_SUN_OVERRIDES' });
+      result.current.dispatch({ type: 'SET_OBSTACLE_HEIGHT', obstacleId: 'house-main', heightFt: 30 });
+      result.current.dispatch({ type: 'SET_FEATURE_HEIGHT', featureId: 'front-red-maple', heightFt: 40 });
     });
 
     expect(result.current.activeScenario.sunOverrides).toHaveLength(0);
     expect(result.current.activeScenario.obstacleHeightOverrides?.['house-main']).toBe(30);
     expect(result.current.activeScenario.featureHeightOverrides?.['front-red-maple']).toBe(40);
-    expect(result.current.site.obstacles.find((o) => o.id === 'house-main')?.heightFt).toBe(baseHouseHeight);
-    expect(result.current.site.existingFeatures.find((f) => f.id === 'front-red-maple')?.heightFt).toBe(baseMapleHeight);
+    expect(result.current.state.site.obstacles.find((o) => o.id === 'house-main')?.heightFt).toBe(baseHouseHeight);
+    expect(result.current.state.site.existingFeatures.find((f) => f.id === 'front-red-maple')?.heightFt).toBe(baseMapleHeight);
 
     act(() => {
-      result.current.selectScenario(secondScenarioId);
+      result.current.dispatch({ type: 'SELECT_SCENARIO', scenarioId: secondScenarioId });
     });
     expect(result.current.activeScenario.obstacleHeightOverrides?.['house-main']).toBeUndefined();
     expect(result.current.activeScenario.featureHeightOverrides?.['front-red-maple']).toBeUndefined();
@@ -303,18 +314,18 @@ describe('sampleSite and useProjectState', () => {
 
     // 1. Draw a new 4-point Garden Bed
     act(() => {
-      result.current.setCanvasTool('draw-bed');
-      result.current.addDraftPoint({ x: 10, y: 10 });
-      result.current.addDraftPoint({ x: 24, y: 10 });
-      result.current.addDraftPoint({ x: 24, y: 20 });
-      result.current.addDraftPoint({ x: 10, y: 20 });
-      result.current.finishDraft();
+      result.current.dispatch({ type: 'SET_CANVAS_TOOL', tool: 'draw-bed' });
+      result.current.dispatch({ type: 'ADD_DRAFT_POINT', point: { x: 10, y: 10 } });
+      result.current.dispatch({ type: 'ADD_DRAFT_POINT', point: { x: 24, y: 10 } });
+      result.current.dispatch({ type: 'ADD_DRAFT_POINT', point: { x: 24, y: 20 } });
+      result.current.dispatch({ type: 'ADD_DRAFT_POINT', point: { x: 10, y: 20 } });
+      result.current.dispatch({ type: 'FINISH_DRAFT' });
     });
 
-    expect(result.current.canvasTool).toBe('select');
-    expect(result.current.draftPoints).toEqual([]);
+    expect(result.current.state.canvasTool).toBe('select');
+    expect(result.current.state.draftPoints).toEqual([]);
     expect(result.current.activeScenario.gardenBeds.length).toBe(initialCount + 1);
-    const createdId = result.current.selectedBedId;
+    const createdId = result.current.state.selectedBedId;
     expect(createdId).toBeTruthy();
 
     const createdBed = result.current.activeScenario.gardenBeds.find((b) => b.id === createdId)!;
@@ -325,12 +336,16 @@ describe('sampleSite and useProjectState', () => {
 
     // 2. Update bed metadata
     act(() => {
-      result.current.updateBed(createdId!, {
-        name: 'East Pollinator Border',
-        defaultSpacingMode: 'Massing Drift',
-        moistureOverride: 'Dry',
-        mulchType: 'Pine Straw',
-        mulchDepthInches: 4.5,
+      result.current.dispatch({
+        type: 'UPDATE_BED',
+        bedId: createdId!,
+        patch: {
+          name: 'East Pollinator Border',
+          defaultSpacingMode: 'Massing Drift',
+          moistureOverride: 'Dry',
+          mulchType: 'Pine Straw',
+          mulchDepthInches: 4.5,
+        },
       });
     });
 
@@ -343,9 +358,9 @@ describe('sampleSite and useProjectState', () => {
 
     // 3. Move vertex, toggle smooth/sharp, insert midpoint vertex, delete vertex (guards >= 3)
     act(() => {
-      result.current.moveBedVertex(createdId!, 1, { x: 26, y: 12 });
-      result.current.toggleBedVertexSmooth(createdId!, 1);
-      result.current.insertBedVertex(createdId!, 1, { x: 25, y: 16 });
+      result.current.dispatch({ type: 'MOVE_BED_VERTEX', bedId: createdId!, index: 1, point: { x: 26, y: 12 } });
+      result.current.dispatch({ type: 'TOGGLE_BED_VERTEX_SMOOTH', bedId: createdId!, index: 1 });
+      result.current.dispatch({ type: 'INSERT_BED_VERTEX', bedId: createdId!, afterIndex: 1, point: { x: 25, y: 16 } });
     });
 
     let editedBed = result.current.activeScenario.gardenBeds.find((b) => b.id === createdId)!;
@@ -354,56 +369,62 @@ describe('sampleSite and useProjectState', () => {
     expect(editedBed.vertices[2]).toEqual({ x: 25, y: 16, smooth: true });
 
     act(() => {
-      result.current.deleteBedVertex(createdId!, 2);
-      result.current.deleteBedVertex(createdId!, 2);
+      result.current.dispatch({ type: 'DELETE_BED_VERTEX', bedId: createdId!, index: 2 });
+      result.current.dispatch({ type: 'DELETE_BED_VERTEX', bedId: createdId!, index: 2 });
       // Should refuse deleting below 3 vertices
-      result.current.deleteBedVertex(createdId!, 0);
+      result.current.dispatch({ type: 'DELETE_BED_VERTEX', bedId: createdId!, index: 0 });
     });
     editedBed = result.current.activeScenario.gardenBeds.find((b) => b.id === createdId)!;
     expect(editedBed.vertices).toHaveLength(3);
 
     // 4. Punch an interior cutout, reshape a cutout vertex, then remove cutout
     act(() => {
-      result.current.setCanvasTool('draw-cutout');
-      result.current.addDraftPoint({ x: 14, y: 13 });
-      result.current.addDraftPoint({ x: 18, y: 13 });
-      result.current.addDraftPoint({ x: 18, y: 17 });
-      result.current.addDraftPoint({ x: 14, y: 17 });
-      result.current.finishDraft();
+      result.current.dispatch({ type: 'SET_CANVAS_TOOL', tool: 'draw-cutout' });
+      result.current.dispatch({ type: 'ADD_DRAFT_POINT', point: { x: 14, y: 13 } });
+      result.current.dispatch({ type: 'ADD_DRAFT_POINT', point: { x: 18, y: 13 } });
+      result.current.dispatch({ type: 'ADD_DRAFT_POINT', point: { x: 18, y: 17 } });
+      result.current.dispatch({ type: 'ADD_DRAFT_POINT', point: { x: 14, y: 17 } });
+      result.current.dispatch({ type: 'FINISH_DRAFT' });
     });
 
-    expect(result.current.canvasTool).toBe('select');
+    expect(result.current.state.canvasTool).toBe('select');
     editedBed = result.current.activeScenario.gardenBeds.find((b) => b.id === createdId)!;
     expect(editedBed.cutouts).toHaveLength(1);
 
     act(() => {
-      result.current.moveBedCutoutVertex(createdId!, 0, 1, { x: 19, y: 13 });
+      result.current.dispatch({
+        type: 'MOVE_BED_CUTOUT_VERTEX',
+        bedId: createdId!,
+        cutoutIndex: 0,
+        vertexIndex: 1,
+        point: { x: 19, y: 13 },
+      });
     });
     editedBed = result.current.activeScenario.gardenBeds.find((b) => b.id === createdId)!;
     expect(editedBed.cutouts[0]?.[1]).toEqual({ x: 19, y: 13 });
 
     act(() => {
-      result.current.deleteBedCutout(createdId!, 0);
+      result.current.dispatch({ type: 'DELETE_BED_CUTOUT', bedId: createdId!, cutoutIndex: 0 });
     });
     editedBed = result.current.activeScenario.gardenBeds.find((b) => b.id === createdId)!;
     expect(editedBed.cutouts).toHaveLength(0);
 
     // 5. Tab switch clears selection & draft; deleteBed removes the bed
     act(() => {
-      result.current.setCanvasTool('draw-bed');
-      result.current.addDraftPoint({ x: 2, y: 2 });
-      result.current.setActiveTab('planting');
+      result.current.dispatch({ type: 'SET_CANVAS_TOOL', tool: 'draw-bed' });
+      result.current.dispatch({ type: 'ADD_DRAFT_POINT', point: { x: 2, y: 2 } });
+      result.current.dispatch({ type: 'SET_ACTIVE_TAB', tab: 'planting' });
     });
-    expect(result.current.selectedBedId).toBeNull();
-    expect(result.current.draftPoints).toEqual([]);
-    expect(result.current.canvasTool).toBe('select');
+    expect(result.current.state.selectedBedId).toBeNull();
+    expect(result.current.state.draftPoints).toEqual([]);
+    expect(result.current.state.canvasTool).toBe('select');
 
     act(() => {
-      result.current.setActiveTab('sun-beds');
-      result.current.selectBed(createdId!);
-      result.current.deleteBed(createdId!);
+      result.current.dispatch({ type: 'SET_ACTIVE_TAB', tab: 'sun-beds' });
+      result.current.dispatch({ type: 'SELECT_BED', bedId: createdId! });
+      result.current.dispatch({ type: 'DELETE_BED', bedId: createdId! });
     });
-    expect(result.current.selectedBedId).toBeNull();
+    expect(result.current.state.selectedBedId).toBeNull();
     expect(result.current.activeScenario.gardenBeds.some((b) => b.id === createdId)).toBe(false);
   });
 
@@ -417,79 +438,103 @@ describe('sampleSite and useProjectState', () => {
 
     // Add custom PlantSpecies
     act(() => {
-      result.current.addCustomSpecies({
-        id: 'custom-pawpaw',
-        code: 'PAW',
-        commonName: 'Native Pawpaw',
-        botanicalName: 'Asimina triloba',
-        stratum: 'Tree',
-        foliage: 'Deciduous',
-        matureWidthFt: 18,
-        yearOneWidthFt: 4,
-        matureHeightFt: 24,
-        sunMinHours: 3,
-        sunMaxHours: 7,
-        zoneMin: 5,
-        zoneMax: 9,
-        moisture: ['Medium', 'Wet'],
-        bloomSeason: 'Spring',
-        bloomColor: '#6E2B3E',
-        foliageColor: '#487A40',
-        isCustom: true,
-        notes: 'Custom understory tree.',
+      result.current.dispatch({
+        type: 'ADD_CUSTOM_SPECIES',
+        species: {
+          id: 'custom-pawpaw',
+          code: 'PAW',
+          commonName: 'Native Pawpaw',
+          botanicalName: 'Asimina triloba',
+          stratum: 'Tree',
+          foliage: 'Deciduous',
+          matureWidthFt: 18,
+          yearOneWidthFt: 4,
+          matureHeightFt: 24,
+          sunMinHours: 3,
+          sunMaxHours: 7,
+          zoneMin: 5,
+          zoneMax: 9,
+          moisture: ['Medium', 'Wet'],
+          bloomSeason: 'Spring',
+          bloomColor: '#6E2B3E',
+          foliageColor: '#487A40',
+          isCustom: true,
+          notes: 'Custom understory tree.',
+        },
       });
     });
 
-    expect(result.current.customSpecies).toHaveLength(1);
+    expect(result.current.state.customSpecies).toHaveLength(1);
 
     // Add, move, update, duplicate, and delete PlantPlacement
-    let createdPlacementId = '';
+    const createdPlacementId = 'test-placement-1';
     act(() => {
-      createdPlacementId = result.current.addPlantPlacement({
-        bedId: firstBed.id,
-        speciesId: 'coneflower',
-        x: 48,
-        y: 72,
+      result.current.dispatch({
+        type: 'ADD_PLANT_PLACEMENT',
+        placement: {
+          id: createdPlacementId,
+          bedId: firstBed.id,
+          speciesId: 'coneflower',
+          x: 48,
+          y: 72,
+        },
       });
     });
 
-    expect(result.current.selectedPlacementId).toBe(createdPlacementId);
+    expect(result.current.state.selectedPlacementId).toBe(createdPlacementId);
     expect(
       result.current.activeScenario.plantPlacements.some((p) => p.id === createdPlacementId),
     ).toBe(true);
 
     // Move inside secondBed -> updates bedId automatically; move outside all beds -> clears bedId to ''
     act(() => {
-      result.current.movePlantPlacement(createdPlacementId, { x: 14, y: 80 });
+      result.current.dispatch({
+        type: 'MOVE_PLANT_PLACEMENT',
+        placementId: createdPlacementId,
+        point: { x: 14, y: 80 },
+      });
     });
     expect(
       result.current.activeScenario.plantPlacements.find((p) => p.id === createdPlacementId)?.bedId,
     ).toBe(secondBed.id);
 
     act(() => {
-      result.current.movePlantPlacement(createdPlacementId, { x: 40, y: 100 });
+      result.current.dispatch({
+        type: 'MOVE_PLANT_PLACEMENT',
+        placementId: createdPlacementId,
+        point: { x: 40, y: 100 },
+      });
     });
     expect(
       result.current.activeScenario.plantPlacements.find((p) => p.id === createdPlacementId)?.bedId,
     ).toBe('');
 
     // Update SpacingMode & Duplicate
-    let dupId = '';
+    const dupId = 'test-placement-dup';
     act(() => {
-      result.current.updatePlantPlacement(createdPlacementId, { spacingMode: 'Strict' });
-      dupId = result.current.duplicatePlantPlacement(createdPlacementId) ?? '';
+      result.current.dispatch({
+        type: 'UPDATE_PLANT_PLACEMENT',
+        placementId: createdPlacementId,
+        patch: { spacingMode: 'Strict' },
+      });
+      result.current.dispatch({
+        type: 'DUPLICATE_PLANT_PLACEMENT',
+        sourcePlacementId: createdPlacementId,
+        newId: dupId,
+      });
     });
 
-    expect(dupId).toBeTruthy();
-    expect(dupId).not.toBe(createdPlacementId);
-    expect(result.current.selectedPlacementId).toBe(dupId);
+    expect(result.current.state.selectedPlacementId).toBe(dupId);
 
     // Update ClearanceSettings
     act(() => {
-      result.current.setClearanceSettings({
-        foundationBufferFt: 2.0,
-        hardscapeBufferFt: 0.5,
-        lotLineBufferFt: 1.0,
+      result.current.dispatch({
+        type: 'SET_CLEARANCE_SETTINGS',
+        settings: {
+          foundationBufferFt: 2.0,
+          hardscapeBufferFt: 0.5,
+          lotLineBufferFt: 1.0,
+        },
       });
     });
 
@@ -501,7 +546,7 @@ describe('sampleSite and useProjectState', () => {
 
     // Delete duplicate and verify persistence hydration on remount
     act(() => {
-      result.current.deletePlantPlacement(dupId);
+      result.current.dispatch({ type: 'DELETE_PLANT_PLACEMENT', placementId: dupId });
     });
     expect(
       result.current.activeScenario.plantPlacements.some((p) => p.id === dupId),
@@ -511,8 +556,8 @@ describe('sampleSite and useProjectState', () => {
 
     const remount = renderHook(() => useProjectState({ storage, persistDebounceMs: 10 }));
     await waitFor(() => expect(remount.result.current.isHydrated).toBe(true));
-    expect(remount.result.current.customSpecies).toHaveLength(1);
-    expect(remount.result.current.clearanceSettings).toEqual({
+    expect(remount.result.current.state.customSpecies).toHaveLength(1);
+    expect(remount.result.current.state.clearanceSettings).toEqual({
       foundationBufferFt: 2.0,
       hardscapeBufferFt: 0.5,
       lotLineBufferFt: 1.0,
@@ -1344,7 +1389,7 @@ describe('sampleSite and useProjectState', () => {
       // Pause persistence (simulating start of drag) and mutate state
       rerender({ persistPaused: true });
       act(() => {
-        result.current.toggleUnits();
+        result.current.dispatch({ type: 'TOGGLE_UNITS' });
       });
 
       await new Promise((r) => setTimeout(r, 40));

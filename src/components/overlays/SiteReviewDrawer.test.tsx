@@ -7,18 +7,15 @@ import { SiteReviewDrawer } from './SiteReviewDrawer';
 
 describe('SiteReviewDrawer Property Survey & Site Photo uploads', () => {
   it('uploads a raster Property Survey, toggles underlay visibility, and adjusts opacity', async () => {
-    const onSetSurvey = vi.fn();
-    const onUpdateSurvey = vi.fn();
+    const dispatch = vi.fn();
     const onRegisterAssetBlob = vi.fn(async () => 'blob:survey-1');
 
     const { rerender } = render(
       <SiteReviewDrawer
         site={INITIAL_SITE_BASE}
+        dispatch={dispatch}
         selectedPhotoId={null}
         onSelectPhoto={vi.fn()}
-        onSetSurvey={onSetSurvey}
-        onUpdateSurvey={onUpdateSurvey}
-        onAddPhotos={vi.fn()}
         onRegisterAssetBlob={onRegisterAssetBlob}
         onDone={vi.fn()}
       />,
@@ -32,9 +29,9 @@ describe('SiteReviewDrawer Property Survey & Site Photo uploads', () => {
     fireEvent.change(surveyInput, { target: { files: [pngFile] } });
 
     await waitFor(() => expect(onRegisterAssetBlob).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(onSetSurvey).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(dispatch).toHaveBeenCalledTimes(1));
 
-    const uploadedSurvey = onSetSurvey.mock.calls[0]![0];
+    const uploadedSurvey = dispatch.mock.calls[0]![0].survey;
     expect(uploadedSurvey.fileName).toBe('lot-plat.png');
     expect(uploadedSurvey.sourceType).toBe('image');
     expect(uploadedSurvey.visible).toBe(true);
@@ -47,11 +44,9 @@ describe('SiteReviewDrawer Property Survey & Site Photo uploads', () => {
     rerender(
       <SiteReviewDrawer
         site={siteWithSurvey}
+        dispatch={dispatch}
         selectedPhotoId={null}
         onSelectPhoto={vi.fn()}
-        onSetSurvey={onSetSurvey}
-        onUpdateSurvey={onUpdateSurvey}
-        onAddPhotos={vi.fn()}
         onRegisterAssetBlob={onRegisterAssetBlob}
         onDone={vi.fn()}
       />,
@@ -60,11 +55,17 @@ describe('SiteReviewDrawer Property Survey & Site Photo uploads', () => {
     const toggle = screen.getByLabelText(/Show Property Survey underlay/i);
     expect(toggle).toBeChecked();
     fireEvent.click(toggle);
-    expect(onUpdateSurvey).toHaveBeenCalledWith({ visible: false });
+    expect(dispatch).toHaveBeenCalledWith({
+      type: 'UPDATE_PROPERTY_SURVEY',
+      patch: { visible: false },
+    });
 
     const opacitySlider = screen.getByLabelText(/Survey underlay opacity/i);
     fireEvent.change(opacitySlider, { target: { value: '0.45' } });
-    expect(onUpdateSurvey).toHaveBeenCalledWith({ opacity: 0.45 });
+    expect(dispatch).toHaveBeenCalledWith({
+      type: 'UPDATE_PROPERTY_SURVEY',
+      patch: { opacity: 0.45 },
+    });
 
     const autoCropCheckbox = screen.getByLabelText(/Auto-crop to property lot/i);
     expect(autoCropCheckbox).toBeChecked();
@@ -73,7 +74,7 @@ describe('SiteReviewDrawer Property Survey & Site Photo uploads', () => {
   });
 
   it('shows PDF page picker for multi-page Property Surveys and switches pages', async () => {
-    const onUpdateSurvey = vi.fn();
+    const dispatch = vi.fn();
     const onRegisterAssetBlob = vi.fn(async () => 'blob:pdf-page-2');
     const onRenderPdfPage = vi.fn(async (_pdfAssetId: string, pageNumber: number) => ({
       blob: new Blob(['page-png'], { type: 'image/png' }),
@@ -105,11 +106,9 @@ describe('SiteReviewDrawer Property Survey & Site Photo uploads', () => {
     render(
       <SiteReviewDrawer
         site={siteWithPdf}
+        dispatch={dispatch}
         selectedPhotoId={null}
         onSelectPhoto={vi.fn()}
-        onSetSurvey={vi.fn()}
-        onUpdateSurvey={onUpdateSurvey}
-        onAddPhotos={vi.fn()}
         onRegisterAssetBlob={onRegisterAssetBlob}
         onRenderPdfPage={onRenderPdfPage}
         onDone={vi.fn()}
@@ -121,26 +120,27 @@ describe('SiteReviewDrawer Property Survey & Site Photo uploads', () => {
     fireEvent.change(pageSelect, { target: { value: '2' } });
 
     await waitFor(() => expect(onRenderPdfPage).toHaveBeenCalledWith('survey-pdf-raw', 2));
-    await waitFor(() => expect(onUpdateSurvey).toHaveBeenCalled());
-    expect(onUpdateSurvey.mock.calls[0]![0]).toMatchObject({
-      selectedPage: 2,
-      pageCount: 3,
+    await waitFor(() => expect(dispatch).toHaveBeenCalled());
+    expect(dispatch.mock.calls[0]![0]).toMatchObject({
+      type: 'UPDATE_PROPERTY_SURVEY',
+      patch: {
+        selectedPage: 2,
+        pageCount: 3,
+      },
     });
   });
 
   it('uploads Site Photos with graceful manual fallback when EXIF is absent and lets users select pins', async () => {
-    const onAddPhotos = vi.fn();
+    const dispatch = vi.fn();
     const onSelectPhoto = vi.fn();
     const onRegisterAssetBlob = vi.fn(async () => 'blob:photo-1');
 
     render(
       <SiteReviewDrawer
         site={INITIAL_SITE_BASE}
+        dispatch={dispatch}
         selectedPhotoId={null}
         onSelectPhoto={onSelectPhoto}
-        onSetSurvey={vi.fn()}
-        onUpdateSurvey={vi.fn()}
-        onAddPhotos={onAddPhotos}
         onRegisterAssetBlob={onRegisterAssetBlob}
         onDone={vi.fn()}
       />,
@@ -153,8 +153,8 @@ describe('SiteReviewDrawer Property Survey & Site Photo uploads', () => {
 
     fireEvent.change(photoInput, { target: { files: [jpgFile] } });
 
-    await waitFor(() => expect(onAddPhotos).toHaveBeenCalledTimes(1));
-    const added = onAddPhotos.mock.calls[0]![0];
+    await waitFor(() => expect(dispatch).toHaveBeenCalledTimes(1));
+    const added = dispatch.mock.calls[0]![0].photos;
     expect(added).toHaveLength(1);
     expect(added[0]!.exifDetected).toBe(false);
     expect(added[0]!.assetId).toBeTruthy();
@@ -167,27 +167,18 @@ describe('SiteReviewDrawer Property Survey & Site Photo uploads', () => {
 
   it('controls 2-point scale calibration, Compass North, and Property/Location/USDA Zone metadata', () => {
     const onToggleCalibrationRuler = vi.fn();
-    const onChangeKnownDistance = vi.fn();
-    const onApplyScaleCalibration = vi.fn();
-    const onSetNorthAngle = vi.fn();
-    const onUpdateSiteMeta = vi.fn();
+    const dispatch = vi.fn();
 
     const { rerender } = render(
       <SiteReviewDrawer
         site={INITIAL_SITE_BASE}
+        dispatch={dispatch}
         units="imperial"
         showCalibrationRuler={true}
         selectedPhotoId={null}
         onSelectPhoto={vi.fn()}
-        onSetSurvey={vi.fn()}
-        onUpdateSurvey={vi.fn()}
-        onAddPhotos={vi.fn()}
         onRegisterAssetBlob={vi.fn()}
         onToggleCalibrationRuler={onToggleCalibrationRuler}
-        onChangeKnownDistance={onChangeKnownDistance}
-        onApplyScaleCalibration={onApplyScaleCalibration}
-        onSetNorthAngle={onSetNorthAngle}
-        onUpdateSiteMeta={onUpdateSiteMeta}
         onDone={vi.fn()}
       />,
     );
@@ -200,7 +191,10 @@ describe('SiteReviewDrawer Property Survey & Site Photo uploads', () => {
     fireEvent.change(screen.getByLabelText(/Known Survey Distance/i), {
       target: { value: '144' },
     });
-    expect(onChangeKnownDistance).toHaveBeenCalledWith(144);
+    expect(dispatch).toHaveBeenCalledWith({
+      type: 'SET_KNOWN_DISTANCE',
+      knownDistanceFt: 144,
+    });
 
     rerender(
       <SiteReviewDrawer
@@ -208,59 +202,61 @@ describe('SiteReviewDrawer Property Survey & Site Photo uploads', () => {
           ...INITIAL_SITE_BASE,
           calibration: { ...INITIAL_SITE_BASE.calibration, knownDistanceFt: 144 },
         }}
+        dispatch={dispatch}
         units="imperial"
         showCalibrationRuler={true}
         selectedPhotoId={null}
         onSelectPhoto={vi.fn()}
-        onSetSurvey={vi.fn()}
-        onUpdateSurvey={vi.fn()}
-        onAddPhotos={vi.fn()}
         onRegisterAssetBlob={vi.fn()}
         onToggleCalibrationRuler={onToggleCalibrationRuler}
-        onChangeKnownDistance={onChangeKnownDistance}
-        onApplyScaleCalibration={onApplyScaleCalibration}
-        onSetNorthAngle={onSetNorthAngle}
-        onUpdateSiteMeta={onUpdateSiteMeta}
         onDone={vi.fn()}
       />,
     );
 
     fireEvent.click(screen.getByRole('button', { name: /Apply Scale/i }));
-    expect(onApplyScaleCalibration).toHaveBeenCalledTimes(1);
+    expect(dispatch).toHaveBeenCalledWith({ type: 'APPLY_SCALE_CALIBRATION' });
 
     fireEvent.change(screen.getByLabelText(/Compass North Rotation/i), {
       target: { value: '42' },
     });
-    expect(onSetNorthAngle).toHaveBeenCalledWith(42);
+    expect(dispatch).toHaveBeenCalledWith({ type: 'SET_NORTH_ANGLE', northAngleDeg: 42 });
 
     fireEvent.change(screen.getByLabelText(/Property Name/i), {
       target: { value: '500 Elm Ave' },
     });
-    expect(onUpdateSiteMeta).toHaveBeenCalledWith({ propertyName: '500 Elm Ave' });
+    expect(dispatch).toHaveBeenCalledWith({
+      type: 'UPDATE_SITE_META',
+      patch: { propertyName: '500 Elm Ave' },
+    });
 
     fireEvent.change(screen.getByLabelText(/Property Address/i), {
       target: { value: '500 Elm Ave, Charlotte, NC' },
     });
-    expect(onUpdateSiteMeta).toHaveBeenCalledWith({
-      address: '500 Elm Ave, Charlotte, NC',
+    expect(dispatch).toHaveBeenCalledWith({
+      type: 'UPDATE_SITE_META',
+      patch: { address: '500 Elm Ave, Charlotte, NC' },
     });
 
     // Updating latitude auto-derives USDA zone & subzone alongside latitude
     fireEvent.change(screen.getByLabelText(/Latitude/i), {
       target: { value: '44.98' },
     });
-    expect(onUpdateSiteMeta).toHaveBeenCalledWith(
-      expect.objectContaining({
+    expect(dispatch).toHaveBeenCalledWith({
+      type: 'UPDATE_SITE_META',
+      patch: expect.objectContaining({
         latitude: 44.98,
         usdaZone: 5,
         usdaSubzone: 'b',
       }),
-    );
+    });
 
     fireEvent.change(screen.getByLabelText(/USDA Subzone/i), {
       target: { value: 'b' },
     });
-    expect(onUpdateSiteMeta).toHaveBeenCalledWith({ usdaSubzone: 'b' });
+    expect(dispatch).toHaveBeenCalledWith({
+      type: 'UPDATE_SITE_META',
+      patch: { usdaSubzone: 'b' },
+    });
   });
 
   it('runs vision extraction, toggles before/after comparison, and surfaces partial/error banners gracefully', async () => {
@@ -303,11 +299,9 @@ describe('SiteReviewDrawer Property Survey & Site Photo uploads', () => {
     const { rerender } = render(
       <SiteReviewDrawer
         site={INITIAL_SITE_BASE}
+        dispatch={vi.fn()}
         selectedPhotoId={null}
         onSelectPhoto={vi.fn()}
-        onSetSurvey={vi.fn()}
-        onUpdateSurvey={vi.fn()}
-        onAddPhotos={vi.fn()}
         onRegisterAssetBlob={vi.fn()}
         onOpenVisionSettings={onOpenVisionSettings}
         onApplyExtraction={onApplyExtraction}
@@ -341,11 +335,9 @@ describe('SiteReviewDrawer Property Survey & Site Photo uploads', () => {
     rerender(
       <SiteReviewDrawer
         site={INITIAL_SITE_BASE}
+        dispatch={vi.fn()}
         selectedPhotoId={null}
         onSelectPhoto={vi.fn()}
-        onSetSurvey={vi.fn()}
-        onUpdateSurvey={vi.fn()}
-        onAddPhotos={vi.fn()}
         onRegisterAssetBlob={vi.fn()}
         onApplyExtraction={onApplyExtraction}
         runExtraction={runExtractionPartial}
@@ -367,11 +359,9 @@ describe('SiteReviewDrawer Property Survey & Site Photo uploads', () => {
     rerender(
       <SiteReviewDrawer
         site={INITIAL_SITE_BASE}
+        dispatch={vi.fn()}
         selectedPhotoId={null}
         onSelectPhoto={vi.fn()}
-        onSetSurvey={vi.fn()}
-        onUpdateSurvey={vi.fn()}
-        onAddPhotos={vi.fn()}
         onRegisterAssetBlob={vi.fn()}
         onApplyExtraction={onApplyExtraction}
         runExtraction={runExtractionError}
@@ -387,7 +377,7 @@ describe('SiteReviewDrawer Property Survey & Site Photo uploads', () => {
   });
 
   it('displays persisted extraction scale/model metadata and runs Analyze Site Photos pass separately', async () => {
-    const onApplyPhotoAnalysis = vi.fn();
+    const dispatch = vi.fn();
     const runPhotoAnalysis = vi.fn(async () => ({
       status: 'ok' as const,
       data: {
@@ -433,13 +423,10 @@ describe('SiteReviewDrawer Property Survey & Site Photo uploads', () => {
           localEndpointUrl: 'http://127.0.0.1:8080/v1',
           localModel: 'Qwen4-35B-A3B-GGUF',
         }}
+        dispatch={dispatch}
         selectedPhotoId={null}
         onSelectPhoto={vi.fn()}
-        onSetSurvey={vi.fn()}
-        onUpdateSurvey={vi.fn()}
-        onAddPhotos={vi.fn()}
         onRegisterAssetBlob={vi.fn()}
-        onApplyPhotoAnalysis={onApplyPhotoAnalysis}
         runPhotoAnalysis={runPhotoAnalysis}
         onDone={vi.fn()}
       />,
@@ -474,13 +461,10 @@ describe('SiteReviewDrawer Property Survey & Site Photo uploads', () => {
           mode: 'byok',
           byokProvider: 'gemini',
         }}
+        dispatch={dispatch}
         selectedPhotoId={null}
         onSelectPhoto={vi.fn()}
-        onSetSurvey={vi.fn()}
-        onUpdateSurvey={vi.fn()}
-        onAddPhotos={vi.fn()}
         onRegisterAssetBlob={vi.fn()}
-        onApplyPhotoAnalysis={onApplyPhotoAnalysis}
         runPhotoAnalysis={runPhotoAnalysis}
         onDone={vi.fn()}
       />,
@@ -490,13 +474,10 @@ describe('SiteReviewDrawer Property Survey & Site Photo uploads', () => {
     rerender(
       <SiteReviewDrawer
         site={INITIAL_SITE_BASE}
+        dispatch={dispatch}
         selectedPhotoId={null}
         onSelectPhoto={vi.fn()}
-        onSetSurvey={vi.fn()}
-        onUpdateSurvey={vi.fn()}
-        onAddPhotos={vi.fn()}
         onRegisterAssetBlob={vi.fn()}
-        onApplyPhotoAnalysis={onApplyPhotoAnalysis}
         runPhotoAnalysis={runPhotoAnalysis}
         onDone={vi.fn()}
       />,
@@ -506,14 +487,17 @@ describe('SiteReviewDrawer Property Survey & Site Photo uploads', () => {
     expect(analyzeBtn).toBeEnabled();
     fireEvent.click(analyzeBtn);
 
-    await waitFor(() => expect(onApplyPhotoAnalysis).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(dispatch).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'APPLY_SITE_PHOTO_ANALYSIS' }),
+      ),
+    );
     expect(runPhotoAnalysis).toHaveBeenCalledTimes(1);
     expect(screen.getByText(/refined 1 Obstacle heights/i)).toBeInTheDocument();
   });
 
   it('spreads multi-upload Site Photos, shows clamped GPS hint, batch-deletes photos, and clears Site Base with confirmation', async () => {
-    const onAddPhotos = vi.fn();
-    const onDeletePhotos = vi.fn();
+    const dispatch = vi.fn();
     const onClearSiteBase = vi.fn();
     const onRegisterAssetBlob = vi.fn(async () => 'blob:photo');
 
@@ -526,12 +510,9 @@ describe('SiteReviewDrawer Property Survey & Site Photo uploads', () => {
             INITIAL_SITE_BASE.sitePhotos[1]!,
           ],
         }}
+        dispatch={dispatch}
         selectedPhotoId={null}
         onSelectPhoto={vi.fn()}
-        onSetSurvey={vi.fn()}
-        onUpdateSurvey={vi.fn()}
-        onAddPhotos={onAddPhotos}
-        onDeletePhotos={onDeletePhotos}
         onClearSiteBase={onClearSiteBase}
         onRegisterAssetBlob={onRegisterAssetBlob}
         onDone={vi.fn()}
@@ -546,8 +527,12 @@ describe('SiteReviewDrawer Property Survey & Site Photo uploads', () => {
     const f2 = new File([new Uint8Array([0xff, 0xd8])], 'south.jpg', { type: 'image/jpeg' });
     fireEvent.change(photoInput, { target: { files: [f1, f2] } });
 
-    await waitFor(() => expect(onAddPhotos).toHaveBeenCalledTimes(1));
-    const added = onAddPhotos.mock.calls[0]![0];
+    await waitFor(() =>
+      expect(dispatch).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'ADD_SITE_PHOTOS' }),
+      ),
+    );
+    const added = dispatch.mock.calls[0]![0].photos;
     expect(added).toHaveLength(2);
     expect(
       Math.hypot(added[0]!.position.x - added[1]!.position.x, added[0]!.position.y - added[1]!.position.y),
@@ -561,18 +546,18 @@ describe('SiteReviewDrawer Property Survey & Site Photo uploads', () => {
       screen.getByRole('alertdialog', { name: /Confirm delete selected Site Photos/i }),
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Delete 2 Photos/i }));
-    expect(onDeletePhotos).toHaveBeenCalledWith(['photo-1', 'photo-2']);
+    expect(dispatch).toHaveBeenCalledWith({
+      type: 'DELETE_SITE_PHOTOS',
+      photoIds: ['photo-1', 'photo-2'],
+    });
 
     // Clear Site Base requires inline confirmation
     rerender(
       <SiteReviewDrawer
         site={INITIAL_SITE_BASE}
+        dispatch={dispatch}
         selectedPhotoId={null}
         onSelectPhoto={vi.fn()}
-        onSetSurvey={vi.fn()}
-        onUpdateSurvey={vi.fn()}
-        onAddPhotos={onAddPhotos}
-        onDeletePhotos={onDeletePhotos}
         onClearSiteBase={onClearSiteBase}
         onRegisterAssetBlob={onRegisterAssetBlob}
         onDone={vi.fn()}

@@ -31,15 +31,14 @@ import {
   getDefaultVisionSettings,
   type VisionSettings,
 } from '../../services/appPrefs';
+import type { ProjectDispatch } from '../../state/projectModel';
 import {
   runSitePhotoAnalysis,
   runVisionExtraction,
-  type SitePhotoAnalysisOutput,
   type VisionExtractionOutput,
 } from '../../services/visionExtraction';
 import type {
   ExtractionRunMetadata,
-  PropertySurvey,
   SiteBase,
   SitePhoto,
   UnitSystem,
@@ -58,6 +57,7 @@ export type SurveyComparisonMode = 'overlay' | 'original-survey' | 'extracted-ba
 
 export interface SiteReviewDrawerProps {
   site: SiteBase;
+  dispatch: ProjectDispatch;
   units?: UnitSystem;
   showCalibrationRuler?: boolean;
   hasChipBar?: boolean;
@@ -65,28 +65,12 @@ export interface SiteReviewDrawerProps {
   visionSettings?: VisionSettings;
   surveyComparisonMode?: SurveyComparisonMode;
   onSelectPhoto: (photoId: string | null) => void;
-  onSetSurvey: (survey: PropertySurvey | undefined) => void;
-  onUpdateSurvey: (patch: Partial<PropertySurvey>) => void;
-  onAddPhotos: (photos: SitePhoto[]) => void;
-  onDeletePhotos?: (photoIds: string[]) => void;
   onClearSiteBase?: () => void;
   onRegisterAssetBlob: (assetId: string, blob: Blob) => Promise<string | undefined>;
   onRenderPdfPage?: (pdfAssetId: string, pageNumber: number) => Promise<RenderedSurveyPage>;
   onToggleCalibrationRuler?: (visible: boolean) => void;
-  onChangeKnownDistance?: (knownDistanceFt: number) => void;
-  onApplyScaleCalibration?: () => void;
-  onSetNorthAngle?: (northAngleDeg: number) => void;
-  onUpdateSiteMeta?: (
-    patch: Partial<
-      Pick<
-        SiteBase,
-        'propertyName' | 'address' | 'latitude' | 'longitude' | 'usdaZone' | 'usdaSubzone'
-      >
-    >,
-  ) => void;
   onOpenVisionSettings?: () => void;
   onApplyExtraction?: (extraction: Partial<VisionExtractionOutput>) => void;
-  onApplyPhotoAnalysis?: (analysis: SitePhotoAnalysisOutput) => void;
   onChangeComparisonMode?: (mode: SurveyComparisonMode) => void;
   runExtraction?: typeof runVisionExtraction;
   runPhotoAnalysis?: typeof runSitePhotoAnalysis;
@@ -106,6 +90,7 @@ function stripExtension(name: string): string {
 
 export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
   site,
+  dispatch,
   units = 'imperial',
   showCalibrationRuler = true,
   hasChipBar = false,
@@ -113,21 +98,12 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
   visionSettings,
   surveyComparisonMode = 'overlay',
   onSelectPhoto,
-  onSetSurvey,
-  onUpdateSurvey,
-  onAddPhotos,
-  onDeletePhotos,
   onClearSiteBase,
   onRegisterAssetBlob,
   onRenderPdfPage,
   onToggleCalibrationRuler,
-  onChangeKnownDistance,
-  onApplyScaleCalibration,
-  onSetNorthAngle,
-  onUpdateSiteMeta,
   onOpenVisionSettings,
   onApplyExtraction,
-  onApplyPhotoAnalysis,
   onChangeComparisonMode,
   runExtraction = runVisionExtraction,
   runPhotoAnalysis = runSitePhotoAnalysis,
@@ -197,21 +173,24 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
         await onRegisterAssetBlob(pdfAssetId, processed.pdfBlob);
       }
 
-      onSetSurvey({
-        assetId: rasterAssetId,
-        pdfAssetId,
-        fileName: processed.fileName,
-        mimeType: processed.mimeType,
-        sourceType: processed.sourceType,
-        pageCount: processed.pageCount,
-        selectedPage: processed.selectedPage,
-        widthPx: processed.widthPx,
-        heightPx: processed.heightPx,
-        ...(processed.pdfRenderScale !== undefined
-          ? { pdfRenderScale: processed.pdfRenderScale }
-          : {}),
-        opacity: survey?.opacity ?? 0.68,
-        visible: true,
+      dispatch({
+        type: 'SET_PROPERTY_SURVEY',
+        survey: {
+          assetId: rasterAssetId,
+          pdfAssetId,
+          fileName: processed.fileName,
+          mimeType: processed.mimeType,
+          sourceType: processed.sourceType,
+          pageCount: processed.pageCount,
+          selectedPage: processed.selectedPage,
+          widthPx: processed.widthPx,
+          heightPx: processed.heightPx,
+          ...(processed.pdfRenderScale !== undefined
+            ? { pdfRenderScale: processed.pdfRenderScale }
+            : {}),
+          opacity: survey?.opacity ?? 0.68,
+          visible: true,
+        },
       });
     } catch (err) {
       setErrorMessage(
@@ -241,22 +220,25 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
 
       const nextAssetId = makeAssetId('survey-img');
       await onRegisterAssetBlob(nextAssetId, rendered.blob);
-      onUpdateSurvey({
-        assetId: nextAssetId,
-        mimeType: rendered.mimeType,
-        pageCount: rendered.pageCount,
-        selectedPage: rendered.pageNumber,
-        widthPx: rendered.widthPx,
-        heightPx: rendered.heightPx,
-        pdfRenderScale: rendered.renderScale,
-        croppedAssetId: undefined,
-        croppedWidthPx: undefined,
-        croppedHeightPx: undefined,
-        underlayOffsetXFt: undefined,
-        underlayOffsetYFt: undefined,
-        underlayWidthFt: undefined,
-        underlayHeightFt: undefined,
-        lastExtraction: undefined,
+      dispatch({
+        type: 'UPDATE_PROPERTY_SURVEY',
+        patch: {
+          assetId: nextAssetId,
+          mimeType: rendered.mimeType,
+          pageCount: rendered.pageCount,
+          selectedPage: rendered.pageNumber,
+          widthPx: rendered.widthPx,
+          heightPx: rendered.heightPx,
+          pdfRenderScale: rendered.renderScale,
+          croppedAssetId: undefined,
+          croppedWidthPx: undefined,
+          croppedHeightPx: undefined,
+          underlayOffsetXFt: undefined,
+          underlayOffsetYFt: undefined,
+          underlayWidthFt: undefined,
+          underlayHeightFt: undefined,
+          lastExtraction: undefined,
+        },
       });
     } catch (err) {
       setErrorMessage(
@@ -346,7 +328,7 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
         });
       }
 
-      onAddPhotos(imported);
+      dispatch({ type: 'ADD_SITE_PHOTOS', photos: imported });
       if (imported[0]) {
         onSelectPhoto(imported[0].id);
       }
@@ -388,7 +370,10 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
           const dims = await getSurveyPdfPageDimensions(pdfBlob, survey.selectedPage);
           if (dims.widthPt > 0) {
             effectivePdfRenderScale = Math.round((survey.widthPx / dims.widthPt) * 100) / 100;
-            onUpdateSurvey({ pdfRenderScale: effectivePdfRenderScale });
+            dispatch({
+              type: 'UPDATE_PROPERTY_SURVEY',
+              patch: { pdfRenderScale: effectivePdfRenderScale },
+            });
           }
         } catch {
           // Fall back cleanly if legacy PDF base size cannot be read
@@ -427,38 +412,47 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
         if (uu?.croppedBlob) {
           const croppedAssetId = makeAssetId('survey-crop');
           await onRegisterAssetBlob(croppedAssetId, uu.croppedBlob);
-          onUpdateSurvey({
-            croppedAssetId,
-            croppedWidthPx: uu.croppedWidthPx,
-            croppedHeightPx: uu.croppedHeightPx,
-            underlayOffsetXFt: uu.underlayOffsetXFt,
-            underlayOffsetYFt: uu.underlayOffsetYFt,
-            underlayWidthFt: uu.underlayWidthFt,
-            underlayHeightFt: uu.underlayHeightFt,
-            lastExtraction: runMetadata,
+          dispatch({
+            type: 'UPDATE_PROPERTY_SURVEY',
+            patch: {
+              croppedAssetId,
+              croppedWidthPx: uu.croppedWidthPx,
+              croppedHeightPx: uu.croppedHeightPx,
+              underlayOffsetXFt: uu.underlayOffsetXFt,
+              underlayOffsetYFt: uu.underlayOffsetYFt,
+              underlayWidthFt: uu.underlayWidthFt,
+              underlayHeightFt: uu.underlayHeightFt,
+              lastExtraction: runMetadata,
+            },
           });
         } else if (uu?.clearCrop) {
-          onUpdateSurvey({
-            croppedAssetId: undefined,
-            croppedWidthPx: undefined,
-            croppedHeightPx: undefined,
-            underlayOffsetXFt: uu.underlayOffsetXFt,
-            underlayOffsetYFt: uu.underlayOffsetYFt,
-            underlayWidthFt: uu.underlayWidthFt,
-            underlayHeightFt: uu.underlayHeightFt,
-            lastExtraction: runMetadata,
+          dispatch({
+            type: 'UPDATE_PROPERTY_SURVEY',
+            patch: {
+              croppedAssetId: undefined,
+              croppedWidthPx: undefined,
+              croppedHeightPx: undefined,
+              underlayOffsetXFt: uu.underlayOffsetXFt,
+              underlayOffsetYFt: uu.underlayOffsetYFt,
+              underlayWidthFt: uu.underlayWidthFt,
+              underlayHeightFt: uu.underlayHeightFt,
+              lastExtraction: runMetadata,
+            },
           });
         } else {
-          onUpdateSurvey({
-            ...(uu?.underlayWidthFt !== undefined
-              ? {
-                  underlayOffsetXFt: uu.underlayOffsetXFt,
-                  underlayOffsetYFt: uu.underlayOffsetYFt,
-                  underlayWidthFt: uu.underlayWidthFt,
-                  underlayHeightFt: uu.underlayHeightFt,
-                }
-              : {}),
-            lastExtraction: runMetadata,
+          dispatch({
+            type: 'UPDATE_PROPERTY_SURVEY',
+            patch: {
+              ...(uu?.underlayWidthFt !== undefined
+                ? {
+                    underlayOffsetXFt: uu.underlayOffsetXFt,
+                    underlayOffsetYFt: uu.underlayOffsetYFt,
+                    underlayWidthFt: uu.underlayWidthFt,
+                    underlayHeightFt: uu.underlayHeightFt,
+                  }
+                : {}),
+              lastExtraction: runMetadata,
+            },
           });
         }
       }
@@ -544,7 +538,7 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
         return;
       }
 
-      onApplyPhotoAnalysis?.(outcome.data);
+      dispatch({ type: 'APPLY_SITE_PHOTO_ANALYSIS', analysis: outcome.data });
 
       const featCount = outcome.data.newExistingFeatures.length;
       const obsCount = outcome.data.newObstacles.length;
@@ -621,7 +615,7 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
             <button
               type="button"
               className="text-btn danger"
-              onClick={() => onSetSurvey(undefined)}
+              onClick={() => dispatch({ type: 'SET_PROPERTY_SURVEY', survey: undefined })}
               aria-label="Remove Property Survey"
             >
               <Trash2 size={12} aria-hidden="true" />
@@ -687,7 +681,12 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
                   id={underlayToggleId}
                   type="checkbox"
                   checked={survey.visible}
-                  onChange={(e) => onUpdateSurvey({ visible: e.target.checked })}
+                  onChange={(e) =>
+                    dispatch({
+                      type: 'UPDATE_PROPERTY_SURVEY',
+                      patch: { visible: e.target.checked },
+                    })
+                  }
                 />
                 {survey.visible ? (
                   <Eye size={13} aria-hidden="true" />
@@ -710,7 +709,12 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
                 max={1}
                 step={0.05}
                 value={survey.opacity}
-                onChange={(e) => onUpdateSurvey({ opacity: Number(e.target.value) })}
+                onChange={(e) =>
+                  dispatch({
+                    type: 'UPDATE_PROPERTY_SURVEY',
+                    patch: { opacity: Number(e.target.value) },
+                  })
+                }
               />
               <span className="mono-val control-val">
                 {Math.round(survey.opacity * 100)}%
@@ -830,7 +834,7 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
       <div className="drawer-section">
         <div className="section-head">
           <span className="section-label">Site Photos ({site.sitePhotos.length})</span>
-          {site.sitePhotos.length > 0 && onDeletePhotos && (
+          {site.sitePhotos.length > 0 && (
             <button
               type="button"
               className="text-btn"
@@ -891,7 +895,7 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
           </div>
         )}
 
-        {isSelectingPhotos && site.sitePhotos.length > 0 && onDeletePhotos && (() => {
+        {isSelectingPhotos && site.sitePhotos.length > 0 && (() => {
           const validIds = new Set(site.sitePhotos.map((p) => p.id));
           const activeCheckedCount = Array.from(checkedPhotoIds).filter((id) =>
             validIds.has(id),
@@ -951,7 +955,7 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
                         const toRemove = Array.from(checkedPhotoIds).filter((id) =>
                           validIds.has(id),
                         );
-                        onDeletePhotos(toRemove);
+                        dispatch({ type: 'DELETE_SITE_PHOTOS', photoIds: toRemove });
                         setCheckedPhotoIds(new Set());
                         setConfirmBatchDelete(false);
                         setIsSelectingPhotos(false);
@@ -1083,7 +1087,7 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
               onChange={(e) => {
                 const v = Number.parseFloat(e.target.value);
                 if (Number.isFinite(v) && v > 0) {
-                  onChangeKnownDistance?.(v);
+                  dispatch({ type: 'SET_KNOWN_DISTANCE', knownDistanceFt: v });
                 }
               }}
             />
@@ -1092,7 +1096,7 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
             type="button"
             className="hud-btn primary"
             disabled={Math.abs(scaleFactor - 1) <= 0.001}
-            onClick={() => onApplyScaleCalibration?.()}
+            onClick={() => dispatch({ type: 'APPLY_SCALE_CALIBRATION' })}
             title="Rescale Site Base geometry to match Known Survey Distance"
           >
             Apply Scale
@@ -1113,7 +1117,12 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
             max={180}
             step={1}
             value={site.northAngleDeg}
-            onChange={(e) => onSetNorthAngle?.(Number.parseInt(e.target.value, 10))}
+            onChange={(e) =>
+              dispatch({
+                type: 'SET_NORTH_ANGLE',
+                northAngleDeg: Number.parseInt(e.target.value, 10),
+              })
+            }
           />
         </div>
       </div>
@@ -1136,7 +1145,9 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
             id={propertyNameId}
             type="text"
             value={site.propertyName}
-            onChange={(e) => onUpdateSiteMeta?.({ propertyName: e.target.value })}
+            onChange={(e) =>
+              dispatch({ type: 'UPDATE_SITE_META', patch: { propertyName: e.target.value } })
+            }
           />
         </div>
 
@@ -1148,7 +1159,9 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
             id={addressId}
             type="text"
             value={site.address}
-            onChange={(e) => onUpdateSiteMeta?.({ address: e.target.value })}
+            onChange={(e) =>
+              dispatch({ type: 'UPDATE_SITE_META', patch: { address: e.target.value } })
+            }
           />
         </div>
 
@@ -1166,10 +1179,13 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
                 const lat = Number.parseFloat(e.target.value);
                 if (Number.isFinite(lat)) {
                   const derived = deriveUsdaZoneFromLatitude(lat);
-                  onUpdateSiteMeta?.({
-                    latitude: lat,
-                    usdaZone: derived.usdaZone,
-                    usdaSubzone: derived.usdaSubzone,
+                  dispatch({
+                    type: 'UPDATE_SITE_META',
+                    patch: {
+                      latitude: lat,
+                      usdaZone: derived.usdaZone,
+                      usdaSubzone: derived.usdaSubzone,
+                    },
                   });
                 }
               }}
@@ -1188,7 +1204,7 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
               onChange={(e) => {
                 const lon = Number.parseFloat(e.target.value);
                 if (Number.isFinite(lon)) {
-                  onUpdateSiteMeta?.({ longitude: lon });
+                  dispatch({ type: 'UPDATE_SITE_META', patch: { longitude: lon } });
                 }
               }}
             />
@@ -1210,7 +1226,10 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
               onChange={(e) => {
                 const z = Number.parseInt(e.target.value, 10);
                 if (Number.isFinite(z)) {
-                  onUpdateSiteMeta?.({ usdaZone: Math.max(3, Math.min(11, z)) });
+                  dispatch({
+                    type: 'UPDATE_SITE_META',
+                    patch: { usdaZone: Math.max(3, Math.min(11, z)) },
+                  });
                 }
               }}
             />
@@ -1224,7 +1243,10 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
               id={subzoneId}
               value={site.usdaSubzone}
               onChange={(e) =>
-                onUpdateSiteMeta?.({ usdaSubzone: e.target.value as 'a' | 'b' })
+                dispatch({
+                  type: 'UPDATE_SITE_META',
+                  patch: { usdaSubzone: e.target.value as 'a' | 'b' },
+                })
               }
             >
               <option value="a">a</option>

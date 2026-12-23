@@ -10,6 +10,7 @@ import type { CursorStore } from '../../utils/cursorStore';
 import { normalizeDegrees } from '../../utils/exif';
 import { useCanvasDrag } from '../../hooks/useCanvasDrag';
 import type { CanvasViewportController } from '../../hooks/useCanvasViewport';
+import type { ProjectDispatch } from '../../state/projectModel';
 import type {
   CanvasTool,
   DesignScenario,
@@ -19,7 +20,6 @@ import type {
   Point,
   SelectedSiteItem,
   SiteBase,
-  SitePhoto,
   SunDisplayMode,
   SunMapGrid,
   SunTimeframe,
@@ -62,29 +62,17 @@ export interface SiteCanvasProps {
   gridStepFt: number;
   canvasTool: CanvasTool;
   viewport: CanvasViewportController;
+  dispatch: ProjectDispatch;
   surveyAssetUrl?: string;
   surveyComparisonMode?: SurveyComparisonMode;
   showCalibrationRuler?: boolean;
   selectedPhotoId?: string | null;
   placingPhotoId?: string | null;
   onSelectPhoto?: (photoId: string | null) => void;
-  onUpdatePhoto?: (photoId: string, patch: Partial<SitePhoto>) => void;
   onPlacePhotoAt?: (photoId: string, pt: Point) => void;
   onCancelPlacePhoto?: () => void;
   selectedSiteItem?: SelectedSiteItem | null;
   onSelectSiteItem?: (item: SelectedSiteItem | null) => void;
-  onMoveCalibrationPoint?: (which: 'p1' | 'p2', pt: Point) => void;
-  onMoveLotVertex?: (index: number, pt: Point) => void;
-  onMoveObstacleVertex?: (obstacleId: string, index: number, pt: Point) => void;
-  onInsertObstacleVertex?: (obstacleId: string, afterIndex: number, pt: Point) => void;
-  onDeleteObstacleVertex?: (obstacleId: string, index: number) => void;
-  onMoveExistingFeature?: (featureId: string, pt: Point) => void;
-  onUpdateObstacleLabelOffset?: (obstacleId: string, offset: Point) => void;
-  onUpdateExistingFeatureLabelOffset?: (featureId: string, offset: Point) => void;
-  onAddExistingFeatureAt?: (pt: Point) => void;
-  onMoveSlopeZoneVertex?: (zoneId: string, index: number, pt: Point) => void;
-  onInsertSlopeZoneVertex?: (zoneId: string, afterIndex: number, pt: Point) => void;
-  onDeleteSlopeZoneVertex?: (zoneId: string, index: number) => void;
   selectedBedId: string | null;
   activeVertexIndex: number | null;
   draftPoints: readonly Point[];
@@ -102,23 +90,8 @@ export interface SiteCanvasProps {
   showAreaLabels?: boolean;
   brushRadiusFt?: number;
   brushHours?: number;
-  onPaintSunBrush?: (pt: Point) => void;
   onSelectBed: (bedId: string | null) => void;
   onSelectVertex: (index: number | null) => void;
-  onAddDraftPoint: (pt: Point) => void;
-  onFinishDraft: () => void;
-  onCancelDraft: () => void;
-  onMoveBedVertex: (bedId: string, index: number, pt: Point) => void;
-  onToggleBedVertexSmooth: (bedId: string, index: number) => void;
-  onInsertBedVertex: (bedId: string, afterIndex: number, pt: Point) => void;
-  onDeleteBedVertex: (bedId: string, index: number) => void;
-  onMoveBedCutoutVertex: (
-    bedId: string,
-    cutoutIndex: number,
-    vertexIndex: number,
-    pt: Point,
-  ) => void;
-  onDeleteBedCutout: (bedId: string, cutoutIndex: number) => void;
   speciesMap?: ReadonlyMap<string, PlantSpecies>;
   diagnosticsById?: Readonly<Record<string, PlacementDiagnostics>>;
   plantColorMode?: PlantColorMode;
@@ -127,7 +100,6 @@ export interface SiteCanvasProps {
   armedSpecies?: PlantSpecies | null;
   onSelectPlacement?: (placementId: string | null) => void;
   onPlaceArmedPlant?: (pt: Point) => void;
-  onMovePlacement?: (placementId: string, pt: Point) => void;
   onDisarmSpecies?: () => void;
 }
 
@@ -140,29 +112,17 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = React.memo(({
   gridStepFt,
   canvasTool,
   viewport,
+  dispatch,
   surveyAssetUrl,
   surveyComparisonMode = 'overlay',
   showCalibrationRuler = true,
   selectedPhotoId = null,
   placingPhotoId = null,
   onSelectPhoto,
-  onUpdatePhoto,
   onPlacePhotoAt,
   onCancelPlacePhoto,
   selectedSiteItem = null,
   onSelectSiteItem,
-  onMoveCalibrationPoint,
-  onMoveLotVertex,
-  onMoveObstacleVertex,
-  onInsertObstacleVertex,
-  onDeleteObstacleVertex,
-  onMoveExistingFeature,
-  onUpdateObstacleLabelOffset,
-  onUpdateExistingFeatureLabelOffset,
-  onAddExistingFeatureAt,
-  onMoveSlopeZoneVertex,
-  onInsertSlopeZoneVertex,
-  onDeleteSlopeZoneVertex,
   selectedBedId,
   activeVertexIndex,
   draftPoints,
@@ -180,18 +140,8 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = React.memo(({
   showAreaLabels = false,
   brushRadiusFt = 6,
   brushHours = 6,
-  onPaintSunBrush,
   onSelectBed,
   onSelectVertex,
-  onAddDraftPoint,
-  onFinishDraft,
-  onCancelDraft,
-  onMoveBedVertex,
-  onToggleBedVertexSmooth,
-  onInsertBedVertex,
-  onDeleteBedVertex,
-  onMoveBedCutoutVertex,
-  onDeleteBedCutout,
   speciesMap = EMPTY_SPECIES_MAP,
   diagnosticsById = EMPTY_DIAGNOSTICS,
   plantColorMode = 'stratum',
@@ -200,7 +150,6 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = React.memo(({
   armedSpecies = null,
   onSelectPlacement,
   onPlaceArmedPlant,
-  onMovePlacement,
   onDisarmSpecies,
 }) => {
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -268,19 +217,9 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = React.memo(({
     clampToLot,
     selectedBed,
     selectedSlopeZone,
+    dispatch,
     onDragStateChange,
     onDragStarted: handleDragStarted,
-    onUpdatePhoto,
-    onMovePlacement,
-    onMoveCalibrationPoint,
-    onMoveLotVertex,
-    onMoveObstacleVertex,
-    onMoveSlopeZoneVertex,
-    onMoveExistingFeature,
-    onUpdateObstacleLabelOffset,
-    onUpdateExistingFeatureLabelOffset,
-    onMoveBedVertex,
-    onMoveBedCutoutVertex,
   });
 
   const emitCursor = useCallback(
@@ -308,7 +247,7 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = React.memo(({
           canvasTool === 'draw-slope-zone' ||
           canvasTool === 'add-existing'
         ) {
-          onCancelDraft();
+          dispatch({ type: 'CANCEL_DRAFT' });
         } else if (armedSpecies && onDisarmSpecies) {
           onDisarmSpecies();
         }
@@ -320,7 +259,7 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = React.memo(({
     armedSpecies,
     cancelDrag,
     canvasTool,
-    onCancelDraft,
+    dispatch,
     onCancelPlacePhoto,
     onDisarmSpecies,
     placingPhotoId,
@@ -341,7 +280,7 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = React.memo(({
       return;
     }
 
-    if (activeTab === 'sun-beds' && canvasTool === 'sun-brush' && e.button === 0 && onPaintSunBrush) {
+    if (activeTab === 'sun-beds' && canvasTool === 'sun-brush' && e.button === 0) {
       e.preventDefault();
       e.currentTarget.setPointerCapture?.(e.pointerId);
       const rawWorld = viewport.clientToWorldPoint(e.clientX, e.clientY);
@@ -350,7 +289,16 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = React.memo(({
       setHoveredEntityState(null);
       lastBrushPtRef.current = snapped;
       setBrushCursorWorld(snapped);
-      onPaintSunBrush(snapped);
+      dispatch({
+        type: 'ADD_SUN_OVERRIDE_STROKE',
+        stroke: {
+          id: `stroke-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          x: snapped.x,
+          y: snapped.y,
+          radiusFt: brushRadiusFt,
+          hours: brushHours,
+        },
+      });
       return;
     }
 
@@ -358,9 +306,9 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = React.memo(({
       const rawWorld = viewport.clientToWorldPoint(e.clientX, e.clientY);
       const snapped = snapPoint(rawWorld, snapToGrid, effectiveSnapStepFt);
       if (draftPoints.length >= 3 && distance(snapped, draftPoints[0]!) < 2.2) {
-        onFinishDraft();
+        dispatch({ type: 'FINISH_DRAFT' });
       } else {
-        onAddDraftPoint(snapped);
+        dispatch({ type: 'ADD_DRAFT_POINT', point: snapped });
       }
       return;
     }
@@ -376,7 +324,7 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = React.memo(({
     if (activeTab === 'site-review' && canvasTool === 'add-existing') {
       const rawWorld = viewport.clientToWorldPoint(e.clientX, e.clientY);
       const snapped = snapPoint(rawWorld, snapToGrid, effectiveSnapStepFt);
-      onAddExistingFeatureAt?.(clampToLot(snapped));
+      dispatch({ type: 'ADD_EXISTING_FEATURE_AT', point: clampToLot(snapped) });
       return;
     }
 
@@ -454,13 +402,16 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = React.memo(({
 
   const handleNudgePhotoHeading = useCallback(
     (photoId: string, deltaDeg: number) => {
-      if (!onUpdatePhoto) return;
       const photo = site.sitePhotos.find((p) => p.id === photoId);
       if (!photo) return;
       const nextHeading = Math.round(normalizeDegrees(photo.headingDeg + deltaDeg)) % 360;
-      onUpdatePhoto(photoId, { headingDeg: nextHeading });
+      dispatch({
+        type: 'UPDATE_SITE_PHOTO',
+        photoId,
+        patch: { headingDeg: nextHeading },
+      });
     },
-    [onUpdatePhoto, site.sitePhotos],
+    [dispatch, site.sitePhotos],
   );
 
   const handleSelectSiteItem = useCallback(
@@ -554,11 +505,20 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = React.memo(({
       setBrushCursorWorld((prev) =>
         prev && prev.x === snapped.x && prev.y === snapped.y ? prev : snapped,
       );
-      if (isPaintingBrush && onPaintSunBrush) {
+      if (isPaintingBrush) {
         const minStep = Math.max(1, brushRadiusFt * 0.35);
         if (!lastBrushPtRef.current || distance(lastBrushPtRef.current, snapped) >= minStep) {
           lastBrushPtRef.current = snapped;
-          onPaintSunBrush(snapped);
+          dispatch({
+            type: 'ADD_SUN_OVERRIDE_STROKE',
+            stroke: {
+              id: `stroke-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+              x: snapped.x,
+              y: snapped.y,
+              radiusFt: brushRadiusFt,
+              hours: brushHours,
+            },
+          });
         }
       }
     } else {
@@ -583,7 +543,11 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = React.memo(({
       if (activeDrag.type === 'bed-vertex') {
         onSelectVertex(activeDrag.index);
         if (!activeDrag.moved) {
-          onToggleBedVertexSmooth(activeDrag.bedId, activeDrag.index);
+          dispatch({
+            type: 'TOGGLE_BED_VERTEX_SMOOTH',
+            bedId: activeDrag.bedId,
+            index: activeDrag.index,
+          });
         }
       }
     }
@@ -771,10 +735,41 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = React.memo(({
 
   const handleDeleteBedVertexInLayer = useCallback(
     (bedId: string, index: number) => {
-      onDeleteBedVertex(bedId, index);
+      dispatch({ type: 'DELETE_BED_VERTEX', bedId, index });
       onSelectVertex(null);
     },
-    [onDeleteBedVertex, onSelectVertex],
+    [dispatch, onSelectVertex],
+  );
+
+  const handleInsertObstacleVertex = useCallback(
+    (obstacleId: string, afterIndex: number, point: Point) =>
+      dispatch({ type: 'INSERT_OBSTACLE_VERTEX', obstacleId, afterIndex, point }),
+    [dispatch],
+  );
+  const handleDeleteObstacleVertex = useCallback(
+    (obstacleId: string, index: number) =>
+      dispatch({ type: 'DELETE_OBSTACLE_VERTEX', obstacleId, index }),
+    [dispatch],
+  );
+  const handleInsertBedVertex = useCallback(
+    (bedId: string, afterIndex: number, point: Point) =>
+      dispatch({ type: 'INSERT_BED_VERTEX', bedId, afterIndex, point }),
+    [dispatch],
+  );
+  const handleDeleteBedCutout = useCallback(
+    (bedId: string, cutoutIndex: number) =>
+      dispatch({ type: 'DELETE_BED_CUTOUT', bedId, cutoutIndex }),
+    [dispatch],
+  );
+  const handleInsertSlopeZoneVertex = useCallback(
+    (zoneId: string, afterIndex: number, point: Point) =>
+      dispatch({ type: 'INSERT_SLOPE_ZONE_VERTEX', zoneId, afterIndex, point }),
+    [dispatch],
+  );
+  const handleDeleteSlopeZoneVertex = useCallback(
+    (zoneId: string, index: number) =>
+      dispatch({ type: 'DELETE_SLOPE_ZONE_VERTEX', zoneId, index }),
+    [dispatch],
   );
 
   const handleZoomIn = useCallback(() => viewport.zoomByFactor(1.2), [viewport]);
@@ -869,8 +864,8 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = React.memo(({
             translucentOverlay={isSurveyOverlayVisible}
             onSelectSiteItem={handleSelectSiteItem}
             onStartObstacleVertexDrag={startObstacleVertexDrag}
-            onInsertObstacleVertex={onInsertObstacleVertex}
-            onDeleteObstacleVertex={onDeleteObstacleVertex}
+            onInsertObstacleVertex={handleInsertObstacleVertex}
+            onDeleteObstacleVertex={handleDeleteObstacleVertex}
             onStartExistingFeatureDrag={startExistingFeatureDrag}
             onStartObstacleLabelDrag={startObstacleLabelDrag}
             onStartExistingFeatureLabelDrag={startExistingFeatureLabelDrag}
@@ -919,10 +914,10 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = React.memo(({
           activeVertexIndex={activeVertexIndex}
           draggingHandle={bedDraggingHandle}
           onStartVertexDrag={startVertexDrag}
-          onInsertBedVertex={onInsertBedVertex}
+          onInsertBedVertex={handleInsertBedVertex}
           onDeleteBedVertex={handleDeleteBedVertexInLayer}
           onStartCutoutDrag={startCutoutDrag}
-          onDeleteBedCutout={onDeleteBedCutout}
+          onDeleteBedCutout={handleDeleteBedCutout}
         />
 
         {activeTab === 'site-review' && surveyComparisonMode !== 'original-survey' && (
@@ -931,8 +926,8 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = React.memo(({
             interactive={siteFixturesInteractive}
             draggingVertexIndex={slopeDraggingVertexIndex}
             onStartVertexDrag={startSlopeZoneVertexDrag}
-            onInsertVertex={onInsertSlopeZoneVertex}
-            onDeleteVertex={onDeleteSlopeZoneVertex}
+            onInsertVertex={handleInsertSlopeZoneVertex}
+            onDeleteVertex={handleDeleteSlopeZoneVertex}
           />
         )}
 

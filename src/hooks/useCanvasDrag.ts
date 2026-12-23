@@ -5,11 +5,11 @@ import type {
   FixtureDraggingHandle,
 } from '../components/canvas/handleStyles';
 import type { CanvasViewportController } from './useCanvasViewport';
+import type { ProjectDispatch } from '../state/projectModel';
 import type {
   GardenBed,
   Point,
   SiteBase,
-  SitePhoto,
   SlopeZone,
 } from '../types/domain';
 import { normalizeDegrees } from '../utils/exif';
@@ -51,24 +51,9 @@ export interface UseCanvasDragOptions {
   clampToLot: (pt: Point) => Point;
   selectedBed: GardenBed | null;
   selectedSlopeZone: SlopeZone | null;
+  dispatch: ProjectDispatch;
   onDragStateChange?: (dragging: boolean) => void;
   onDragStarted?: () => void;
-  onUpdatePhoto?: (photoId: string, patch: Partial<SitePhoto>) => void;
-  onMovePlacement?: (placementId: string, pt: Point) => void;
-  onMoveCalibrationPoint?: (which: 'p1' | 'p2', pt: Point) => void;
-  onMoveLotVertex?: (index: number, pt: Point) => void;
-  onMoveObstacleVertex?: (obstacleId: string, index: number, pt: Point) => void;
-  onMoveSlopeZoneVertex?: (zoneId: string, index: number, pt: Point) => void;
-  onMoveExistingFeature?: (featureId: string, pt: Point) => void;
-  onUpdateObstacleLabelOffset?: (obstacleId: string, offset: Point) => void;
-  onUpdateExistingFeatureLabelOffset?: (featureId: string, offset: Point) => void;
-  onMoveBedVertex: (bedId: string, index: number, pt: Point) => void;
-  onMoveBedCutoutVertex: (
-    bedId: string,
-    cutoutIndex: number,
-    vertexIndex: number,
-    pt: Point,
-  ) => void;
 }
 
 export function useCanvasDrag(options: UseCanvasDragOptions) {
@@ -139,17 +124,21 @@ export function useCanvasDrag(options: UseCanvasDragOptions) {
     const rawWorld = cur.viewport.clientToWorldPoint(clientX, clientY);
     const snapped = snapPoint(rawWorld, cur.snapToGrid, cur.effectiveSnapStepFt);
 
-    if (activeDrag.type === 'photo-pin' && cur.onUpdatePhoto) {
+    if (activeDrag.type === 'photo-pin') {
       const pt = cur.clampToLot(snapped);
       const key = `${pt.x},${pt.y}`;
       if (lastDragDispatchKeyRef.current === key) return;
       lastDragDispatchKeyRef.current = key;
-      cur.onUpdatePhoto(activeDrag.photoId, {
-        position: pt,
-        manualPosition: true,
-        exifClamped: false,
+      cur.dispatch({
+        type: 'UPDATE_SITE_PHOTO',
+        photoId: activeDrag.photoId,
+        patch: {
+          position: pt,
+          manualPosition: true,
+          exifClamped: false,
+        },
       });
-    } else if (activeDrag.type === 'photo-rotate' && cur.onUpdatePhoto) {
+    } else if (activeDrag.type === 'photo-rotate') {
       const photo = cur.site.sitePhotos.find((p) => p.id === activeDrag.photoId);
       if (photo) {
         const dx = rawWorld.x - photo.position.x;
@@ -159,45 +148,75 @@ export function useCanvasDrag(options: UseCanvasDragOptions) {
           const key = `${deg}`;
           if (lastDragDispatchKeyRef.current === key) return;
           lastDragDispatchKeyRef.current = key;
-          cur.onUpdatePhoto(activeDrag.photoId, { headingDeg: deg });
+          cur.dispatch({
+            type: 'UPDATE_SITE_PHOTO',
+            photoId: activeDrag.photoId,
+            patch: { headingDeg: deg },
+          });
         }
       }
-    } else if (activeDrag.type === 'plant-placement' && cur.onMovePlacement) {
+    } else if (activeDrag.type === 'plant-placement') {
       const plantPt = snapPoint(rawWorld, cur.snapToGrid, cur.fineSnapStepFt);
       const key = `${plantPt.x},${plantPt.y}`;
       if (lastDragDispatchKeyRef.current === key) return;
       lastDragDispatchKeyRef.current = key;
-      cur.onMovePlacement(activeDrag.placementId, plantPt);
+      cur.dispatch({
+        type: 'MOVE_PLANT_PLACEMENT',
+        placementId: activeDrag.placementId,
+        point: plantPt,
+      });
     } else if (activeDrag.type === 'calibration-point') {
       const calPt = snapPoint(rawWorld, cur.snapToGrid, cur.fineSnapStepFt);
       const key = `${calPt.x},${calPt.y}`;
       if (lastDragDispatchKeyRef.current === key) return;
       lastDragDispatchKeyRef.current = key;
-      cur.onMoveCalibrationPoint?.(activeDrag.which, calPt);
+      cur.dispatch({
+        type: 'MOVE_CALIBRATION_POINT',
+        which: activeDrag.which,
+        point: calPt,
+      });
     } else if (activeDrag.type === 'lot-vertex') {
       const key = `${snapped.x},${snapped.y}`;
       if (lastDragDispatchKeyRef.current === key) return;
       lastDragDispatchKeyRef.current = key;
-      cur.onMoveLotVertex?.(activeDrag.index, snapped);
+      cur.dispatch({
+        type: 'MOVE_LOT_VERTEX',
+        index: activeDrag.index,
+        point: snapped,
+      });
     } else if (activeDrag.type === 'obs-vertex') {
       const vertexPt = snapPoint(rawWorld, cur.snapToGrid, cur.fineSnapStepFt);
       const key = `${vertexPt.x},${vertexPt.y}`;
       if (lastDragDispatchKeyRef.current === key) return;
       lastDragDispatchKeyRef.current = key;
-      cur.onMoveObstacleVertex?.(activeDrag.obstacleId, activeDrag.index, vertexPt);
+      cur.dispatch({
+        type: 'MOVE_OBSTACLE_VERTEX',
+        obstacleId: activeDrag.obstacleId,
+        index: activeDrag.index,
+        point: vertexPt,
+      });
     } else if (activeDrag.type === 'slope-vertex') {
       const vertexPt = snapPoint(rawWorld, cur.snapToGrid, cur.fineSnapStepFt);
       const key = `${vertexPt.x},${vertexPt.y}`;
       if (lastDragDispatchKeyRef.current === key) return;
       lastDragDispatchKeyRef.current = key;
-      cur.onMoveSlopeZoneVertex?.(activeDrag.zoneId, activeDrag.index, vertexPt);
+      cur.dispatch({
+        type: 'MOVE_SLOPE_ZONE_VERTEX',
+        zoneId: activeDrag.zoneId,
+        index: activeDrag.index,
+        point: vertexPt,
+      });
     } else if (activeDrag.type === 'existing-feature') {
       const featPt = cur.clampToLot(snapPoint(rawWorld, cur.snapToGrid, cur.fineSnapStepFt));
       const key = `${featPt.x},${featPt.y}`;
       if (lastDragDispatchKeyRef.current === key) return;
       lastDragDispatchKeyRef.current = key;
-      cur.onMoveExistingFeature?.(activeDrag.featureId, featPt);
-    } else if (activeDrag.type === 'obs-label' && cur.onUpdateObstacleLabelOffset) {
+      cur.dispatch({
+        type: 'UPDATE_EXISTING_FEATURE',
+        featureId: activeDrag.featureId,
+        patch: { center: featPt },
+      });
+    } else if (activeDrag.type === 'obs-label') {
       const obs = cur.site.obstacles.find((o) => o.id === activeDrag.obstacleId);
       if (obs) {
         const anchor = polygonLabelAnchor(obs.points);
@@ -213,9 +232,13 @@ export function useCanvasDrag(options: UseCanvasDragOptions) {
         const key = `${nextOffset.x},${nextOffset.y}`;
         if (lastDragDispatchKeyRef.current === key) return;
         lastDragDispatchKeyRef.current = key;
-        cur.onUpdateObstacleLabelOffset(activeDrag.obstacleId, nextOffset);
+        cur.dispatch({
+          type: 'UPDATE_OBSTACLE',
+          obstacleId: activeDrag.obstacleId,
+          patch: { labelOffset: nextOffset },
+        });
       }
-    } else if (activeDrag.type === 'feature-label' && cur.onUpdateExistingFeatureLabelOffset) {
+    } else if (activeDrag.type === 'feature-label') {
       const feat = cur.site.existingFeatures.find((f) => f.id === activeDrag.featureId);
       if (feat) {
         const anchor = {
@@ -234,7 +257,11 @@ export function useCanvasDrag(options: UseCanvasDragOptions) {
         const key = `${nextOffset.x},${nextOffset.y}`;
         if (lastDragDispatchKeyRef.current === key) return;
         lastDragDispatchKeyRef.current = key;
-        cur.onUpdateExistingFeatureLabelOffset(activeDrag.featureId, nextOffset);
+        cur.dispatch({
+          type: 'UPDATE_EXISTING_FEATURE',
+          featureId: activeDrag.featureId,
+          patch: { labelOffset: nextOffset },
+        });
       }
     } else if (activeDrag.type === 'bed-vertex') {
       if (
@@ -247,18 +274,24 @@ export function useCanvasDrag(options: UseCanvasDragOptions) {
       const key = `${vertexPt.x},${vertexPt.y}`;
       if (lastDragDispatchKeyRef.current === key) return;
       lastDragDispatchKeyRef.current = key;
-      cur.onMoveBedVertex(activeDrag.bedId, activeDrag.index, vertexPt);
+      cur.dispatch({
+        type: 'MOVE_BED_VERTEX',
+        bedId: activeDrag.bedId,
+        index: activeDrag.index,
+        point: vertexPt,
+      });
     } else if (activeDrag.type === 'cutout-vertex') {
       const vertexPt = snapPoint(rawWorld, cur.snapToGrid, cur.fineSnapStepFt);
       const key = `${vertexPt.x},${vertexPt.y}`;
       if (lastDragDispatchKeyRef.current === key) return;
       lastDragDispatchKeyRef.current = key;
-      cur.onMoveBedCutoutVertex(
-        activeDrag.bedId,
-        activeDrag.cutoutIndex,
-        activeDrag.vertexIndex,
-        vertexPt,
-      );
+      cur.dispatch({
+        type: 'MOVE_BED_CUTOUT_VERTEX',
+        bedId: activeDrag.bedId,
+        cutoutIndex: activeDrag.cutoutIndex,
+        vertexIndex: activeDrag.vertexIndex,
+        point: vertexPt,
+      });
     }
   }, []);
 

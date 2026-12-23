@@ -53,9 +53,12 @@ import {
   type VisionSettings,
 } from './services/appPrefs';
 import type { VisionExtractionOutput } from './services/visionExtraction';
+import {
+  countSpeciesPlacements,
+  selectExportableProjectData,
+} from './state/projectModel';
 import { useProjectState } from './state/useProjectState';
 import type {
-  DesignScenario,
   PlacementDiagnostics,
   PlantColorMode,
   PlantSpecies,
@@ -69,112 +72,38 @@ import { createCursorStore } from './utils/cursorStore';
 
 const EMPTY_DIAGNOSTICS: Record<string, PlacementDiagnostics> = {};
 
-function countSpeciesPlacements(
-  scenarios: readonly DesignScenario[],
-  speciesId: string,
-): number {
-  return scenarios.reduce(
-    (count, sc) =>
-      count + sc.plantPlacements.filter((p) => p.speciesId === speciesId).length,
-    0,
-  );
-}
-
 export function App(): React.ReactElement {
   const [isDraggingCanvas, setIsDraggingCanvas] = useState(false);
   const [cursorStore] = useState(() => createCursorStore());
 
   const {
-    site,
-    scenarios,
+    state,
+    dispatch,
+    hydrateProject,
+    isHydrated,
+    hasPersistedProject,
     activeScenario,
     selectedBed,
-    selectedBedId,
     allSpecies,
-    customSpecies,
     selectedPlacement,
-    selectedPlacementId,
-    clearanceSettings,
-    selectedSiteItem,
+  } = useProjectState({ persistPaused: isDraggingCanvas });
+
+  const {
+    site,
+    scenarios,
+    customSpecies,
     units,
     activeTab,
     siteReviewComplete,
     snapToGrid,
     gridStepFt,
     canvasTool,
+    clearanceSettings,
+    selectedBedId,
+    selectedPlacementId,
+    selectedSiteItem,
     draftPoints,
-    selectScenario,
-    createBlankSite,
-    clearSiteBase,
-    createScenario,
-    duplicateScenario,
-    renameScenario,
-    deleteScenario,
-    setPropertySurvey,
-    updatePropertySurvey,
-    addSitePhotos,
-    updateSitePhoto,
-    deleteSitePhoto,
-    deleteSitePhotos,
-    updateSiteMeta,
-    setNorthAngle,
-    moveCalibrationPoint,
-    setKnownDistance,
-    applyScaleCalibration,
-    moveLotVertex,
-    selectSiteItem,
-    updateObstacle,
-    deleteObstacle,
-    moveObstacleVertex,
-    insertObstacleVertex,
-    deleteObstacleVertex,
-    addExistingFeatureAt,
-    updateExistingFeature,
-    deleteExistingFeature,
-    updateSlopeZone,
-    deleteSlopeZone,
-    moveSlopeZoneVertex,
-    insertSlopeZoneVertex,
-    deleteSlopeZoneVertex,
-    toggleUnits,
-    setActiveTab,
-    toggleSnapToGrid,
-    setCanvasTool,
-    togglePanTool,
-    setSiteReviewComplete,
-    setFeatureStatus,
-    addSunOverrideStroke,
-    clearSunOverrides,
-    setObstacleHeight,
-    setFeatureHeight,
-    selectBed,
-    addDraftPoint,
-    cancelDraft,
-    finishDraft,
-    updateBed,
-    deleteBed,
-    moveBedVertex,
-    toggleBedVertexSmooth,
-    insertBedVertex,
-    deleteBedVertex,
-    moveBedCutoutVertex,
-    deleteBedCutout,
-    applyVisionExtraction,
-    applySitePhotoAnalysis,
-    addCustomSpecies,
-    updateCustomSpecies,
-    deleteCustomSpecies,
-    selectPlacement,
-    addPlantPlacement,
-    movePlantPlacement,
-    updatePlantPlacement,
-    duplicatePlantPlacement,
-    deletePlantPlacement,
-    setClearanceSettings,
-    hydrateProject,
-    isHydrated,
-    hasPersistedProject,
-  } = useProjectState({ persistPaused: isDraggingCanvas });
+  } = state;
 
   const [surveyComparisonMode, setSurveyComparisonMode] =
     useState<SurveyComparisonMode>('overlay');
@@ -320,13 +249,13 @@ export function App(): React.ReactElement {
 
   const handleSelectBed = useCallback(
     (bedId: string | null) => {
-      selectBed(bedId);
+      dispatch({ type: 'SELECT_BED', bedId });
       setActiveVertexIndex(null);
       if (bedId !== null) {
         setActiveDockPopover('none');
       }
     },
-    [selectBed],
+    [dispatch],
   );
 
   const handleSelectTab = (tab: WorkflowTab) => {
@@ -339,7 +268,7 @@ export function App(): React.ReactElement {
     if (tab === 'sun-beds') {
       handleChangeViewPrefs({ showSunMap: true, showSlopeZones: true });
     }
-    setActiveTab(tab);
+    dispatch({ type: 'SET_ACTIVE_TAB', tab });
   };
 
   const handleSaveVisionSettings = (nextSettings: VisionSettings) => {
@@ -348,14 +277,14 @@ export function App(): React.ReactElement {
   };
 
   const handleApplyVisionExtraction = (extraction: Partial<VisionExtractionOutput>) => {
-    applyVisionExtraction(extraction);
+    dispatch({ type: 'APPLY_VISION_EXTRACTION', extraction });
     setSurveyComparisonMode('extracted-base');
     pendingFitRef.current = true;
     viewport.fitToView();
   };
 
   const handleToggleCatalog = () => {
-    setCanvasTool('select');
+    dispatch({ type: 'SET_CANVAS_TOOL', tool: 'select' });
     setActiveDockPopover('none');
     setShowBuffersPopover(false);
     setShowScheduleDrawer(false);
@@ -363,11 +292,11 @@ export function App(): React.ReactElement {
   };
 
   const handleToggleBuffersPopover = () => {
-    setCanvasTool('select');
+    dispatch({ type: 'SET_CANVAS_TOOL', tool: 'select' });
     setActiveDockPopover('none');
     setShowCatalog(false);
     setShowScheduleDrawer(false);
-    selectPlacement(null);
+    dispatch({ type: 'SELECT_PLACEMENT', placementId: null });
     setShowBuffersPopover((prev) => !prev);
   };
 
@@ -377,10 +306,10 @@ export function App(): React.ReactElement {
       if (next) {
         setShowCatalog(false);
         setArmedSpeciesId(null);
-        selectPlacement(null);
+        dispatch({ type: 'SELECT_PLACEMENT', placementId: null });
         setShowBuffersPopover(false);
         setActiveDockPopover('none');
-        setCanvasTool('select');
+        dispatch({ type: 'SET_CANVAS_TOOL', tool: 'select' });
       }
       return next;
     });
@@ -401,20 +330,7 @@ export function App(): React.ReactElement {
     setArchiveError(null);
     setIsArchiveBusy(true);
     try {
-      const blob = await projectStorage.exportArchive({
-        site,
-        scenarios,
-        activeScenarioId: activeScenario.id,
-        customSpecies,
-        settings: {
-          units,
-          activeTab,
-          siteReviewComplete,
-          snapToGrid,
-          gridStepFt,
-          clearanceSettings,
-        },
-      });
+      const blob = await projectStorage.exportArchive(selectExportableProjectData(state));
       triggerBlobDownload(blob, buildArchiveFileName(site.propertyName));
     } catch (err) {
       setArchiveError(
@@ -458,7 +374,7 @@ export function App(): React.ReactElement {
   };
 
   const handleCreateBlankSite = () => {
-    createBlankSite();
+    dispatch({ type: 'CREATE_BLANK_SITE' });
     assetRegistry.refreshAssets();
     pendingFitRef.current = true;
     viewport.fitToView();
@@ -477,7 +393,7 @@ export function App(): React.ReactElement {
   };
 
   const handleClearSiteBase = () => {
-    clearSiteBase();
+    dispatch({ type: 'CLEAR_SITE_BASE' });
     assetRegistry.refreshAssets();
     pendingFitRef.current = true;
     viewport.fitToView();
@@ -544,14 +460,17 @@ export function App(): React.ReactElement {
     (pt: Point) => {
       if (!armedSpecies) return;
       const containingBed = findContainingBed(pt, activeScenario.gardenBeds);
-      addPlantPlacement({
-        bedId: containingBed?.id ?? '',
-        speciesId: armedSpecies.id,
-        x: pt.x,
-        y: pt.y,
+      dispatch({
+        type: 'ADD_PLANT_PLACEMENT',
+        placement: {
+          bedId: containingBed?.id ?? '',
+          speciesId: armedSpecies.id,
+          x: pt.x,
+          y: pt.y,
+        },
       });
     },
-    [activeScenario.gardenBeds, addPlantPlacement, armedSpecies],
+    [activeScenario.gardenBeds, armedSpecies, dispatch],
   );
 
   const handleChangeViewPrefs = (patch: Partial<CanvasViewPrefs>) => {
@@ -572,35 +491,38 @@ export function App(): React.ReactElement {
   };
 
   const handleToggleSunPopover = () => {
-    setCanvasTool('select');
+    dispatch({ type: 'SET_CANVAS_TOOL', tool: 'select' });
     handleSelectBed(null);
     setActiveDockPopover((prev) => (prev === 'sun' ? 'none' : 'sun'));
   };
 
   const handleToggleTreesPopover = () => {
-    setCanvasTool('select');
+    dispatch({ type: 'SET_CANVAS_TOOL', tool: 'select' });
     handleSelectBed(null);
     setActiveDockPopover((prev) => (prev === 'trees' ? 'none' : 'trees'));
   };
 
   const handleToggleLayersPopover = () => {
-    setCanvasTool('select');
+    dispatch({ type: 'SET_CANVAS_TOOL', tool: 'select' });
     handleSelectBed(null);
     setShowCatalog(false);
     setShowBuffersPopover(false);
     setShowScheduleDrawer(false);
-    selectPlacement(null);
+    dispatch({ type: 'SELECT_PLACEMENT', placementId: null });
     if (activeTab === 'site-review') {
       setSelectedPhotoId(null);
       setPlacingPhotoId(null);
-      selectSiteItem(null);
+      dispatch({ type: 'SELECT_SITE_ITEM', item: null });
     }
     setActiveDockPopover((prev) => (prev === 'layers' ? 'none' : 'layers'));
   };
 
   const handleToggleSunBrush = () => {
     setActiveDockPopover('none');
-    setCanvasTool(canvasTool === 'sun-brush' ? 'select' : 'sun-brush');
+    dispatch({
+      type: 'SET_CANVAS_TOOL',
+      tool: canvasTool === 'sun-brush' ? 'select' : 'sun-brush',
+    });
   };
 
   const handleSetCanvasTool = (tool: typeof canvasTool) => {
@@ -614,31 +536,18 @@ export function App(): React.ReactElement {
     ) {
       setActiveDockPopover('none');
     }
-    setCanvasTool(tool);
+    dispatch({ type: 'SET_CANVAS_TOOL', tool });
   };
-
-  const handlePaintSunBrush = useCallback(
-    (pt: Point) => {
-      addSunOverrideStroke({
-        id: `stroke-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        x: pt.x,
-        y: pt.y,
-        radiusFt: brushRadiusFt,
-        hours: brushHours,
-      });
-    },
-    [addSunOverrideStroke, brushHours, brushRadiusFt],
-  );
 
   const handleSelectPhoto = useCallback(
     (photoId: string | null) => {
       if (photoId) {
-        selectSiteItem(null);
+        dispatch({ type: 'SELECT_SITE_ITEM', item: null });
         setActiveDockPopover('none');
       }
       setSelectedPhotoId(photoId);
     },
-    [selectSiteItem],
+    [dispatch],
   );
 
   const handleSelectSiteItem = useCallback(
@@ -647,50 +556,39 @@ export function App(): React.ReactElement {
         setSelectedPhotoId(null);
         setActiveDockPopover('none');
       }
-      selectSiteItem(item);
+      dispatch({ type: 'SELECT_SITE_ITEM', item });
     },
-    [selectSiteItem],
+    [dispatch],
   );
 
   const handlePlacePhotoAt = useCallback(
     (photoId: string, pt: Point) => {
-      updateSitePhoto(photoId, {
-        position: pt,
-        manualPosition: true,
-        exifClamped: false,
+      dispatch({
+        type: 'UPDATE_SITE_PHOTO',
+        photoId,
+        patch: {
+          position: pt,
+          manualPosition: true,
+          exifClamped: false,
+        },
       });
       setPlacingPhotoId(null);
     },
-    [updateSitePhoto],
+    [dispatch],
   );
 
   const handleCancelPlacePhoto = useCallback(() => setPlacingPhotoId(null), []);
 
-  const handleMoveExistingFeature = useCallback(
-    (id: string, pt: Point) => updateExistingFeature(id, { center: pt }),
-    [updateExistingFeature],
-  );
-
-  const handleUpdateObstacleLabelOffset = useCallback(
-    (id: string, labelOffset: Point) => updateObstacle(id, { labelOffset }),
-    [updateObstacle],
-  );
-
-  const handleUpdateExistingFeatureLabelOffset = useCallback(
-    (id: string, labelOffset: Point) => updateExistingFeature(id, { labelOffset }),
-    [updateExistingFeature],
-  );
-
   const handleSelectPlacement = useCallback(
     (id: string | null) => {
-      selectPlacement(id);
+      dispatch({ type: 'SELECT_PLACEMENT', placementId: id });
       if (id !== null) {
         setActiveDockPopover('none');
         setShowBuffersPopover(false);
         setShowScheduleDrawer(false);
       }
     },
-    [selectPlacement],
+    [dispatch],
   );
 
   const handleDisarmSpecies = useCallback(() => setArmedSpeciesId(null), []);
@@ -746,7 +644,7 @@ export function App(): React.ReactElement {
         siteReviewComplete={siteReviewComplete}
         units={units}
         onSelectTab={handleSelectTab}
-        onToggleUnits={toggleUnits}
+        onToggleUnits={() => dispatch({ type: 'TOGGLE_UNITS' })}
         onOpenHelp={() => setIsWelcomeOpen(true)}
       />
 
@@ -756,22 +654,24 @@ export function App(): React.ReactElement {
             site={site}
             scenarios={scenarios}
             activeScenarioId={activeScenario.id}
-            onSelectScenario={(id) => {
+            onSelectScenario={(scenarioId) => {
               setActiveVertexIndex(null);
-              selectScenario(id);
+              dispatch({ type: 'SELECT_SCENARIO', scenarioId });
             }}
             onCreateScenario={(name) => {
               setActiveVertexIndex(null);
-              createScenario(name);
+              dispatch({ type: 'CREATE_SCENARIO', name });
             }}
-            onDuplicateScenario={(id) => {
+            onDuplicateScenario={(sourceScenarioId) => {
               setActiveVertexIndex(null);
-              duplicateScenario(id);
+              dispatch({ type: 'DUPLICATE_SCENARIO', sourceScenarioId });
             }}
-            onRenameScenario={renameScenario}
-            onDeleteScenario={(id) => {
+            onRenameScenario={(scenarioId, name) =>
+              dispatch({ type: 'RENAME_SCENARIO', scenarioId, name })
+            }
+            onDeleteScenario={(scenarioId) => {
               setActiveVertexIndex(null);
-              deleteScenario(id);
+              dispatch({ type: 'DELETE_SCENARIO', scenarioId });
             }}
             onCreateBlankSite={handleCreateBlankSite}
             onExportArchive={handleExportArchive}
@@ -789,29 +689,17 @@ export function App(): React.ReactElement {
             gridStepFt={gridStepFt}
             canvasTool={canvasTool}
             viewport={viewport}
+            dispatch={dispatch}
             surveyAssetUrl={surveyAssetUrl}
             surveyComparisonMode={surveyComparisonMode}
             showCalibrationRuler={showCalibrationRuler}
             selectedPhotoId={selectedPhotoId}
             placingPhotoId={placingPhotoId}
             onSelectPhoto={handleSelectPhoto}
-            onUpdatePhoto={updateSitePhoto}
             onPlacePhotoAt={handlePlacePhotoAt}
             onCancelPlacePhoto={handleCancelPlacePhoto}
             selectedSiteItem={selectedSiteItem}
             onSelectSiteItem={handleSelectSiteItem}
-            onMoveCalibrationPoint={moveCalibrationPoint}
-            onMoveLotVertex={moveLotVertex}
-            onMoveObstacleVertex={moveObstacleVertex}
-            onInsertObstacleVertex={insertObstacleVertex}
-            onDeleteObstacleVertex={deleteObstacleVertex}
-            onMoveExistingFeature={handleMoveExistingFeature}
-            onUpdateObstacleLabelOffset={handleUpdateObstacleLabelOffset}
-            onUpdateExistingFeatureLabelOffset={handleUpdateExistingFeatureLabelOffset}
-            onAddExistingFeatureAt={addExistingFeatureAt}
-            onMoveSlopeZoneVertex={moveSlopeZoneVertex}
-            onInsertSlopeZoneVertex={insertSlopeZoneVertex}
-            onDeleteSlopeZoneVertex={deleteSlopeZoneVertex}
             selectedBedId={selectedBedId}
             activeVertexIndex={activeVertexIndex}
             draftPoints={draftPoints}
@@ -828,18 +716,8 @@ export function App(): React.ReactElement {
             showAreaLabels={canvasViewPrefs.showAreaLabels}
             brushRadiusFt={brushRadiusFt}
             brushHours={brushHours}
-            onPaintSunBrush={handlePaintSunBrush}
             onSelectBed={handleSelectBed}
             onSelectVertex={setActiveVertexIndex}
-            onAddDraftPoint={addDraftPoint}
-            onFinishDraft={finishDraft}
-            onCancelDraft={cancelDraft}
-            onMoveBedVertex={moveBedVertex}
-            onToggleBedVertexSmooth={toggleBedVertexSmooth}
-            onInsertBedVertex={insertBedVertex}
-            onDeleteBedVertex={deleteBedVertex}
-            onMoveBedCutoutVertex={moveBedCutoutVertex}
-            onDeleteBedCutout={deleteBedCutout}
             speciesMap={speciesMap}
             diagnosticsById={diagnosticsById}
             plantColorMode={plantColorMode}
@@ -848,7 +726,6 @@ export function App(): React.ReactElement {
             armedSpecies={armedSpecies}
             onSelectPlacement={handleSelectPlacement}
             onPlaceArmedPlant={handlePlaceArmedPlant}
-            onMovePlacement={movePlantPlacement}
             onDisarmSpecies={handleDisarmSpecies}
           />
 
@@ -911,6 +788,7 @@ export function App(): React.ReactElement {
           {activeTab === 'site-review' && (
             <SiteReviewDrawer
               site={site}
+              dispatch={dispatch}
               units={units}
               showCalibrationRuler={showCalibrationRuler}
               hasChipBar={hasSiteReviewChipBar}
@@ -918,34 +796,17 @@ export function App(): React.ReactElement {
               visionSettings={visionSettings}
               surveyComparisonMode={surveyComparisonMode}
               onSelectPhoto={handleSelectPhoto}
-              onSetSurvey={setPropertySurvey}
-              onUpdateSurvey={updatePropertySurvey}
-              onAddPhotos={addSitePhotos}
-              onDeletePhotos={(photoIds) => {
-                deleteSitePhotos(photoIds);
-                if (selectedPhotoId && photoIds.includes(selectedPhotoId)) {
-                  setSelectedPhotoId(null);
-                }
-                if (placingPhotoId && photoIds.includes(placingPhotoId)) {
-                  setPlacingPhotoId(null);
-                }
-              }}
               onClearSiteBase={handleClearSiteBase}
               onRegisterAssetBlob={assetRegistry.registerAssetBlob}
               onToggleCalibrationRuler={setShowCalibrationRuler}
-              onChangeKnownDistance={setKnownDistance}
-              onApplyScaleCalibration={() => applyScaleCalibration()}
-              onSetNorthAngle={setNorthAngle}
-              onUpdateSiteMeta={updateSiteMeta}
               onOpenVisionSettings={() => setIsVisionSettingsOpen(true)}
               onApplyExtraction={handleApplyVisionExtraction}
-              onApplyPhotoAnalysis={applySitePhotoAnalysis}
               onChangeComparisonMode={setSurveyComparisonMode}
               onDone={() => {
-                setSiteReviewComplete(true);
-                selectSiteItem(null);
+                dispatch({ type: 'SET_SITE_REVIEW_COMPLETE', complete: true });
+                dispatch({ type: 'SELECT_SITE_ITEM', item: null });
                 setSelectedPhotoId(null);
-                setActiveTab('sun-beds');
+                dispatch({ type: 'SET_ACTIVE_TAB', tab: 'sun-beds' });
               }}
             />
           )}
@@ -963,9 +824,11 @@ export function App(): React.ReactElement {
                   prev === selectedPhoto.id ? null : selectedPhoto.id,
                 )
               }
-              onUpdatePhoto={updateSitePhoto}
+              onUpdatePhoto={(photoId, patch) =>
+                dispatch({ type: 'UPDATE_SITE_PHOTO', photoId, patch })
+              }
               onDeletePhoto={(photoId) => {
-                deleteSitePhoto(photoId);
+                dispatch({ type: 'DELETE_SITE_PHOTO', photoId });
                 setSelectedPhotoId(null);
                 if (placingPhotoId === photoId) {
                   setPlacingPhotoId(null);
@@ -986,13 +849,25 @@ export function App(): React.ReactElement {
               slopeZones={site.slopeZones}
               units={units}
               hasChipBar={hasSiteReviewChipBar}
-              onUpdateObstacle={updateObstacle}
-              onDeleteObstacle={deleteObstacle}
-              onUpdateExisting={updateExistingFeature}
-              onDeleteExisting={deleteExistingFeature}
-              onUpdateSlopeZone={updateSlopeZone}
-              onDeleteSlopeZone={deleteSlopeZone}
-              onClose={() => selectSiteItem(null)}
+              onUpdateObstacle={(obstacleId, patch) =>
+                dispatch({ type: 'UPDATE_OBSTACLE', obstacleId, patch })
+              }
+              onDeleteObstacle={(obstacleId) =>
+                dispatch({ type: 'DELETE_OBSTACLE', obstacleId })
+              }
+              onUpdateExisting={(featureId, patch) =>
+                dispatch({ type: 'UPDATE_EXISTING_FEATURE', featureId, patch })
+              }
+              onDeleteExisting={(featureId) =>
+                dispatch({ type: 'DELETE_EXISTING_FEATURE', featureId })
+              }
+              onUpdateSlopeZone={(zoneId, patch) =>
+                dispatch({ type: 'UPDATE_SLOPE_ZONE', zoneId, patch })
+              }
+              onDeleteSlopeZone={(zoneId) =>
+                dispatch({ type: 'DELETE_SLOPE_ZONE', zoneId })
+              }
+              onClose={() => dispatch({ type: 'SELECT_SITE_ITEM', item: null })}
             />
           )}
 
@@ -1026,9 +901,15 @@ export function App(): React.ReactElement {
               obstacles={site.obstacles}
               obstacleHeightOverrides={activeScenario.obstacleHeightOverrides}
               units={units}
-              onSetFeatureStatus={setFeatureStatus}
-              onSetFeatureHeight={setFeatureHeight}
-              onSetObstacleHeight={setObstacleHeight}
+              onSetFeatureStatus={(featureId, status) =>
+                dispatch({ type: 'SET_FEATURE_STATUS', featureId, status })
+              }
+              onSetFeatureHeight={(featureId, heightFt) =>
+                dispatch({ type: 'SET_FEATURE_HEIGHT', featureId, heightFt })
+              }
+              onSetObstacleHeight={(obstacleId, heightFt) =>
+                dispatch({ type: 'SET_OBSTACLE_HEIGHT', obstacleId, heightFt })
+              }
               onClose={() => setActiveDockPopover('none')}
             />
           )}
@@ -1042,15 +923,21 @@ export function App(): React.ReactElement {
               onToggleCutout={() =>
                 handleSetCanvasTool(canvasTool === 'draw-cutout' ? 'select' : 'draw-cutout')
               }
-              onDeleteCutout={deleteBedCutout}
-              onToggleVertexSmooth={toggleBedVertexSmooth}
+              onDeleteCutout={(bedId, cutoutIndex) =>
+                dispatch({ type: 'DELETE_BED_CUTOUT', bedId, cutoutIndex })
+              }
+              onToggleVertexSmooth={(bedId, index) =>
+                dispatch({ type: 'TOGGLE_BED_VERTEX_SMOOTH', bedId, index })
+              }
               onDeleteVertex={(bedId, index) => {
-                deleteBedVertex(bedId, index);
+                dispatch({ type: 'DELETE_BED_VERTEX', bedId, index });
                 setActiveVertexIndex(null);
               }}
-              onUpdateBed={updateBed}
+              onUpdateBed={(bedId, patch) =>
+                dispatch({ type: 'UPDATE_BED', bedId, patch })
+              }
               onDeleteBed={(bedId) => {
-                deleteBed(bedId);
+                dispatch({ type: 'DELETE_BED', bedId });
                 setActiveVertexIndex(null);
               }}
               onClose={() => handleSelectBed(null)}
@@ -1066,7 +953,7 @@ export function App(): React.ReactElement {
               onArmSpecies={(id) => {
                 setArmedSpeciesId(id);
                 if (id !== null) {
-                  setCanvasTool('select');
+                  dispatch({ type: 'SET_CANVAS_TOOL', tool: 'select' });
                 }
               }}
               onOpenCustomModal={() => {
@@ -1093,12 +980,16 @@ export function App(): React.ReactElement {
                 bed={bed}
                 diagnostics={diagnosticsById[selectedPlacement.id]}
                 units={units}
-                onUpdatePlacement={updatePlantPlacement}
-                onDuplicate={(id) => {
-                  duplicatePlantPlacement(id);
-                }}
-                onDelete={deletePlantPlacement}
-                onClose={() => selectPlacement(null)}
+                onUpdatePlacement={(placementId, patch) =>
+                  dispatch({ type: 'UPDATE_PLANT_PLACEMENT', placementId, patch })
+                }
+                onDuplicate={(sourcePlacementId) =>
+                  dispatch({ type: 'DUPLICATE_PLANT_PLACEMENT', sourcePlacementId })
+                }
+                onDelete={(placementId) =>
+                  dispatch({ type: 'DELETE_PLANT_PLACEMENT', placementId })
+                }
+                onClose={() => dispatch({ type: 'SELECT_PLACEMENT', placementId: null })}
               />
             );
           })()}
@@ -1107,7 +998,7 @@ export function App(): React.ReactElement {
             <BuffersPopup
               settings={clearanceSettings}
               units={units}
-              onChange={setClearanceSettings}
+              onChange={(settings) => dispatch({ type: 'SET_CLEARANCE_SETTINGS', settings })}
               onClose={() => setShowBuffersPopover(false)}
             />
           )}
@@ -1146,12 +1037,12 @@ export function App(): React.ReactElement {
             overrideCount={activeScenario.sunOverrides.length}
             draftPointsCount={draftPoints.length}
             showCalibrationRuler={showCalibrationRuler}
-            onTogglePan={togglePanTool}
-            onToggleSnap={toggleSnapToGrid}
+            onTogglePan={() => dispatch({ type: 'TOGGLE_PAN_TOOL' })}
+            onToggleSnap={() => dispatch({ type: 'TOGGLE_SNAP_TO_GRID' })}
             onToggleCalibrationRuler={() => setShowCalibrationRuler((prev) => !prev)}
             onSetCanvasTool={handleSetCanvasTool}
-            onFinishDraft={finishDraft}
-            onCancelDraft={cancelDraft}
+            onFinishDraft={() => dispatch({ type: 'FINISH_DRAFT' })}
+            onCancelDraft={() => dispatch({ type: 'CANCEL_DRAFT' })}
             onToggleSunPopover={handleToggleSunPopover}
             onToggleTreesPopover={handleToggleTreesPopover}
             onToggleLayersPopover={handleToggleLayersPopover}
@@ -1165,7 +1056,7 @@ export function App(): React.ReactElement {
             onOpenPlantingPlan={() => setIsPlantingPlanOpen(true)}
             onChangeBrushHours={setBrushHours}
             onChangeBrushRadius={setBrushRadiusFt}
-            onResetSunOverrides={clearSunOverrides}
+            onResetSunOverrides={() => dispatch({ type: 'CLEAR_SUN_OVERRIDES' })}
           />
         </main>
 
@@ -1202,9 +1093,9 @@ export function App(): React.ReactElement {
         }}
         onSave={(species) => {
           if (editingSpecies) {
-            updateCustomSpecies(species);
+            dispatch({ type: 'UPDATE_CUSTOM_SPECIES', species });
           } else {
-            addCustomSpecies(species);
+            dispatch({ type: 'ADD_CUSTOM_SPECIES', species });
             setArmedSpeciesId(species.id);
           }
         }}
@@ -1217,7 +1108,7 @@ export function App(): React.ReactElement {
           placementCount={countSpeciesPlacements(scenarios, deletingSpecies.id)}
           onCancel={() => setDeletingSpecies(null)}
           onConfirm={() => {
-            deleteCustomSpecies(deletingSpecies.id);
+            dispatch({ type: 'DELETE_CUSTOM_SPECIES', speciesId: deletingSpecies.id });
             if (armedSpeciesId === deletingSpecies.id) {
               setArmedSpeciesId(null);
             }
