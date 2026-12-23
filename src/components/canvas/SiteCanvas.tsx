@@ -322,6 +322,7 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = React.memo(({
           viewBox={viewport.viewBox}
           units={units}
           gridStepFt={gridStepFt}
+          worldUnitsPerPixel={viewport.worldUnitsPerPixel}
           showGrid={showGrid}
           propertySurvey={effectivePropertySurvey}
           surveyAssetUrl={surveyAssetUrl}
