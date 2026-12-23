@@ -92,7 +92,6 @@ export interface CanvasViewportState {
 }
 
 export interface CanvasInteractionHandlers {
-  onWheel: (e: React.WheelEvent<SVGSVGElement>) => void;
   onPointerDown: (e: React.PointerEvent<SVGSVGElement>) => void;
   onPointerMove: (e: React.PointerEvent<SVGSVGElement>) => void;
   onPointerUp: (e: React.PointerEvent<SVGSVGElement>) => void;
@@ -549,14 +548,19 @@ export function useCanvasInteraction(
   ]);
 
   // --- SVG Event Handlers ---
-  const onWheel = useCallback(
-    (e: React.WheelEvent<SVGSVGElement>) => {
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const handleWheel = (e: WheelEvent) => {
       e.preventDefault();
       const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
       zoomByFactor(factor, { x: e.clientX, y: e.clientY });
-    },
-    [zoomByFactor],
-  );
+    };
+    svg.addEventListener('wheel', handleWheel, { passive: false });
+    return () => {
+      svg.removeEventListener('wheel', handleWheel);
+    };
+  }, [zoomByFactor]);
 
   const onPointerDown = useCallback(
     (e: React.PointerEvent<SVGSVGElement>) => {
@@ -1084,7 +1088,6 @@ export function useCanvasInteraction(
 
   const handlers: CanvasInteractionHandlers = useMemo(
     () => ({
-      onWheel,
       onPointerDown,
       onPointerMove,
       onPointerUp,
@@ -1122,7 +1125,6 @@ export function useCanvasInteraction(
       onStartObstacleVertexDrag,
       onStartPlacementDrag,
       onStartSlopeZoneVertexDrag,
-      onWheel,
     ],
   );
 

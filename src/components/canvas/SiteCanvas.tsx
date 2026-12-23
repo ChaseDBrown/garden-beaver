@@ -307,7 +307,6 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = React.memo(({
         preserveAspectRatio="xMidYMid meet"
         role="img"
         aria-label={`${site.propertyName} calibrated property canvas`}
-        onWheel={handlers.onWheel}
         onPointerDown={handlers.onPointerDown}
         onPointerMove={handlers.onPointerMove}
         onPointerUp={handlers.onPointerUp}

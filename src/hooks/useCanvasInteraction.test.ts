@@ -160,43 +160,52 @@ describe('useCanvasInteraction', () => {
 
   it('pans and zooms viewport and fits on fitViewTrigger change', () => {
     const params = makeBaseParams({ canvasTool: 'pan', fitViewTrigger: 0 });
-    const { result, rerender } = renderHook(
-      (props: UseCanvasInteractionParams) => useCanvasInteraction(props),
-      { initialProps: params },
-    );
+    let latest: ReturnType<typeof useCanvasInteraction> | null = null;
+    function Harness({ props }: { props: UseCanvasInteractionParams }) {
+      const interaction = useCanvasInteraction(props);
+      latest = interaction;
+      return React.createElement('svg', {
+        ref: interaction.viewport.svgRef,
+        'data-testid': 'test-svg',
+      });
+    }
 
-    const initialViewBox = result.current.viewport.viewBox;
+    const { getByTestId, rerender } = render(React.createElement(Harness, { props: params }));
+    const svg = getByTestId('test-svg');
+    const initialViewBox = latest!.viewport.viewBox;
+
+    const wheelEvent = new WheelEvent('wheel', {
+      deltaY: -100,
+      clientX: 600,
+      clientY: 410,
+      cancelable: true,
+    });
+    act(() => {
+      svg.dispatchEvent(wheelEvent);
+    });
+    expect(wheelEvent.defaultPrevented).toBe(true);
+    expect(latest!.viewport.zoom).toBeGreaterThan(1);
+    expect(latest!.viewport.viewBox.width).toBeLessThan(initialViewBox.width);
+
+    const zoomedViewBox = latest!.viewport.viewBox;
 
     act(() => {
-      result.current.handlers.onWheel({
-        deltaY: -100,
-        clientX: 600,
-        clientY: 410,
-        preventDefault: vi.fn(),
-      } as unknown as React.WheelEvent<SVGSVGElement>);
+      latest!.handlers.onPointerDown(makePointerEvent({ clientX: 500, clientY: 400 }));
     });
-    expect(result.current.viewport.zoom).toBeGreaterThan(1);
-    expect(result.current.viewport.viewBox.width).toBeLessThan(initialViewBox.width);
-
-    const zoomedViewBox = result.current.viewport.viewBox;
+    expect(latest!.dragVisuals.isPanning).toBe(true);
+    expect(latest!.cursor.svgClassName).toContain('panning');
 
     act(() => {
-      result.current.handlers.onPointerDown(makePointerEvent({ clientX: 500, clientY: 400 }));
+      latest!.handlers.onPointerMove(makePointerEvent({ clientX: 600, clientY: 400 }));
+      latest!.handlers.onPointerUp(makePointerEvent({ clientX: 600, clientY: 400 }));
     });
-    expect(result.current.dragVisuals.isPanning).toBe(true);
-    expect(result.current.cursor.svgClassName).toContain('panning');
-
-    act(() => {
-      result.current.handlers.onPointerMove(makePointerEvent({ clientX: 600, clientY: 400 }));
-      result.current.handlers.onPointerUp(makePointerEvent({ clientX: 600, clientY: 400 }));
-    });
-    expect(result.current.dragVisuals.isPanning).toBe(false);
-    expect(result.current.viewport.viewBox.x).toBeLessThan(zoomedViewBox.x);
+    expect(latest!.dragVisuals.isPanning).toBe(false);
+    expect(latest!.viewport.viewBox.x).toBeLessThan(zoomedViewBox.x);
 
     // Incrementing fitViewTrigger resets zoom & viewBox
-    rerender({ ...params, fitViewTrigger: 1 });
-    expect(result.current.viewport.zoom).toBe(1);
-    expect(result.current.viewport.viewBox).toEqual(initialViewBox);
+    rerender(React.createElement(Harness, { props: { ...params, fitViewTrigger: 1 } }));
+    expect(latest!.viewport.zoom).toBe(1);
+    expect(latest!.viewport.viewBox).toEqual(initialViewBox);
   });
 
   it('handles Escape cancellation for active drag, draft tools, placingPhotoId, and armedSpecies', () => {
