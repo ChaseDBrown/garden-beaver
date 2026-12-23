@@ -11,7 +11,7 @@ export const DEFAULT_DB_NAME = 'garden-beaver-db';
 const DB_VERSION = 1;
 const PROJECT_STORE = 'projects';
 const ASSET_STORE = 'assets';
-const ACTIVE_PROJECT_KEY = 'active-project';
+export const ACTIVE_PROJECT_KEY = 'active-project';
 
 export interface PersistedProjectSettings {
   units: UnitSystem;
@@ -33,15 +33,21 @@ export interface PersistedProjectRecord {
   settings: PersistedProjectSettings;
 }
 
-interface PersistedAssetRecord {
+export interface PersistedAssetRecord {
   id: string;
   mimeType: string;
   bytes: ArrayBuffer;
   updatedAt: string;
 }
 
-export interface PersistenceOptions {
-  dbName?: string;
+export interface StorageAdapter {
+  loadProjectRecord(): Promise<PersistedProjectRecord | null>;
+  saveProjectRecord(record: PersistedProjectRecord): Promise<void>;
+  loadAssetRecord(assetId: string): Promise<PersistedAssetRecord | null>;
+  saveAssetRecord(record: PersistedAssetRecord): Promise<void>;
+  deleteAssetRecord(assetId: string): Promise<void>;
+  listAssetKeys(): Promise<string[]>;
+  clear(): Promise<void>;
 }
 
 function getIndexedDbFactory(): IDBFactory | null {
@@ -88,48 +94,7 @@ function awaitTransaction(tx: IDBTransaction): Promise<void> {
   });
 }
 
-export async function saveProjectRecord(
-  projectData: Omit<PersistedProjectRecord, 'id' | 'schemaVersion' | 'updatedAt'>,
-  options: PersistenceOptions = {},
-): Promise<void> {
-  const db = await openProjectDatabase(options.dbName);
-  if (!db) return;
-
-  try {
-    const record: PersistedProjectRecord = {
-      id: ACTIVE_PROJECT_KEY,
-      schemaVersion: 1,
-      updatedAt: new Date().toISOString(),
-      ...projectData,
-    };
-    const tx = db.transaction(PROJECT_STORE, 'readwrite');
-    tx.objectStore(PROJECT_STORE).put(record);
-    await awaitTransaction(tx);
-  } finally {
-    db.close();
-  }
-}
-
-export async function loadProjectRecord(
-  options: PersistenceOptions = {},
-): Promise<PersistedProjectRecord | null> {
-  const db = await openProjectDatabase(options.dbName);
-  if (!db) return null;
-
-  try {
-    const tx = db.transaction(PROJECT_STORE, 'readonly');
-    const result = await runRequest<PersistedProjectRecord | undefined>(
-      tx.objectStore(PROJECT_STORE).get(ACTIVE_PROJECT_KEY) as IDBRequest<
-        PersistedProjectRecord | undefined
-      >,
-    );
-    return result ?? null;
-  } finally {
-    db.close();
-  }
-}
-
-async function blobToArrayBuffer(blob: Blob): Promise<ArrayBuffer> {
+export async function blobToArrayBuffer(blob: Blob): Promise<ArrayBuffer> {
   if (typeof blob.arrayBuffer === 'function') {
     return blob.arrayBuffer();
   }
@@ -145,65 +110,6 @@ async function blobToArrayBuffer(blob: Blob): Promise<ArrayBuffer> {
     reader.onerror = () => reject(reader.error ?? new Error('Failed to read Blob.'));
     reader.readAsArrayBuffer(blob);
   });
-}
-
-export async function saveAssetBlob(
-  assetId: string,
-  blob: Blob,
-  options: PersistenceOptions = {},
-): Promise<void> {
-  const bytes = await blobToArrayBuffer(blob);
-  const db = await openProjectDatabase(options.dbName);
-  if (!db) return;
-
-  try {
-    const record: PersistedAssetRecord = {
-      id: assetId,
-      mimeType: blob.type || 'application/octet-stream',
-      bytes,
-      updatedAt: new Date().toISOString(),
-    };
-    const tx = db.transaction(ASSET_STORE, 'readwrite');
-    tx.objectStore(ASSET_STORE).put(record);
-    await awaitTransaction(tx);
-  } finally {
-    db.close();
-  }
-}
-
-export async function loadAssetBlob(
-  assetId: string,
-  options: PersistenceOptions = {},
-): Promise<Blob | null> {
-  const db = await openProjectDatabase(options.dbName);
-  if (!db) return null;
-
-  try {
-    const tx = db.transaction(ASSET_STORE, 'readonly');
-    const result = await runRequest<PersistedAssetRecord | undefined>(
-      tx.objectStore(ASSET_STORE).get(assetId) as IDBRequest<PersistedAssetRecord | undefined>,
-    );
-    if (!result) return null;
-    return new Blob([result.bytes], { type: result.mimeType });
-  } finally {
-    db.close();
-  }
-}
-
-export async function deleteAssetBlob(
-  assetId: string,
-  options: PersistenceOptions = {},
-): Promise<void> {
-  const db = await openProjectDatabase(options.dbName);
-  if (!db) return;
-
-  try {
-    const tx = db.transaction(ASSET_STORE, 'readwrite');
-    tx.objectStore(ASSET_STORE).delete(assetId);
-    await awaitTransaction(tx);
-  } finally {
-    db.close();
-  }
 }
 
 export function collectReferencedAssetIds(site: SiteBase): Set<string> {
@@ -225,40 +131,152 @@ export function collectReferencedAssetIds(site: SiteBase): Set<string> {
   return ids;
 }
 
-export async function pruneUnusedAssets(
-  site: SiteBase,
-  options: PersistenceOptions = {},
-): Promise<void> {
-  const db = await openProjectDatabase(options.dbName);
-  if (!db) return;
+export function createIndexedDbStorageAdapter(dbName = DEFAULT_DB_NAME): StorageAdapter {
+  return {
+    async loadProjectRecord(): Promise<PersistedProjectRecord | null> {
+      const db = await openProjectDatabase(dbName);
+      if (!db) return null;
 
-  const referenced = collectReferencedAssetIds(site);
-
-  try {
-    const tx = db.transaction(ASSET_STORE, 'readwrite');
-    const store = tx.objectStore(ASSET_STORE);
-    const allKeys = await runRequest<IDBValidKey[]>(store.getAllKeys());
-    for (const key of allKeys) {
-      if (typeof key === 'string' && !referenced.has(key)) {
-        store.delete(key);
+      try {
+        const tx = db.transaction(PROJECT_STORE, 'readonly');
+        const result = await runRequest<PersistedProjectRecord | undefined>(
+          tx.objectStore(PROJECT_STORE).get(ACTIVE_PROJECT_KEY) as IDBRequest<
+            PersistedProjectRecord | undefined
+          >,
+        );
+        return result ?? null;
+      } finally {
+        db.close();
       }
-    }
-    await awaitTransaction(tx);
-  } finally {
-    db.close();
-  }
+    },
+
+    async saveProjectRecord(record: PersistedProjectRecord): Promise<void> {
+      const db = await openProjectDatabase(dbName);
+      if (!db) return;
+
+      try {
+        const tx = db.transaction(PROJECT_STORE, 'readwrite');
+        tx.objectStore(PROJECT_STORE).put(record);
+        await awaitTransaction(tx);
+      } finally {
+        db.close();
+      }
+    },
+
+    async loadAssetRecord(assetId: string): Promise<PersistedAssetRecord | null> {
+      const db = await openProjectDatabase(dbName);
+      if (!db) return null;
+
+      try {
+        const tx = db.transaction(ASSET_STORE, 'readonly');
+        const result = await runRequest<PersistedAssetRecord | undefined>(
+          tx.objectStore(ASSET_STORE).get(assetId) as IDBRequest<PersistedAssetRecord | undefined>,
+        );
+        return result ?? null;
+      } finally {
+        db.close();
+      }
+    },
+
+    async saveAssetRecord(record: PersistedAssetRecord): Promise<void> {
+      const db = await openProjectDatabase(dbName);
+      if (!db) return;
+
+      try {
+        const tx = db.transaction(ASSET_STORE, 'readwrite');
+        tx.objectStore(ASSET_STORE).put(record);
+        await awaitTransaction(tx);
+      } finally {
+        db.close();
+      }
+    },
+
+    async deleteAssetRecord(assetId: string): Promise<void> {
+      const db = await openProjectDatabase(dbName);
+      if (!db) return;
+
+      try {
+        const tx = db.transaction(ASSET_STORE, 'readwrite');
+        tx.objectStore(ASSET_STORE).delete(assetId);
+        await awaitTransaction(tx);
+      } finally {
+        db.close();
+      }
+    },
+
+    async listAssetKeys(): Promise<string[]> {
+      const db = await openProjectDatabase(dbName);
+      if (!db) return [];
+
+      try {
+        const tx = db.transaction(ASSET_STORE, 'readonly');
+        const keys = await runRequest<IDBValidKey[]>(tx.objectStore(ASSET_STORE).getAllKeys());
+        return keys.filter((key): key is string => typeof key === 'string');
+      } finally {
+        db.close();
+      }
+    },
+
+    async clear(): Promise<void> {
+      const db = await openProjectDatabase(dbName);
+      if (!db) return;
+
+      try {
+        const tx = db.transaction([PROJECT_STORE, ASSET_STORE], 'readwrite');
+        tx.objectStore(PROJECT_STORE).clear();
+        tx.objectStore(ASSET_STORE).clear();
+        await awaitTransaction(tx);
+      } finally {
+        db.close();
+      }
+    },
+  };
 }
 
-export async function clearProjectDb(options: PersistenceOptions = {}): Promise<void> {
-  const db = await openProjectDatabase(options.dbName);
-  if (!db) return;
+export function createMemoryStorageAdapter(): StorageAdapter {
+  let projectRecord: PersistedProjectRecord | null = null;
+  const assets = new Map<string, PersistedAssetRecord>();
 
-  try {
-    const tx = db.transaction([PROJECT_STORE, ASSET_STORE], 'readwrite');
-    tx.objectStore(PROJECT_STORE).clear();
-    tx.objectStore(ASSET_STORE).clear();
-    await awaitTransaction(tx);
-  } finally {
-    db.close();
-  }
+  return {
+    async loadProjectRecord(): Promise<PersistedProjectRecord | null> {
+      return projectRecord ? structuredClone(projectRecord) : null;
+    },
+
+    async saveProjectRecord(record: PersistedProjectRecord): Promise<void> {
+      projectRecord = structuredClone(record);
+    },
+
+    async loadAssetRecord(assetId: string): Promise<PersistedAssetRecord | null> {
+      const existing = assets.get(assetId);
+      if (!existing) return null;
+      return {
+        ...existing,
+        bytes: existing.bytes.slice(0),
+      };
+    },
+
+    async saveAssetRecord(record: PersistedAssetRecord): Promise<void> {
+      assets.set(record.id, {
+        ...record,
+        bytes: record.bytes.slice(0),
+      });
+    },
+
+    async deleteAssetRecord(assetId: string): Promise<void> {
+      assets.delete(assetId);
+    },
+
+    async listAssetKeys(): Promise<string[]> {
+      return Array.from(assets.keys());
+    },
+
+    async clear(): Promise<void> {
+      projectRecord = null;
+      assets.clear();
+    },
+  };
+}
+
+export function createDefaultStorageAdapter(): StorageAdapter {
+  return getIndexedDbFactory() ? createIndexedDbStorageAdapter() : createMemoryStorageAdapter();
 }

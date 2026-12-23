@@ -1,11 +1,11 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import App from './App';
-import { clearProjectDb } from './services/persistence';
+import { projectStorage } from './services/projectStorage';
 
 describe('Planting Mode Workflow: Catalog, Placement, Inspection & Validation', () => {
   beforeEach(async () => {
-    await clearProjectDb();
+    await projectStorage.clear();
   });
 
   async function createCustomSpecies(

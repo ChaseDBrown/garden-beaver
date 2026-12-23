@@ -2,12 +2,11 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 import { INITIAL_SCENARIOS, INITIAL_SITE_BASE } from './data/sampleSite';
-import { clearProjectDb, loadAssetBlob, saveAssetBlob } from './services/persistence';
-import { exportProjectArchiveBytes } from './services/projectArchive';
+import { projectStorage } from './services/projectStorage';
 
 describe('Plant Schedule, Planting Plan & .gardenbeaver Archive Workflows', () => {
   beforeEach(async () => {
-    await clearProjectDb();
+    await projectStorage.clear();
   });
 
   it('toggles Plant Schedule drawer while enforcing HUD No-Overlap mutual exclusion and exports CSV', () => {
@@ -94,11 +93,11 @@ describe('Plant Schedule, Planting Plan & .gardenbeaver Archive Workflows', () =
 
       // Prepare an external .gardenbeaver archive with a custom property & binary survey asset
       const surveyBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 7, 8, 9]);
-      await saveAssetBlob(
+      await projectStorage.saveAsset(
         'imported-survey-1',
         new Blob([surveyBytes], { type: 'image/png' }),
       );
-      const archiveBytes = await exportProjectArchiveBytes({
+      const archiveBytes = await projectStorage.exportArchiveBytes({
         site: {
           ...INITIAL_SITE_BASE,
           propertyName: '415 Birchwood Way',
@@ -126,7 +125,7 @@ describe('Plant Schedule, Planting Plan & .gardenbeaver Archive Workflows', () =
           gridStepFt: 1,
         },
       });
-      await clearProjectDb();
+      await projectStorage.clear();
 
       const buffer = archiveBytes.buffer.slice(
         archiveBytes.byteOffset,
@@ -150,7 +149,7 @@ describe('Plant Schedule, Planting Plan & .gardenbeaver Archive Workflows', () =
       expect(screen.getByRole('button', { name: /Switch measurement units/i })).toHaveTextContent(
         'm',
       );
-      const storedSurvey = await loadAssetBlob('imported-survey-1');
+      const storedSurvey = await projectStorage.loadAsset('imported-survey-1');
       expect(storedSurvey).not.toBeNull();
     } finally {
       URL.createObjectURL = originalCreateObjectUrl;
