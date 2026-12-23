@@ -8,7 +8,8 @@ import {
 } from '../engine/calibration';
 import { findContainingBed } from '../engine/placementEngine';
 import type { ExportableProjectData, PersistedProjectRecord } from '../services/projectStorage';
-import type { SitePhotoAnalysisOutput, VisionExtractionOutput } from '../services/visionExtraction';
+import { attachPhotoInsights, reprojectUnmovedGpsPhotos } from '../services/siteIngestion';
+import type { SitePhotoAnalysisOutput, VisionExtractionOutput } from '../services/visionSchemas';
 import type {
   CanvasTool,
   ClearanceSettings,
@@ -32,11 +33,8 @@ import type {
 import {
   compassHeadingToScreenHeading,
   computeMedianGps,
-  gpsToPropertyPosition,
   isDefaultBlankCoordinates,
   normalizeDegrees,
-  spreadOverlappingPinPosition,
-  type SiteProjectionReference,
 } from '../utils/exif';
 
 export interface ProjectState {
@@ -135,7 +133,11 @@ export type ProjectAction =
       point: Point;
     }
   | { type: 'DELETE_BED_CUTOUT'; bedId: string; cutoutIndex: number }
-  | { type: 'APPLY_VISION_EXTRACTION'; extraction: Partial<VisionExtractionOutput> }
+  | {
+      type: 'APPLY_VISION_EXTRACTION';
+      extraction: Partial<VisionExtractionOutput>;
+      surveyPatch?: Partial<PropertySurvey>;
+    }
   | { type: 'APPLY_SITE_PHOTO_ANALYSIS'; analysis: SitePhotoAnalysisOutput }
   | { type: 'ADD_CUSTOM_SPECIES'; species: PlantSpecies }
   | { type: 'UPDATE_CUSTOM_SPECIES'; species: PlantSpecies }
@@ -362,55 +364,10 @@ function updateBedInScenario(
 // Domain Helpers: Site Base & Photo Projection
 // ---------------------------------------------------------------------------
 
-function reprojectUnmovedGpsPhotos(
-  photos: readonly SitePhoto[],
-  siteRef: SiteProjectionReference,
-  prevNorth: number,
-  nextNorth: number,
-): SitePhoto[] {
-  const northDelta = nextNorth - prevNorth;
-  const occupied: Point[] = [];
-  for (const photo of photos) {
-    const hasGps = photo.exifLatitude !== undefined && photo.exifLongitude !== undefined;
-    if (!hasGps || photo.manualPosition) {
-      occupied.push(photo.position);
-    }
-  }
-
-  return photos.map((photo) => {
-    let nextHeading = photo.headingDeg;
-    if (photo.exifHeadingDeg !== undefined) {
-      nextHeading = compassHeadingToScreenHeading(photo.exifHeadingDeg, nextNorth);
-    } else if (photo.exifDetected && northDelta !== 0) {
-      nextHeading = normalizeDegrees(photo.headingDeg + northDelta);
-    }
-
-    const hasGps = photo.exifLatitude !== undefined && photo.exifLongitude !== undefined;
-    if (!hasGps || photo.manualPosition) {
-      return nextHeading === photo.headingDeg ? photo : { ...photo, headingDeg: nextHeading };
-    }
-
-    const projected = gpsToPropertyPosition(photo.exifLatitude!, photo.exifLongitude!, siteRef);
-    const spreadPos = spreadOverlappingPinPosition(
-      projected.position,
-      occupied,
-      siteRef.lotWidthFt,
-      siteRef.lotHeightFt,
-    );
-    occupied.push(spreadPos);
-
-    return {
-      ...photo,
-      position: spreadPos,
-      headingDeg: nextHeading,
-      exifClamped: !projected.inBounds,
-    };
-  });
-}
-
 function applyVisionExtractionPatch(
   state: ProjectState,
   ext: Partial<VisionExtractionOutput>,
+  surveyPatch?: Partial<PropertySurvey>,
 ): ProjectState {
   const nextNorth =
     ext.northAngleDeg !== undefined
@@ -474,15 +431,6 @@ function applyVisionExtractionPatch(
       }))
     : state.site.slopeZones;
 
-  const insightsByPhoto = new Map<string, string[]>();
-  for (const feat of nextFeatures) {
-    if (!feat.sourcePhotoId) continue;
-    const summary = `${feat.name} (${feat.stratum}, ~${Math.round(feat.canopyRadiusFt * 2)} ft spread, ~${Math.round(feat.heightFt)} ft tall)`;
-    const existing = insightsByPhoto.get(feat.sourcePhotoId) ?? [];
-    existing.push(summary);
-    insightsByPhoto.set(feat.sourcePhotoId, existing);
-  }
-
   const nextLat = resolvedLatInput ?? state.site.latitude;
   const nextLon = resolvedLonInput ?? state.site.longitude;
   const nextLotWidthFt = ext.lotWidthFt ?? state.site.lotWidthFt;
@@ -516,20 +464,16 @@ function applyVisionExtractionPatch(
         return nextHeading === photo.headingDeg ? photo : { ...photo, headingDeg: nextHeading };
       });
 
-  const nextSitePhotos = basePhotos.map((photo) => {
-    const newInsights = insightsByPhoto.get(photo.id);
-    if (!newInsights || newInsights.length === 0) {
-      return photo;
-    }
-    const mergedInsights = Array.from(new Set([...photo.extractedInsights, ...newInsights]));
-    return {
-      ...photo,
-      extractedInsights: mergedInsights,
-    };
-  });
+  const nextSitePhotos = attachPhotoInsights(basePhotos, nextFeatures);
+
+  const nextPropertySurvey =
+    surveyPatch && state.site.propertySurvey
+      ? { ...state.site.propertySurvey, ...surveyPatch }
+      : state.site.propertySurvey;
 
   const nextSite: SiteBase = {
     ...state.site,
+    propertySurvey: nextPropertySurvey,
     propertyName: ext.propertyName ?? state.site.propertyName,
     address: ext.address ?? state.site.address,
     latitude: nextLat,
@@ -630,23 +574,7 @@ function applySitePhotoAnalysisPatch(
     notes: zone.notes ?? '',
   }));
 
-  const insightsByPhoto = new Map<string, string[]>();
-  for (const feat of appendedFeatures) {
-    if (!feat.sourcePhotoId) continue;
-    const summary = `${feat.name} (${feat.stratum}, ~${Math.round(feat.canopyRadiusFt * 2)} ft spread, ~${Math.round(feat.heightFt)} ft tall)`;
-    const existing = insightsByPhoto.get(feat.sourcePhotoId) ?? [];
-    existing.push(summary);
-    insightsByPhoto.set(feat.sourcePhotoId, existing);
-  }
-
-  const nextSitePhotos = state.site.sitePhotos.map((photo) => {
-    const newInsights = insightsByPhoto.get(photo.id);
-    if (!newInsights || newInsights.length === 0) return photo;
-    return {
-      ...photo,
-      extractedInsights: Array.from(new Set([...photo.extractedInsights, ...newInsights])),
-    };
-  });
+  const nextSitePhotos = attachPhotoInsights(state.site.sitePhotos, appendedFeatures);
 
   const nextScenarios = state.scenarios.map((sc) => {
     if (appendedFeatures.length === 0) return sc;
@@ -1510,7 +1438,7 @@ export function reduceProjectState(state: ProjectState, action: ProjectAction): 
         })),
       );
     case 'APPLY_VISION_EXTRACTION':
-      return applyVisionExtractionPatch(state, action.extraction);
+      return applyVisionExtractionPatch(state, action.extraction, action.surveyPatch);
     case 'APPLY_SITE_PHOTO_ANALYSIS':
       return applySitePhotoAnalysisPatch(state, action.analysis);
     case 'ADD_CUSTOM_SPECIES':
