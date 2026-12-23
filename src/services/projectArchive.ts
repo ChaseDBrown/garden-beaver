@@ -320,6 +320,9 @@ const GardenBedSchema = z.object({
   defaultSpacingMode: z.enum(['Strict', 'Natural Touch', 'Massing Drift']),
 }) satisfies z.ZodType<GardenBed>;
 
+type MissingKeys<T, S> = Exclude<keyof T, keyof S>;
+type AssertNoMissingKeys<T, S> = MissingKeys<T, S> extends never ? true : never;
+
 const PlantPlacementSchema = z.object({
   id: z.string().min(1),
   bedId: z.string(),
@@ -330,6 +333,12 @@ const PlantPlacementSchema = z.object({
   minClearanceFt: z.number().finite().min(-10).max(20).optional(),
   allowOverhang: z.boolean().optional(),
 }) satisfies z.ZodType<PlantPlacement>;
+
+const _assertPlantPlacementKeys: AssertNoMissingKeys<
+  PlantPlacement,
+  z.infer<typeof PlantPlacementSchema>
+> = true;
+void _assertPlantPlacementKeys;
 
 const SunOverrideStrokeSchema = z.object({
   id: z.string().min(1),
