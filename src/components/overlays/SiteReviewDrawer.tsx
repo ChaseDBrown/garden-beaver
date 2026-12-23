@@ -21,36 +21,25 @@ import {
 } from '../../engine/calibration';
 import { projectStorage } from '../../services/projectStorage';
 import {
-  getSurveyPdfPageDimensions,
-  processSurveyUpload,
-  renderSurveyPdfPage,
-  type RenderedSurveyPage,
-} from '../../services/surveyPdf';
-import {
   formatVisionProviderSummary,
   getDefaultVisionSettings,
   type VisionSettings,
 } from '../../services/appPrefs';
 import type { ProjectDispatch } from '../../state/projectModel';
 import {
-  runSitePhotoAnalysis,
-  runVisionExtraction,
-  type VisionExtractionOutput,
-} from '../../services/visionExtraction';
+  analyzePlacedPhotos,
+  extractSiteFromSurvey,
+  ingestSitePhotos,
+  ingestSurveyFile,
+  selectSurveyPdfPage,
+  type IngestionSummary,
+  type SiteAssetStore,
+  type VisionTransport,
+} from '../../services/siteIngestion';
 import type {
-  ExtractionRunMetadata,
   SiteBase,
-  SitePhoto,
   UnitSystem,
 } from '../../types/domain';
-import {
-  compassHeadingToScreenHeading,
-  estimateFovFromFocalLength35mm,
-  gpsToPropertyPosition,
-  parseSitePhotoExif,
-  spreadOverlappingPinPosition,
-} from '../../utils/exif';
-import { normalizeImageOrientation } from '../../utils/imageProcessing';
 import { formatLength } from '../../utils/units';
 
 export type SurveyComparisonMode = 'overlay' | 'original-survey' | 'extracted-base';
@@ -64,28 +53,15 @@ export interface SiteReviewDrawerProps {
   selectedPhotoId: string | null;
   visionSettings?: VisionSettings;
   surveyComparisonMode?: SurveyComparisonMode;
+  assetStore?: SiteAssetStore;
+  visionTransport?: VisionTransport;
   onSelectPhoto: (photoId: string | null) => void;
   onClearSiteBase?: () => void;
-  onRegisterAssetBlob: (assetId: string, blob: Blob) => Promise<string | undefined>;
-  onRenderPdfPage?: (pdfAssetId: string, pageNumber: number) => Promise<RenderedSurveyPage>;
   onToggleCalibrationRuler?: (visible: boolean) => void;
   onOpenVisionSettings?: () => void;
-  onApplyExtraction?: (extraction: Partial<VisionExtractionOutput>) => void;
+  onExtractionApplied?: () => void;
   onChangeComparisonMode?: (mode: SurveyComparisonMode) => void;
-  runExtraction?: typeof runVisionExtraction;
-  runPhotoAnalysis?: typeof runSitePhotoAnalysis;
   onDone: () => void;
-}
-
-function makeAssetId(prefix: string): string {
-  if (typeof globalThis.crypto?.randomUUID === 'function') {
-    return `${prefix}-${globalThis.crypto.randomUUID().slice(0, 8)}`;
-  }
-  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-}
-
-function stripExtension(name: string): string {
-  return name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').trim() || 'Site Photo';
 }
 
 export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
@@ -97,16 +73,14 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
   selectedPhotoId,
   visionSettings,
   surveyComparisonMode = 'overlay',
+  assetStore = projectStorage,
+  visionTransport,
   onSelectPhoto,
   onClearSiteBase,
-  onRegisterAssetBlob,
-  onRenderPdfPage,
   onToggleCalibrationRuler,
   onOpenVisionSettings,
-  onApplyExtraction,
+  onExtractionApplied,
   onChangeComparisonMode,
-  runExtraction = runVisionExtraction,
-  runPhotoAnalysis = runSitePhotoAnalysis,
   onDone,
 }) => {
   const surveyInputId = useId();
@@ -128,11 +102,7 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
 
   const [busyMessage, setBusyMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [extractionSummary, setExtractionSummary] = useState<{
-    kind: 'ok' | 'partial';
-    headline: string;
-    details?: string;
-  } | null>(null);
+  const [extractionSummary, setExtractionSummary] = useState<IngestionSummary | null>(null);
   const [photoAnalysisSummary, setPhotoAnalysisSummary] = useState<{
     kind: 'ok';
     headline: string;
@@ -163,35 +133,11 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
     setErrorMessage(null);
     setBusyMessage(`Processing ${file.name}…`);
     try {
-      const processed = await processSurveyUpload(file);
-      const rasterAssetId = makeAssetId('survey-img');
-      await onRegisterAssetBlob(rasterAssetId, processed.rasterBlob);
-
-      let pdfAssetId: string | undefined;
-      if (processed.pdfBlob) {
-        pdfAssetId = makeAssetId('survey-pdf');
-        await onRegisterAssetBlob(pdfAssetId, processed.pdfBlob);
-      }
-
-      dispatch({
-        type: 'SET_PROPERTY_SURVEY',
-        survey: {
-          assetId: rasterAssetId,
-          pdfAssetId,
-          fileName: processed.fileName,
-          mimeType: processed.mimeType,
-          sourceType: processed.sourceType,
-          pageCount: processed.pageCount,
-          selectedPage: processed.selectedPage,
-          widthPx: processed.widthPx,
-          heightPx: processed.heightPx,
-          ...(processed.pdfRenderScale !== undefined
-            ? { pdfRenderScale: processed.pdfRenderScale }
-            : {}),
-          opacity: survey?.opacity ?? 0.68,
-          visible: true,
-        },
+      const { survey: nextSurvey } = await ingestSurveyFile(file, {
+        assetStore,
+        existingOpacity: survey?.opacity,
       });
+      dispatch({ type: 'SET_PROPERTY_SURVEY', survey: nextSurvey });
     } catch (err) {
       setErrorMessage(
         err instanceof Error ? err.message : 'Unable to load Property Survey file.',
@@ -207,39 +153,8 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
     setBusyMessage(`Rendering page ${nextPage}…`);
 
     try {
-      let rendered: RenderedSurveyPage;
-      if (onRenderPdfPage) {
-        rendered = await onRenderPdfPage(survey.pdfAssetId, nextPage);
-      } else {
-        const pdfBlob = await projectStorage.loadAsset(survey.pdfAssetId);
-        if (!pdfBlob) {
-          throw new Error('Original PDF asset is unavailable in local storage.');
-        }
-        rendered = await renderSurveyPdfPage(pdfBlob, nextPage);
-      }
-
-      const nextAssetId = makeAssetId('survey-img');
-      await onRegisterAssetBlob(nextAssetId, rendered.blob);
-      dispatch({
-        type: 'UPDATE_PROPERTY_SURVEY',
-        patch: {
-          assetId: nextAssetId,
-          mimeType: rendered.mimeType,
-          pageCount: rendered.pageCount,
-          selectedPage: rendered.pageNumber,
-          widthPx: rendered.widthPx,
-          heightPx: rendered.heightPx,
-          pdfRenderScale: rendered.renderScale,
-          croppedAssetId: undefined,
-          croppedWidthPx: undefined,
-          croppedHeightPx: undefined,
-          underlayOffsetXFt: undefined,
-          underlayOffsetYFt: undefined,
-          underlayWidthFt: undefined,
-          underlayHeightFt: undefined,
-          lastExtraction: undefined,
-        },
-      });
+      const { surveyPatch } = await selectSurveyPdfPage(survey, nextPage, { assetStore });
+      dispatch({ type: 'UPDATE_PROPERTY_SURVEY', patch: surveyPatch });
     } catch (err) {
       setErrorMessage(
         err instanceof Error ? err.message : 'Unable to render selected PDF page.',
@@ -258,76 +173,7 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
     setBusyMessage(`Importing ${files.length} Site Photo${files.length > 1 ? 's' : ''}…`);
 
     try {
-      const existingCount = site.sitePhotos.length;
-      const occupied = site.sitePhotos.map((p) => p.position);
-      const imported: SitePhoto[] = [];
-
-      for (let i = 0; i < files.length; i++) {
-        const file = files[i]!;
-        const exif = await parseSitePhotoExif(file);
-        const { blob: normalizedBlob } = await normalizeImageOrientation(file, exif.orientation);
-        const assetId = makeAssetId('photo');
-        await onRegisterAssetBlob(assetId, normalizedBlob);
-
-        const hasGps = exif.latitude !== undefined && exif.longitude !== undefined;
-        const hasCompass = exif.headingDeg !== undefined;
-
-        let candidatePos = {
-          x: Math.round((site.lotWidthFt * 0.5 + ((existingCount + i) % 3 - 1) * 6) * 10) / 10,
-          y: Math.round((site.lotHeightFt * 0.55 + Math.floor((existingCount + i) / 3) * 6) * 10) / 10,
-        };
-        let exifClamped = false;
-        const noteParts: string[] = [];
-
-        if (hasGps) {
-          const projected = gpsToPropertyPosition(exif.latitude!, exif.longitude!, site);
-          candidatePos = projected.position;
-          exifClamped = !projected.inBounds;
-          noteParts.push(
-            projected.inBounds
-              ? 'EXIF GPS auto-pinned'
-              : 'EXIF GPS detected (clamped to lot bounds — drag pin if needed)',
-          );
-        } else {
-          noteParts.push('Manual pin placement (no EXIF GPS)');
-        }
-
-        const position = spreadOverlappingPinPosition(
-          candidatePos,
-          occupied,
-          site.lotWidthFt,
-          site.lotHeightFt,
-        );
-        occupied.push(position);
-
-        const headingDeg = hasCompass
-          ? Math.round(compassHeadingToScreenHeading(exif.headingDeg!, site.northAngleDeg))
-          : 0;
-        if (hasCompass) {
-          noteParts.push(`Compass ${Math.round(exif.headingDeg!)}°`);
-        }
-
-        imported.push({
-          id: makeAssetId('site-photo'),
-          title: stripExtension(file.name),
-          position,
-          headingDeg,
-          fovDeg: estimateFovFromFocalLength35mm(exif.focalLength35mm),
-          exifDetected: exif.exifDetected,
-          capturedNote: noteParts.join(' · '),
-          extractedInsights: [],
-          assetId,
-          fileName: file.name,
-          mimeType: normalizedBlob.type || file.type || 'image/jpeg',
-          exifLatitude: exif.latitude,
-          exifLongitude: exif.longitude,
-          exifHeadingDeg: exif.headingDeg,
-          takenAt: exif.takenAt,
-          manualPosition: false,
-          exifClamped,
-        });
-      }
-
+      const { photos: imported } = await ingestSitePhotos(files, site, { assetStore });
       dispatch({ type: 'ADD_SITE_PHOTOS', photos: imported });
       if (imported[0]) {
         onSelectPhoto(imported[0].id);
@@ -350,45 +196,14 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
     );
 
     try {
-      let surveyBlob: Blob | null = null;
-      if (survey?.assetId) {
-        surveyBlob = await projectStorage.loadAsset(survey.assetId).catch(() => null);
-      }
-
-      let pdfBlob: Blob | null = null;
-      if (survey?.sourceType === 'pdf' && survey.pdfAssetId) {
-        pdfBlob = await projectStorage.loadAsset(survey.pdfAssetId).catch(() => null);
-      }
-
-      let effectivePdfRenderScale = survey?.pdfRenderScale;
-      if (
-        survey?.sourceType === 'pdf' &&
-        !effectivePdfRenderScale &&
-        pdfBlob
-      ) {
-        try {
-          const dims = await getSurveyPdfPageDimensions(pdfBlob, survey.selectedPage);
-          if (dims.widthPt > 0) {
-            effectivePdfRenderScale = Math.round((survey.widthPx / dims.widthPt) * 100) / 100;
-            dispatch({
-              type: 'UPDATE_PROPERTY_SURVEY',
-              patch: { pdfRenderScale: effectivePdfRenderScale },
-            });
-          }
-        } catch {
-          // Fall back cleanly if legacy PDF base size cannot be read
-        }
-      }
-
       const isLocalVlm = activeVisionSettings.mode === 'local-openai';
-      const outcome = await runExtraction({
+      const outcome = await extractSiteFromSurvey({
         settings: activeVisionSettings,
         site,
-        surveyBlob,
-        pdfBlob,
+        assetStore,
+        transport: visionTransport,
         autoCropSurvey,
         refineAlignment: isLocalVlm ? refineAlignment : false,
-        pdfRenderScale: effectivePdfRenderScale,
         onProgress: setBusyMessage,
       });
 
@@ -397,107 +212,13 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
         return;
       }
 
-      const runMetadata: ExtractionRunMetadata = {
-        provider: outcome.provider ?? activeVisionSettings.mode,
-        model: outcome.model ?? '',
-        ...(outcome.extractionMethod ? { method: outcome.extractionMethod } : {}),
-        ...(outcome.cadSnapped ? { cadSnapped: true } : {}),
-        ...(outcome.scaleSource ? { scaleSource: outcome.scaleSource } : {}),
-        ...(outcome.scaleText ? { scaleText: outcome.scaleText } : {}),
-        extractedAt: new Date().toISOString(),
-      };
-
-      if (survey) {
-        const uu = outcome.underlayUpdate;
-        if (uu?.croppedBlob) {
-          const croppedAssetId = makeAssetId('survey-crop');
-          await onRegisterAssetBlob(croppedAssetId, uu.croppedBlob);
-          dispatch({
-            type: 'UPDATE_PROPERTY_SURVEY',
-            patch: {
-              croppedAssetId,
-              croppedWidthPx: uu.croppedWidthPx,
-              croppedHeightPx: uu.croppedHeightPx,
-              underlayOffsetXFt: uu.underlayOffsetXFt,
-              underlayOffsetYFt: uu.underlayOffsetYFt,
-              underlayWidthFt: uu.underlayWidthFt,
-              underlayHeightFt: uu.underlayHeightFt,
-              lastExtraction: runMetadata,
-            },
-          });
-        } else if (uu?.clearCrop) {
-          dispatch({
-            type: 'UPDATE_PROPERTY_SURVEY',
-            patch: {
-              croppedAssetId: undefined,
-              croppedWidthPx: undefined,
-              croppedHeightPx: undefined,
-              underlayOffsetXFt: uu.underlayOffsetXFt,
-              underlayOffsetYFt: uu.underlayOffsetYFt,
-              underlayWidthFt: uu.underlayWidthFt,
-              underlayHeightFt: uu.underlayHeightFt,
-              lastExtraction: runMetadata,
-            },
-          });
-        } else {
-          dispatch({
-            type: 'UPDATE_PROPERTY_SURVEY',
-            patch: {
-              ...(uu?.underlayWidthFt !== undefined
-                ? {
-                    underlayOffsetXFt: uu.underlayOffsetXFt,
-                    underlayOffsetYFt: uu.underlayOffsetYFt,
-                    underlayWidthFt: uu.underlayWidthFt,
-                    underlayHeightFt: uu.underlayHeightFt,
-                  }
-                : {}),
-              lastExtraction: runMetadata,
-            },
-          });
-        }
-      }
-
-      onApplyExtraction?.(outcome.data);
-
-      const obsCount = outcome.data.obstacles?.length ?? 0;
-      const featCount = outcome.data.existingFeatures?.length ?? 0;
-      const slopeCount = outcome.data.slopeZones?.length ?? 0;
-      const clutterCount = outcome.data.strippedClutter?.length ?? 0;
-      const metaParts = [
-        ...(outcome.scaleSource ? [`Scale: ${outcome.scaleSource}`] : []),
-        ...(outcome.model ? [`Model: ${outcome.model}`] : []),
-      ];
-
-      if (outcome.status === 'partial') {
-        const detailParts = [
-          ...metaParts,
-          ...outcome.warnings.slice(0, 3),
-          ...(outcome.resizeNotice ? [outcome.resizeNotice] : []),
-        ];
-        setExtractionSummary({
-          kind: 'partial',
-          headline: `Partial extraction applied (${obsCount} Obstacles, ${featCount} Existing Features, ${slopeCount} Slope Zones).`,
-          details: detailParts.length > 0 ? detailParts.join(' · ') : undefined,
-        });
-      } else {
-        const detailParts: string[] = [...metaParts];
-        if (clutterCount > 0) {
-          detailParts.push(
-            `Stripped ${clutterCount} survey clutter items (${outcome.data.strippedClutter.slice(0, 3).join(', ')}).`,
-          );
-        }
-        if (outcome.warnings.length > 0) {
-          detailParts.push(...outcome.warnings.slice(0, 2));
-        }
-        if (outcome.resizeNotice) {
-          detailParts.push(outcome.resizeNotice);
-        }
-        setExtractionSummary({
-          kind: 'ok',
-          headline: `Extracted ${obsCount} Obstacles, ${featCount} Existing Features, ${slopeCount} Slope Zones.`,
-          details: detailParts.length > 0 ? detailParts.join(' · ') : undefined,
-        });
-      }
+      dispatch({
+        type: 'APPLY_VISION_EXTRACTION',
+        extraction: outcome.patch.extraction,
+        surveyPatch: outcome.patch.surveyPatch,
+      });
+      onExtractionApplied?.();
+      setExtractionSummary(outcome.patch.summary);
     } catch (err) {
       setErrorMessage(
         err instanceof Error ? err.message : 'Vision extraction failed unexpectedly.',
@@ -517,19 +238,11 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
     );
 
     try {
-      const photoBlobs: Record<string, Blob> = {};
-      for (const photo of site.sitePhotos) {
-        if (!photo.assetId) continue;
-        const blob = await projectStorage.loadAsset(photo.assetId).catch(() => null);
-        if (blob) {
-          photoBlobs[photo.assetId] = blob;
-        }
-      }
-
-      const outcome = await runPhotoAnalysis({
+      const outcome = await analyzePlacedPhotos({
         settings: activeVisionSettings,
         site,
-        photoBlobs,
+        assetStore,
+        transport: visionTransport,
         onProgress: setBusyMessage,
       });
 
@@ -538,24 +251,8 @@ export const SiteReviewDrawer: React.FC<SiteReviewDrawerProps> = ({
         return;
       }
 
-      dispatch({ type: 'APPLY_SITE_PHOTO_ANALYSIS', analysis: outcome.data });
-
-      const featCount = outcome.data.newExistingFeatures.length;
-      const obsCount = outcome.data.newObstacles.length;
-      const slopeCount = outcome.data.newSlopeZones.length;
-      const heightCount = outcome.data.heightUpdates.length;
-
-      const detailParts: string[] = [
-        ...(outcome.model ? [`Model: ${outcome.model}`] : []),
-        ...outcome.warnings.slice(0, 2),
-        ...(outcome.resizeNotice ? [outcome.resizeNotice] : []),
-      ];
-
-      setPhotoAnalysisSummary({
-        kind: 'ok',
-        headline: `Added ${featCount} Existing Features, ${obsCount} minor Obstacles, ${slopeCount} Slope Zones; refined ${heightCount} Obstacle heights.`,
-        details: detailParts.length > 0 ? detailParts.join(' · ') : undefined,
-      });
+      dispatch({ type: 'APPLY_SITE_PHOTO_ANALYSIS', analysis: outcome.patch.analysis });
+      setPhotoAnalysisSummary(outcome.patch.summary);
     } catch (err) {
       setErrorMessage(
         err instanceof Error ? err.message : 'Site Photo analysis failed unexpectedly.',
