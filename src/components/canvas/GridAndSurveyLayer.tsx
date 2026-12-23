@@ -12,6 +12,7 @@ export interface GridAndSurveyLayerProps {
   viewBox: ViewBox;
   units: UnitSystem;
   gridStepFt?: number;
+  worldUnitsPerPixel?: number;
   showGrid?: boolean;
   propertySurvey?: PropertySurvey;
   surveyAssetUrl?: string;
@@ -31,6 +32,7 @@ export const GridAndSurveyLayer: React.FC<GridAndSurveyLayerProps> = React.memo(
   viewBox,
   units,
   gridStepFt,
+  worldUnitsPerPixel,
   showGrid = true,
   propertySurvey,
   surveyAssetUrl,
@@ -49,8 +51,18 @@ export const GridAndSurveyLayer: React.FC<GridAndSurveyLayerProps> = React.memo(
 
   const maxSpan = Math.max(1, viewBox.width, viewBox.height);
   const multipliers = [1, 2, 5, 10, 20, 50, 100];
+  const hasPixelScale =
+    worldUnitsPerPixel !== undefined &&
+    Number.isFinite(worldUnitsPerPixel) &&
+    worldUnitsPerPixel > 0;
+  const MIN_CELL_PX = 4;
+  const MAX_GRID_LINES_FALLBACK = 300;
   const stepMult =
-    multipliers.find((m) => maxSpan / (baseMinorStepFt * m) <= 140) ?? 100;
+    multipliers.find((m) =>
+      hasPixelScale
+        ? (baseMinorStepFt * m) / worldUnitsPerPixel >= MIN_CELL_PX
+        : maxSpan / (baseMinorStepFt * m) <= MAX_GRID_LINES_FALLBACK,
+    ) ?? 100;
 
   const minorStepFt = baseMinorStepFt * stepMult;
   const majorStepFt = minorStepFt * 5;
