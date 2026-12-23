@@ -452,6 +452,11 @@ test.describe('Custom Plant Species Create, Edit, Persistence & Delete E2E', () 
     const errors = await setupOfflinePage(page);
     await page.goto('/');
 
+    const welcomeModal = page.locator('[data-hud="welcome-modal"]');
+    await expect(welcomeModal).toBeVisible();
+    await welcomeModal.getByRole('button', { name: /Explore Sample Property/i }).click();
+    await expect(welcomeModal).toBeHidden();
+
     const leftRail = page.locator('[data-hud="left-rail"]');
     const catalog = page.locator('[data-hud="catalog-popup"]');
     const dialog = page.locator('dialog[open]');
