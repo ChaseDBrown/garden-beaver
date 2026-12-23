@@ -678,6 +678,7 @@ export function App(): React.ReactElement {
             onSelectVertex={setActiveVertexIndex}
             speciesMap={speciesMap}
             diagnosticsById={diagnosticsById}
+            clearanceSettings={clearanceSettings}
             plantColorMode={plantColorMode}
             canopyViewMode={canopyViewMode}
             selectedPlacementId={selectedPlacementId}

@@ -240,12 +240,12 @@ describe('Planting Mode Workflow: Catalog, Placement, Inspection & Validation', 
     const inspector = container.querySelector('[data-hud="inspector-popup"]') as HTMLElement;
     expect(inspector).toBeInTheDocument();
 
-    // Change Spacing Mode and Minimum Clearance in inspector
+    // Change Spacing Mode and Canopy Gap / Overlap in inspector
     const spacingSelect = within(inspector).getByLabelText(/Spacing Mode/i);
     fireEvent.change(spacingSelect, { target: { value: 'Strict' } });
     expect(spacingSelect).toHaveValue('Strict');
 
-    const minClearanceInput = within(inspector).getByLabelText(/Minimum Clearance/i);
+    const minClearanceInput = within(inspector).getByLabelText(/Canopy Gap \/ Overlap/i);
     fireEvent.change(minClearanceInput, { target: { value: '1.5' } });
     expect(minClearanceInput).toHaveValue(1.5);
     const autoBtn = within(inspector).getByRole('button', { name: /^Auto$/i });

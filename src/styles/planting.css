@@ -344,6 +344,47 @@
   color: var(--info-ink);
 }
 
+.violation-body {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  flex: 1;
+}
+
+.violation-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.violation-fix-btn {
+  appearance: none;
+  background: #ffffff;
+  color: var(--ink-primary);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-xs, 4px);
+  padding: 2px 7px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  line-height: 1.3;
+  cursor: pointer;
+}
+
+.violation-fix-btn:hover {
+  background: var(--accent-soft, #eaf4ee);
+  border-color: var(--accent);
+}
+
+.control-checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.78rem;
+  color: var(--ink-primary);
+  cursor: pointer;
+}
+
 .plant-hover-tooltip {
   position: absolute;
   inline-size: 280px;

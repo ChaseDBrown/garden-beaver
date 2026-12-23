@@ -4,6 +4,7 @@ import { pointInBed } from '../../engine/geometry';
 import { evaluateCanopySunExposure } from '../../engine/solarEngine';
 import { BOTANICAL_ATLAS_THEME } from '../../theme/botanicalAtlas';
 import type {
+  ClearanceSettings,
   GardenBed,
   PlacementDiagnostics,
   PlantColorMode,
@@ -23,6 +24,7 @@ export interface PlacementsLayerProps {
   gardenBeds: readonly GardenBed[];
   speciesMap: ReadonlyMap<string, PlantSpecies>;
   diagnosticsById: Readonly<Record<string, PlacementDiagnostics>>;
+  clearanceSettings?: ClearanceSettings;
   colorMode: PlantColorMode;
   canopyViewMode: CanopyViewMode;
   activeTab: WorkflowTab;
@@ -42,6 +44,7 @@ export const PlacementsLayer: React.FC<PlacementsLayerProps> = React.memo(({
   gardenBeds,
   speciesMap,
   diagnosticsById,
+  clearanceSettings,
   colorMode,
   canopyViewMode,
   activeTab,
@@ -120,6 +123,15 @@ export const PlacementsLayer: React.FC<PlacementsLayerProps> = React.memo(({
         const diag = diagnosticsById[pl.id];
         const hasWarning = diag?.violations.some((v) => v.severity === 'warning') ?? false;
         const hasInfo = !hasWarning && (diag?.violations.some((v) => v.severity === 'info') ?? false);
+        const activeBufferFt =
+          clearanceSettings && !pl.allowOverhang
+            ? Math.max(
+                clearanceSettings.foundationBufferFt,
+                isTree ? 0 : clearanceSettings.hardscapeBufferFt,
+                clearanceSettings.lotLineBufferFt,
+              )
+            : 0;
+        const showBufferRing = (isSelected || isHovered) && activeBufferFt > 0;
 
         const badgeAngle = -Math.PI / 4;
         const badgeR = Math.max(displayRadius, 0.75);
@@ -170,22 +182,39 @@ export const PlacementsLayer: React.FC<PlacementsLayerProps> = React.memo(({
             {/* Lightweight soft ground shadow behind movable placement */}
             <circle
               cx={pl.x}
-              cy={pl.y + 0.35}
-              r={displayRadius + 0.35}
+              cy={pl.y + 0.25}
+              r={displayRadius + 0.08}
               fill="#1C3429"
-              fillOpacity={0.18}
+              fillOpacity={0.14}
               pointerEvents="none"
             />
 
-            {/* White outer halo lifting movable placements off the flat map */}
+            {/* Tight white outer halo hugging the true canopy edge */}
             <circle
               cx={pl.x}
               cy={pl.y}
-              r={displayRadius + 0.25}
+              r={displayRadius + 0.08}
               fill="none"
               stroke={canvas.plantHalo}
-              strokeWidth={0.55}
+              strokeWidth={0.22}
+              pointerEvents="none"
             />
+
+            {/* Subtle dashed clearance/buffer ring on hover or selection */}
+            {showBufferRing && (
+              <circle
+                data-clearance-ring="true"
+                cx={pl.x}
+                cy={pl.y}
+                r={matureRadius + activeBufferFt}
+                fill="none"
+                stroke="#6B7280"
+                strokeOpacity={0.55}
+                strokeWidth={0.18}
+                strokeDasharray="0.7 0.55"
+                pointerEvents="none"
+              />
+            )}
 
             {/* Main canopy symbol */}
             <circle
@@ -218,10 +247,10 @@ export const PlacementsLayer: React.FC<PlacementsLayerProps> = React.memo(({
               <circle
                 cx={pl.x}
                 cy={pl.y}
-                r={displayRadius + 0.65}
+                r={displayRadius + 0.38}
                 fill="none"
                 stroke="var(--accent)"
-                strokeWidth={0.34}
+                strokeWidth={0.28}
                 strokeDasharray="1.1 0.6"
                 pointerEvents="none"
               />
@@ -300,10 +329,11 @@ export const PlacementsLayer: React.FC<PlacementsLayerProps> = React.memo(({
             const matureR = Math.max(0.5, armedSpecies.matureWidthFt / 2);
             const yearOneR = Math.max(0.35, armedSpecies.yearOneWidthFt / 2);
             const insideBed = gardenBeds.some((b) => pointInBed(hoverWorld, b));
+            const placementAllowed = armedSpecies.stratum === 'Tree' || insideBed;
             const sunExp = sunMapGrid
               ? evaluateCanopySunExposure(sunMapGrid, hoverWorld, armedSpecies.matureWidthFt)
               : null;
-            const ringColor = insideBed ? '#1B7A43' : '#D44527';
+            const ringColor = placementAllowed ? '#1B7A43' : '#D44527';
 
             return (
               <>
@@ -335,7 +365,7 @@ export const PlacementsLayer: React.FC<PlacementsLayerProps> = React.memo(({
                   fontSize={1.2}
                   fontWeight={700}
                   fontFamily="var(--font-mono)"
-                  fill={insideBed ? '#10542C' : '#9E260E'}
+                  fill={placementAllowed ? '#10542C' : '#9E260E'}
                   paintOrder="stroke"
                   stroke="#FFFFFF"
                   strokeWidth={0.4}
