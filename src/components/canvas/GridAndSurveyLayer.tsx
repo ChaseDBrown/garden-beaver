@@ -2,7 +2,7 @@ import React from 'react';
 import { pointsToAttr } from '../../engine/geometry';
 import { BOTANICAL_ATLAS_THEME } from '../../theme/botanicalAtlas';
 import type { Point, PropertySurvey, UnitSystem } from '../../types/domain';
-import type { ViewBox } from '../../engine/viewport';
+import type { ViewBox } from '../../engine/canvasInteraction';
 import { FT_TO_M } from '../../utils/units';
 
 export interface GridAndSurveyLayerProps {

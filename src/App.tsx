@@ -26,7 +26,6 @@ import { SiteReviewDrawer, type SurveyComparisonMode } from './components/overla
 import { SunControlsPopup } from './components/overlays/SunControlsPopup';
 import { VisionSettingsModal } from './components/modals/VisionSettingsModal';
 import { buildSpeciesMap } from './data/plantCatalog';
-import { computeSiteBounds } from './engine/geometry';
 import { evaluateScenarioPlacements, findContainingBed } from './engine/placementEngine';
 import { buildPlantSchedule, formatPlantScheduleCsv } from './engine/plantSchedule';
 import {
@@ -36,7 +35,6 @@ import {
   computeBaseSunMap,
 } from './engine/solarEngine';
 import { useAssetUrls } from './hooks/useAssetUrls';
-import { useCanvasViewport } from './hooks/useCanvasViewport';
 import {
   buildArchiveFileName,
   projectStorage,
@@ -107,38 +105,8 @@ export function App(): React.ReactElement {
   const [surveyComparisonMode, setSurveyComparisonMode] =
     useState<SurveyComparisonMode>('overlay');
 
-  const bounds = useMemo(() => {
-    if (
-      activeTab === 'site-review' &&
-      surveyComparisonMode === 'extracted-base' &&
-      site.lotBoundary.length >= 3
-    ) {
-      let minX = Infinity;
-      let minY = Infinity;
-      let maxX = -Infinity;
-      let maxY = -Infinity;
-      for (const pt of site.lotBoundary) {
-        if (pt.x < minX) minX = pt.x;
-        if (pt.y < minY) minY = pt.y;
-        if (pt.x > maxX) maxX = pt.x;
-        if (pt.y > maxY) maxY = pt.y;
-      }
-      if (maxX > minX && maxY > minY) {
-        return {
-          minX,
-          minY,
-          maxX,
-          maxY,
-          width: maxX - minX,
-          height: maxY - minY,
-        };
-      }
-    }
-    return computeSiteBounds(site.lotWidthFt, site.lotHeightFt, site.lotBoundary);
-  }, [activeTab, site.lotBoundary, site.lotHeightFt, site.lotWidthFt, surveyComparisonMode]);
-  const viewport = useCanvasViewport(bounds, activeTab === 'site-review' ? 380 : 0);
   const assetRegistry = useAssetUrls(site);
-  const pendingFitRef = useRef(false);
+  const [fitViewTrigger, setFitViewTrigger] = useState(0);
 
   const [selectedPhotoId, setSelectedPhotoId] = useState<string | null>(null);
   const [placingPhotoId, setPlacingPhotoId] = useState<string | null>(null);
@@ -212,13 +180,6 @@ export function App(): React.ReactElement {
     [activeScenario.sunOverrides, baseSunMapGrid],
   );
 
-  useEffect(() => {
-    if (pendingFitRef.current) {
-      pendingFitRef.current = false;
-      viewport.fitToView();
-    }
-  }, [bounds, viewport]);
-
   const speciesMap = useMemo(() => buildSpeciesMap(customSpecies), [customSpecies]);
 
   const diagnosticsById = useMemo(
@@ -277,8 +238,7 @@ export function App(): React.ReactElement {
 
   const handleExtractionApplied = () => {
     setSurveyComparisonMode('extracted-base');
-    pendingFitRef.current = true;
-    viewport.fitToView();
+    setFitViewTrigger((n) => n + 1);
   };
 
   const handleToggleCatalog = () => {
@@ -346,7 +306,7 @@ export function App(): React.ReactElement {
       const { record } = await projectStorage.importArchive(file);
       hydrateProject(record);
       assetRegistry.refreshAssets();
-      pendingFitRef.current = true;
+      setFitViewTrigger((n) => n + 1);
       setSelectedPhotoId(null);
       setPlacingPhotoId(null);
       setActiveVertexIndex(null);
@@ -374,8 +334,7 @@ export function App(): React.ReactElement {
   const handleCreateBlankSite = () => {
     dispatch({ type: 'CREATE_BLANK_SITE' });
     assetRegistry.refreshAssets();
-    pendingFitRef.current = true;
-    viewport.fitToView();
+    setFitViewTrigger((n) => n + 1);
     setSelectedPhotoId(null);
     setPlacingPhotoId(null);
     setActiveVertexIndex(null);
@@ -393,8 +352,7 @@ export function App(): React.ReactElement {
   const handleClearSiteBase = () => {
     dispatch({ type: 'CLEAR_SITE_BASE' });
     assetRegistry.refreshAssets();
-    pendingFitRef.current = true;
-    viewport.fitToView();
+    setFitViewTrigger((n) => n + 1);
     setSelectedPhotoId(null);
     setPlacingPhotoId(null);
     setActiveVertexIndex(null);
@@ -686,8 +644,8 @@ export function App(): React.ReactElement {
             snapToGrid={snapToGrid}
             gridStepFt={gridStepFt}
             canvasTool={canvasTool}
-            viewport={viewport}
             dispatch={dispatch}
+            fitViewTrigger={fitViewTrigger}
             surveyAssetUrl={surveyAssetUrl}
             surveyComparisonMode={surveyComparisonMode}
             showCalibrationRuler={showCalibrationRuler}
