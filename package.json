@@ -2,6 +2,7 @@
   "name": "garden-beaver",
   "private": true,
   "version": "0.1.0",
+  "license": "AGPL-3.0-or-later",
   "description": "Local-first suburban landscaping and sunlight-aware garden bed design application",
   "type": "module",
   "scripts": {
