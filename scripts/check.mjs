@@ -12,8 +12,8 @@ const steps = [
   [localBin('eslint'), ['.', '--max-warnings=0']],
   [nodeBin, ['scripts/check-glossary.mjs']],
   [nodeBin, ['scripts/check-css-duplicates.mjs']],
-  ['python3', ['scripts/gen-zone7-catalog.py', '--check']],
-  ['python3', ['scripts/gen-ornamental-cultivars.py', '--check']],
+  ['python3', ['-B', 'scripts/gen-zone7-catalog.py', '--check']],
+  ['python3', ['-B', 'scripts/gen-ornamental-cultivars.py', '--check']],
   [
     localBin('vitest'),
     ['run', '--reporter=dot'],

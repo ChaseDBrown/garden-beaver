@@ -1,14 +1,20 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { Sparkles, X } from 'lucide-react';
 import { useLightDismissDialog } from '../../hooks/useLightDismissDialog';
-import { lookupPlantSpeciesSpecs, type PlantSpeciesDraft } from '../../services/plantLookup';
-import type { VisionSettings } from '../../services/appPrefs';
+import {
+  lookupPlantSpeciesSpecs,
+  lookupPlantSpeciesWithAi,
+  type PlantSpeciesDraft,
+} from '../../services/plantLookup';
+import { loadVisionSettings, type VisionSettings } from '../../services/appPrefs';
 import type { FoliageType, MoistureLevel, PlantSpecies, VerticalStratum } from '../../types/domain';
 
 export interface CustomPlantModalProps {
   isOpen: boolean;
   visionSettings?: VisionSettings;
   existingCodes?: readonly string[];
+  /** Saved custom Plant Species in the project, checked before Starter Catalog and external lookup. */
+  customSpecies?: readonly PlantSpecies[];
   /** When provided, the modal edits this existing Plant Species instead of creating one. */
   initialSpecies?: PlantSpecies;
   /** Validates 3-letter code uniqueness across starter + custom species. */
@@ -90,6 +96,7 @@ export const CustomPlantModal: React.FC<CustomPlantModalProps> = ({
   isOpen,
   visionSettings,
   existingCodes,
+  customSpecies,
   initialSpecies,
   isCodeTaken,
   placementCount = 0,
@@ -103,6 +110,7 @@ export const CustomPlantModal: React.FC<CustomPlantModalProps> = ({
     numericStringsFromDraft(INITIAL_DRAFT),
   );
   const [lookupStatus, setLookupStatus] = useState<string | null>(null);
+  const [canForceAiLookup, setCanForceAiLookup] = useState(false);
   const [isLookingUp, setIsLookingUp] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const lookupGenRef = useRef(0);
@@ -121,6 +129,7 @@ export const CustomPlantModal: React.FC<CustomPlantModalProps> = ({
       setDraft(nextDraft);
       setNumInputs(numericStringsFromDraft(nextDraft));
       setLookupStatus(null);
+      setCanForceAiLookup(false);
       setError(null);
     }
   }, [isOpen, initialSpecies]);
@@ -142,19 +151,33 @@ export const CustomPlantModal: React.FC<CustomPlantModalProps> = ({
     }
     const gen = ++lookupGenRef.current;
     setError(null);
+    setCanForceAiLookup(false);
     setIsLookingUp(true);
     try {
+      const activeSettings = visionSettings ?? loadVisionSettings();
+      const hasAiConfigured =
+        activeSettings.mode === 'local-openai' || activeSettings.mode === 'byok';
       const result = await lookupPlantSpeciesSpecs(draft.commonName, {
         visionSettings,
         existingCodes,
+        customSpecies,
+        excludeSpeciesId: initialSpecies?.id,
       });
       if (lookupGenRef.current !== gen) return;
       setDraft(result.draft);
       setNumInputs(numericStringsFromDraft(result.draft));
+      const isShortCircuitedLocal =
+        !result.warning &&
+        (result.source === 'custom-species' ||
+          result.source === 'catalog-match' ||
+          result.source === 'horticultural-index');
+      setCanForceAiLookup(hasAiConfigured && isShortCircuitedLocal);
       if (result.warning) {
         setLookupStatus(result.warning);
       } else if (result.source === 'ai-provider') {
         setLookupStatus('Auto-filled from configured AI provider.');
+      } else if (result.source === 'custom-species') {
+        setLookupStatus('Pre-filled from saved custom Plant Species.');
       } else if (result.source === 'catalog-match') {
         setLookupStatus('Pre-filled from matching North American catalog template.');
       } else if (result.source === 'horticultural-index') {
@@ -165,6 +188,37 @@ export const CustomPlantModal: React.FC<CustomPlantModalProps> = ({
         );
       } else {
         setLookupStatus('Pre-filled from offline botanical heuristics; review values below.');
+      }
+    } finally {
+      if (lookupGenRef.current === gen) {
+        setIsLookingUp(false);
+      }
+    }
+  };
+
+  const handleForceAiLookup = async () => {
+    if (!draft.commonName.trim()) {
+      setError('Enter a Common Name first to auto-fill specs.');
+      return;
+    }
+    const gen = ++lookupGenRef.current;
+    setError(null);
+    setCanForceAiLookup(false);
+    setIsLookingUp(true);
+    try {
+      const result = await lookupPlantSpeciesWithAi(draft.commonName, {
+        visionSettings,
+        existingCodes,
+        customSpecies,
+        excludeSpeciesId: initialSpecies?.id,
+      });
+      if (lookupGenRef.current !== gen) return;
+      if (result.ok) {
+        setDraft(result.draft);
+        setNumInputs(numericStringsFromDraft(result.draft));
+        setLookupStatus('Auto-filled from configured AI provider.');
+      } else {
+        setLookupStatus(result.warning);
       }
     } finally {
       if (lookupGenRef.current === gen) {
@@ -297,7 +351,21 @@ export const CustomPlantModal: React.FC<CustomPlantModalProps> = ({
           </button>
         </div>
 
-        {lookupStatus && <p className="drawer-banner info">{lookupStatus}</p>}
+        {lookupStatus && (
+          <div className="drawer-banner info dialog-lookup-status">
+            <span>{lookupStatus}</span>
+            {canForceAiLookup && (
+              <button
+                type="button"
+                className="btn-secondary dialog-force-ai-btn"
+                disabled={isLookingUp}
+                onClick={() => void handleForceAiLookup()}
+              >
+                Lookup with AI instead
+              </button>
+            )}
+          </div>
+        )}
         {error && <p className="drawer-banner warn">{error}</p>}
 
         <div className="inline-inputs">

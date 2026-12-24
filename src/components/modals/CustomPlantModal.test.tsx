@@ -398,4 +398,49 @@ describe('CustomPlantModal', () => {
       expect(screen.getByLabelText(/Common Name/i)).toHaveValue('Existing Plant');
     });
   });
+
+  it('short-circuits local matches with AI override button and preserves form values if forced AI fails', async () => {
+    const localSettings: VisionSettings = {
+      ...getDefaultVisionSettings(),
+      mode: 'local-openai',
+      localEndpointUrl: 'http://127.0.0.1:8080/v1',
+      localModel: 'Qwen4-35B-A3B-GGUF',
+    };
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(JSON.stringify({ ok: false, error: { message: 'VLM offline' } }), {
+        status: 503,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+
+    render(
+      <CustomPlantModal
+        isOpen={true}
+        visionSettings={localSettings}
+        onClose={vi.fn()}
+        onSave={vi.fn()}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText(/Common Name/i), {
+      target: { value: "Oakleaf Hydrangea 'Alice'" },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Auto-Fill Specs/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Pre-filled from matching North American catalog template/i)).toBeInTheDocument();
+    });
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    const savedBotanical = (screen.getByLabelText(/Botanical Name/i) as HTMLInputElement).value;
+    const forceBtn = screen.getByRole('button', { name: /Lookup with AI instead/i });
+    fireEvent.click(forceBtn);
+
+    await waitFor(() => {
+      expect(screen.getByText(/VLM offline/i)).toBeInTheDocument();
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(screen.getByLabelText(/Botanical Name/i)).toHaveValue(savedBotanical);
+  });
 });

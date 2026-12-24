@@ -548,6 +548,20 @@ dialog.gb-dialog::backdrop {
   min-block-size: 32px;
 }
 
+.dialog-lookup-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dialog-force-ai-btn {
+  padding: 2px 8px;
+  font-size: 11px;
+  min-block-size: 24px;
+}
+
 .dialog-triple-inputs {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
