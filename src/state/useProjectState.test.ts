@@ -337,6 +337,41 @@ describe('sampleSite and useProjectState', () => {
     expect(createdBed.defaultSpacingMode).toBe('Natural Touch');
     expect(createdBed.mulchDepthInches).toBe(3);
 
+    // 1b. Draw a mixed curved/straight Garden Bed by toggling mid-draw
+    act(() => {
+      result.current.dispatch({ type: 'SET_CANVAS_TOOL', tool: 'draw-bed' });
+    });
+    expect(result.current.state.drawBedSmooth).toBe(true);
+    act(() => {
+      result.current.dispatch({ type: 'ADD_DRAFT_POINT', point: { x: 30, y: 10 } });
+      result.current.dispatch({ type: 'SET_DRAW_BED_SMOOTH', smooth: false });
+      result.current.dispatch({ type: 'ADD_DRAFT_POINT', point: { x: 40, y: 10 } });
+      result.current.dispatch({ type: 'ADD_DRAFT_POINT', point: { x: 42, y: 15 } });
+      result.current.dispatch({ type: 'UNDO_DRAFT_POINT' });
+      result.current.dispatch({ type: 'ADD_DRAFT_POINT', point: { x: 40, y: 20 } });
+      result.current.dispatch({ type: 'SET_DRAW_BED_SMOOTH', smooth: true });
+      result.current.dispatch({ type: 'ADD_DRAFT_POINT', point: { x: 30, y: 20 } });
+      result.current.dispatch({ type: 'FINISH_DRAFT' });
+    });
+
+    expect(result.current.state.drawBedSmooth).toBe(true);
+    expect(result.current.state.draftPointSmooth).toEqual([]);
+    const mixedBed = result.current.activeScenario.gardenBeds.find(
+      (b) => b.id === result.current.state.selectedBedId,
+    )!;
+    expect(mixedBed.vertices).toEqual([
+      { x: 30, y: 10, smooth: true },
+      { x: 40, y: 10, smooth: false },
+      { x: 40, y: 20, smooth: false },
+      { x: 30, y: 20, smooth: true },
+    ]);
+
+    // Clean up mixed bed and re-select createdId for subsequent assertions
+    act(() => {
+      result.current.dispatch({ type: 'DELETE_BED', bedId: mixedBed.id });
+      result.current.dispatch({ type: 'SELECT_BED', bedId: createdId });
+    });
+
     // 2. Update bed metadata
     act(() => {
       result.current.dispatch({

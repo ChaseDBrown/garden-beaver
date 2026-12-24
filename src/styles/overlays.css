@@ -1492,6 +1492,29 @@ dialog::backdrop {
   min-block-size: 24px;
 }
 
+.chip-mode-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+}
+
+.chip-mode-group .chip-action-btn {
+  min-block-size: 22px;
+  padding: 2px 7px;
+  border-color: transparent;
+  background: transparent;
+}
+
+.chip-mode-group .chip-action-btn.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
 .chip-action-btn {
   display: inline-flex;
   align-items: center;

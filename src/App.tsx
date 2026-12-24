@@ -103,6 +103,8 @@ export function App(): React.ReactElement {
     selectedRulerId,
     selectedSiteItem,
     draftPoints,
+    draftPointSmooth,
+    drawBedSmooth,
   } = state;
 
   const [surveyComparisonMode, setSurveyComparisonMode] =
@@ -720,6 +722,8 @@ export function App(): React.ReactElement {
             selectedBedId={selectedBedId}
             activeVertexIndex={activeVertexIndex}
             draftPoints={draftPoints}
+            draftPointSmooth={draftPointSmooth}
+            drawBedSmooth={drawBedSmooth}
             cursorStore={cursorStore}
             onDragStateChange={setIsDraggingCanvas}
             sunMapGrid={sunMapGrid}
@@ -1082,6 +1086,8 @@ export function App(): React.ReactElement {
             brushRadiusFt={brushRadiusFt}
             overrideCount={activeScenario.sunOverrides.length}
             draftPointsCount={draftPoints.length}
+            drawBedSmooth={drawBedSmooth}
+            onSetDrawBedSmooth={(smooth) => dispatch({ type: 'SET_DRAW_BED_SMOOTH', smooth })}
             showCalibrationRuler={showCalibrationRuler}
             onTogglePan={() => dispatch({ type: 'TOGGLE_PAN_TOOL' })}
             onToggleSnap={() => dispatch({ type: 'TOGGLE_SNAP_TO_GRID' })}

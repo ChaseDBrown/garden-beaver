@@ -7,6 +7,7 @@ import {
 } from '../../engine/geometry';
 import { BOTANICAL_ATLAS_THEME } from '../../theme/botanicalAtlas';
 import type {
+  BedVertex,
   CanvasTool,
   GardenBed,
   Point,
@@ -138,6 +139,8 @@ export interface BedHandlesLayerProps {
   activeTab: WorkflowTab;
   canvasTool: CanvasTool;
   draftPoints: readonly Point[];
+  draftPointSmooth?: readonly boolean[];
+  drawBedSmooth?: boolean;
   hoverWorld: Point | null;
   activeVertexIndex: number | null;
   draggingHandle?: BedDraggingHandle;
@@ -158,6 +161,8 @@ export const BedHandlesLayer: React.FC<BedHandlesLayerProps> = React.memo(({
   activeTab,
   canvasTool,
   draftPoints,
+  draftPointSmooth,
+  drawBedSmooth = true,
   hoverWorld,
   activeVertexIndex,
   draggingHandle = null,
@@ -386,61 +391,126 @@ export const BedHandlesLayer: React.FC<BedHandlesLayerProps> = React.memo(({
       )}
 
       {/* Draft polygon preview for new bed or cutout */}
-      {isDrawing && draftPoints.length > 0 && (
-        <g data-layer="draft-polygon" pointerEvents="none">
-          <polyline
-            points={[
-              ...draftPoints,
-              ...(hoverWorld ? [hoverWorld] : []),
+      {isDrawing && draftPoints.length > 0 && (() => {
+        const isDrawBed = canvasTool === 'draw-bed';
+        const draftVertices: BedVertex[] = draftPoints.map((pt, idx) => ({
+          x: pt.x,
+          y: pt.y,
+          smooth: isDrawBed ? (draftPointSmooth?.[idx] ?? true) : false,
+        }));
+        const previewVertices: BedVertex[] = hoverWorld
+          ? [
+              ...draftVertices,
+              {
+                x: hoverWorld.x,
+                y: hoverWorld.y,
+                smooth: isDrawBed ? drawBedSmooth : false,
+              },
             ]
-              .map((p) => `${p.x},${p.y}`)
-              .join(' ')}
-            fill="none"
-            stroke="var(--accent)"
-            strokeWidth={0.4}
-            strokeDasharray="1.4 0.9"
-          />
-          {draftPoints.length >= 3 && (
-            <polygon
-              points={draftPoints.map((p) => `${p.x},${p.y}`).join(' ')}
-              fill={canvasTool === 'draw-cutout' ? '#FFFFFF' : 'var(--accent)'}
-              fillOpacity={canvasTool === 'draw-cutout' ? 0.35 : 0.16}
-              stroke="none"
-            />
-          )}
-          {draftPoints.map((pt, idx) => {
-            const r = idx === 0 ? 1.1 : 0.85;
-            return (
-              <React.Fragment key={`draft-${idx}`}>
-                {idx === 0 && <HandleCircleHalo cx={pt.x} cy={pt.y} r={r} />}
-                <circle
-                  cx={pt.x}
-                  cy={pt.y}
-                  r={r}
-                  fill={idx === 0 ? 'var(--accent)' : '#F7F5EE'}
-                  fillOpacity={HANDLE_FILL_OPACITY}
+          : draftVertices;
+        const previewPathD =
+          isDrawBed && previewVertices.length >= 3 ? bedToSvgPath(previewVertices, []) : '';
+
+        return (
+          <g data-layer="draft-polygon" pointerEvents="none">
+            {isDrawBed && previewPathD ? (
+              <path
+                d={previewPathD}
+                fill="var(--accent)"
+                fillOpacity={0.16}
+                stroke="var(--accent)"
+                strokeWidth={0.4}
+                strokeDasharray="1.4 0.9"
+              />
+            ) : (
+              <>
+                <polyline
+                  points={[
+                    ...draftPoints,
+                    ...(hoverWorld ? [hoverWorld] : []),
+                  ]
+                    .map((p) => `${p.x},${p.y}`)
+                    .join(' ')}
+                  fill="none"
                   stroke="var(--accent)"
-                  strokeOpacity={HANDLE_STROKE_OPACITY}
-                  strokeWidth={0.28}
+                  strokeWidth={0.4}
+                  strokeDasharray="1.4 0.9"
                 />
-                <HandleCenterDot cx={pt.x} cy={pt.y} color="var(--accent)" r={0.18} />
-              </React.Fragment>
-            );
-          })}
-          {draftPoints.length >= 3 && draftPoints[0] && (
-            <circle
-              cx={draftPoints[0].x}
-              cy={draftPoints[0].y}
-              r={2.2}
-              fill="none"
-              stroke="var(--accent)"
-              strokeOpacity={HANDLE_STROKE_OPACITY}
-              strokeWidth={0.24}
-              strokeDasharray="0.7 0.5"
-            />
-          )}
-        </g>
-      )}
+                {draftPoints.length >= 3 && (
+                  <polygon
+                    points={draftPoints.map((p) => `${p.x},${p.y}`).join(' ')}
+                    fill={canvasTool === 'draw-cutout' ? '#FFFFFF' : 'var(--accent)'}
+                    fillOpacity={canvasTool === 'draw-cutout' ? 0.35 : 0.16}
+                    stroke="none"
+                  />
+                )}
+              </>
+            )}
+            {draftVertices.map((pt, idx) => {
+              if (isDrawBed && !pt.smooth) {
+                const half = idx === 0 ? 1.0 : 0.8;
+                const size = half * 2;
+                return (
+                  <React.Fragment key={`draft-${idx}`}>
+                    {idx === 0 && (
+                      <HandleRectHalo
+                        x={pt.x - half}
+                        y={pt.y - half}
+                        width={size}
+                        height={size}
+                      />
+                    )}
+                    <rect
+                      x={pt.x - half}
+                      y={pt.y - half}
+                      width={size}
+                      height={size}
+                      data-draft-vertex-style="sharp"
+                      fill={idx === 0 ? 'var(--accent)' : '#F7F5EE'}
+                      fillOpacity={HANDLE_FILL_OPACITY}
+                      stroke="var(--accent)"
+                      strokeOpacity={HANDLE_STROKE_OPACITY}
+                      strokeWidth={0.28}
+                    />
+                    <HandleCenterDot cx={pt.x} cy={pt.y} color="var(--accent)" r={0.18} />
+                  </React.Fragment>
+                );
+              }
+
+              const r = idx === 0 ? 1.1 : 0.85;
+              return (
+                <React.Fragment key={`draft-${idx}`}>
+                  {idx === 0 && <HandleCircleHalo cx={pt.x} cy={pt.y} r={r} />}
+                  <circle
+                    cx={pt.x}
+                    cy={pt.y}
+                    r={r}
+                    data-draft-vertex-style={isDrawBed ? 'smooth' : undefined}
+                    fill={idx === 0 ? 'var(--accent)' : '#F7F5EE'}
+                    fillOpacity={HANDLE_FILL_OPACITY}
+                    stroke="var(--accent)"
+                    strokeOpacity={HANDLE_STROKE_OPACITY}
+                    strokeWidth={0.28}
+                  />
+                  <HandleCenterDot cx={pt.x} cy={pt.y} color="var(--accent)" r={0.18} />
+                </React.Fragment>
+              );
+            })}
+            {draftPoints.length >= 3 && draftPoints[0] && (
+              <circle
+                cx={draftPoints[0].x}
+                cy={draftPoints[0].y}
+                r={2.2}
+                fill="none"
+                stroke="var(--accent)"
+                strokeOpacity={HANDLE_STROKE_OPACITY}
+                strokeWidth={0.24}
+                strokeDasharray="0.7 0.5"
+              />
+            )}
+          </g>
+        );
+      })()}
     </g>
   );
 });

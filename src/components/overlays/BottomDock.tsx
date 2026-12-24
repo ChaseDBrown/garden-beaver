@@ -41,6 +41,8 @@ export interface BottomDockProps {
   brushRadiusFt?: number;
   overrideCount?: number;
   draftPointsCount?: number;
+  drawBedSmooth?: boolean;
+  onSetDrawBedSmooth?: (smooth: boolean) => void;
   showCalibrationRuler?: boolean;
   onTogglePan: () => void;
   onToggleSnap: () => void;
@@ -83,6 +85,8 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   brushRadiusFt = 6,
   overrideCount = 0,
   draftPointsCount = 0,
+  drawBedSmooth = true,
+  onSetDrawBedSmooth,
   showCalibrationRuler = true,
   onTogglePan,
   onToggleSnap,
@@ -121,6 +125,26 @@ export const BottomDock: React.FC<BottomDockProps> = ({
               ? `Click inside bed to punch cutout (${draftPointsCount} placed)`
               : `Click canvas to add vertices (${draftPointsCount} placed)`}
           </span>
+          {canvasTool === 'draw-bed' && onSetDrawBedSmooth && (
+            <div className="chip-mode-group" role="group" aria-label="New vertex line style">
+              <button
+                type="button"
+                className={drawBedSmooth ? 'chip-action-btn primary' : 'chip-action-btn'}
+                aria-pressed={drawBedSmooth}
+                onClick={() => onSetDrawBedSmooth(true)}
+              >
+                Curved
+              </button>
+              <button
+                type="button"
+                className={!drawBedSmooth ? 'chip-action-btn primary' : 'chip-action-btn'}
+                aria-pressed={!drawBedSmooth}
+                onClick={() => onSetDrawBedSmooth(false)}
+              >
+                Straight
+              </button>
+            </div>
+          )}
           <button
             type="button"
             className="btn-primary"
