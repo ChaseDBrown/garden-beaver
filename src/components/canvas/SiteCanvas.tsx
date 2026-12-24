@@ -66,6 +66,8 @@ export interface SiteCanvasProps {
   selectedBedId: string | null;
   activeVertexIndex: number | null;
   draftPoints: readonly Point[];
+  draftPointSmooth?: readonly boolean[];
+  drawBedSmooth?: boolean;
   onCursorMove?: (pt: Point | null) => void;
   cursorStore?: CursorStore;
   onDragStateChange?: (dragging: boolean) => void;
@@ -121,6 +123,8 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = React.memo(({
   selectedBedId,
   activeVertexIndex,
   draftPoints,
+  draftPointSmooth,
+  drawBedSmooth = true,
   onCursorMove,
   cursorStore,
   onDragStateChange,
@@ -465,6 +469,8 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = React.memo(({
           activeTab={activeTab}
           canvasTool={canvasTool}
           draftPoints={draftPoints}
+          draftPointSmooth={draftPointSmooth}
+          drawBedSmooth={drawBedSmooth}
           hoverWorld={hoverWorld}
           activeVertexIndex={activeVertexIndex}
           draggingHandle={dragVisuals.bedDraggingHandle}

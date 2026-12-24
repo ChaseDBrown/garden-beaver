@@ -110,6 +110,8 @@ export interface ProjectState {
   selectedRulerId: string | null;
   selectedSiteItem: SelectedSiteItem | null;
   draftPoints: Point[];
+  draftPointSmooth: boolean[];
+  drawBedSmooth: boolean;
 }
 
 export type ProjectAction =
@@ -172,7 +174,8 @@ export type ProjectAction =
   | { type: 'SET_OBSTACLE_HEIGHT'; obstacleId: string; heightFt: number }
   | { type: 'SET_FEATURE_HEIGHT'; featureId: string; heightFt: number }
   | { type: 'SELECT_BED'; bedId: string | null }
-  | { type: 'ADD_DRAFT_POINT'; point: Point }
+  | { type: 'ADD_DRAFT_POINT'; point: Point; smooth?: boolean }
+  | { type: 'SET_DRAW_BED_SMOOTH'; smooth: boolean }
   | { type: 'UNDO_DRAFT_POINT' }
   | { type: 'CANCEL_DRAFT' }
   | { type: 'FINISH_DRAFT' }
@@ -345,6 +348,8 @@ export function createInitialProjectState(): ProjectState {
     selectedRulerId: null,
     selectedSiteItem: null,
     draftPoints: [],
+    draftPointSmooth: [],
+    drawBedSmooth: true,
   };
 }
 
@@ -603,6 +608,7 @@ function applyVisionExtractionPatch(
     scenarios: nextScenarios,
     selectedSiteItem: null,
     draftPoints: [],
+    draftPointSmooth: [],
   };
 }
 
@@ -704,6 +710,7 @@ export function reduceProjectState(state: ProjectState, action: ProjectAction): 
         selectedPlacementId: null,
         selectedRulerId: null,
         draftPoints: [],
+        draftPointSmooth: [],
         canvasTool:
           state.canvasTool === 'pan' || state.canvasTool === 'sun-brush'
             ? state.canvasTool
@@ -736,6 +743,7 @@ export function reduceProjectState(state: ProjectState, action: ProjectAction): 
         selectedRulerId: null,
         selectedSiteItem: null,
         draftPoints: [],
+        draftPointSmooth: [],
       };
     }
     case 'CREATE_SCENARIO': {
@@ -758,6 +766,7 @@ export function reduceProjectState(state: ProjectState, action: ProjectAction): 
         selectedPlacementId: null,
         selectedRulerId: null,
         draftPoints: [],
+        draftPointSmooth: [],
       };
     }
     case 'DUPLICATE_SCENARIO': {
@@ -776,6 +785,7 @@ export function reduceProjectState(state: ProjectState, action: ProjectAction): 
         selectedPlacementId: null,
         selectedRulerId: null,
         draftPoints: [],
+        draftPointSmooth: [],
       };
     }
     case 'RENAME_SCENARIO': {
@@ -804,6 +814,7 @@ export function reduceProjectState(state: ProjectState, action: ProjectAction): 
         selectedBedId: null,
         selectedPlacementId: null,
         draftPoints: [],
+        draftPointSmooth: [],
       };
     }
     case 'SET_PROPERTY_SURVEY':
@@ -1264,6 +1275,7 @@ export function reduceProjectState(state: ProjectState, action: ProjectAction): 
         selectedPlacementId: null,
         selectedSiteItem: null,
         draftPoints: [],
+        draftPointSmooth: [],
         canvasTool:
           state.canvasTool === 'pan' ||
           (state.activeTab === action.tab &&
@@ -1285,6 +1297,8 @@ export function reduceProjectState(state: ProjectState, action: ProjectAction): 
         ...state,
         canvasTool: action.tool,
         draftPoints: [],
+        draftPointSmooth: [],
+        drawBedSmooth: true,
         selectedBedId: action.tool === 'draw-bed' ? null : state.selectedBedId,
         selectedSiteItem:
           action.tool === 'draw-obstacle' ||
@@ -1298,6 +1312,8 @@ export function reduceProjectState(state: ProjectState, action: ProjectAction): 
         ...state,
         canvasTool: state.canvasTool === 'pan' ? 'select' : 'pan',
         draftPoints: [],
+        draftPointSmooth: [],
+        drawBedSmooth: true,
       };
     case 'SET_SITE_REVIEW_COMPLETE':
       return { ...state, siteReviewComplete: action.complete };
@@ -1327,6 +1343,8 @@ export function reduceProjectState(state: ProjectState, action: ProjectAction): 
         selectedPlacementId: null,
         selectedSiteItem: null,
         draftPoints: [],
+        draftPointSmooth: [],
+        drawBedSmooth: true,
       };
     }
     case 'SET_FEATURE_STATUS':
@@ -1366,14 +1384,36 @@ export function reduceProjectState(state: ProjectState, action: ProjectAction): 
     case 'SELECT_BED':
       return { ...state, selectedBedId: action.bedId };
     case 'ADD_DRAFT_POINT':
-      return { ...state, draftPoints: [...state.draftPoints, action.point] };
+      return {
+        ...state,
+        draftPoints: [...state.draftPoints, action.point],
+        draftPointSmooth: [...state.draftPointSmooth, action.smooth ?? state.drawBedSmooth],
+      };
+    case 'SET_DRAW_BED_SMOOTH':
+      return { ...state, drawBedSmooth: action.smooth };
     case 'UNDO_DRAFT_POINT':
-      return { ...state, draftPoints: state.draftPoints.slice(0, -1) };
+      return {
+        ...state,
+        draftPoints: state.draftPoints.slice(0, -1),
+        draftPointSmooth: state.draftPointSmooth.slice(0, -1),
+      };
     case 'CANCEL_DRAFT':
-      return { ...state, draftPoints: [], canvasTool: 'select' };
+      return {
+        ...state,
+        draftPoints: [],
+        draftPointSmooth: [],
+        drawBedSmooth: true,
+        canvasTool: 'select',
+      };
     case 'FINISH_DRAFT': {
       if (state.draftPoints.length < 3) {
-        return { ...state, draftPoints: [], canvasTool: 'select' };
+        return {
+          ...state,
+          draftPoints: [],
+          draftPointSmooth: [],
+          drawBedSmooth: true,
+          canvasTool: 'select',
+        };
       }
       if (state.canvasTool === 'draw-bed') {
         const active = selectActiveScenario(state);
@@ -1381,7 +1421,11 @@ export function reduceProjectState(state: ProjectState, action: ProjectAction): 
         const newBed: GardenBed = {
           id: nextBedId(),
           name: `Garden Bed ${bedNum}`,
-          vertices: state.draftPoints.map((pt) => ({ x: pt.x, y: pt.y, smooth: true })),
+          vertices: state.draftPoints.map((pt, idx) => ({
+            x: pt.x,
+            y: pt.y,
+            smooth: state.draftPointSmooth[idx] ?? true,
+          })),
           cutouts: [],
           mulchType: 'Shredded Hardwood Bark',
           mulchDepthInches: 3,
@@ -1394,6 +1438,8 @@ export function reduceProjectState(state: ProjectState, action: ProjectAction): 
           })),
           selectedBedId: newBed.id,
           draftPoints: [],
+          draftPointSmooth: [],
+          drawBedSmooth: true,
           canvasTool: 'select',
         };
       }
@@ -1408,6 +1454,7 @@ export function reduceProjectState(state: ProjectState, action: ProjectAction): 
             })),
           ),
           draftPoints: [],
+          draftPointSmooth: [],
           canvasTool: 'select',
         };
       }
@@ -1429,6 +1476,7 @@ export function reduceProjectState(state: ProjectState, action: ProjectAction): 
           },
           selectedSiteItem: { kind: 'obstacle', id: newObs.id },
           draftPoints: [],
+          draftPointSmooth: [],
           canvasTool: 'select',
         };
       }
@@ -1450,10 +1498,17 @@ export function reduceProjectState(state: ProjectState, action: ProjectAction): 
           },
           selectedSiteItem: { kind: 'slope-zone', id: newZone.id },
           draftPoints: [],
+          draftPointSmooth: [],
           canvasTool: 'select',
         };
       }
-      return { ...state, draftPoints: [], canvasTool: 'select' };
+      return {
+        ...state,
+        draftPoints: [],
+        draftPointSmooth: [],
+        drawBedSmooth: true,
+        canvasTool: 'select',
+      };
     }
     case 'UPDATE_BED':
       return updateActiveScenario(state, (sc) =>
@@ -1469,6 +1524,8 @@ export function reduceProjectState(state: ProjectState, action: ProjectAction): 
         })),
         selectedBedId: state.selectedBedId === action.bedId ? null : state.selectedBedId,
         draftPoints: state.selectedBedId === action.bedId ? [] : state.draftPoints,
+        draftPointSmooth:
+          state.selectedBedId === action.bedId ? [] : state.draftPointSmooth,
         canvasTool:
           state.selectedBedId === action.bedId && state.canvasTool === 'draw-cutout'
             ? 'select'
