@@ -377,4 +377,90 @@ describe('ProjectModel (pure in-process state & selectors)', () => {
     });
     expect(state.gridStepFt).toBeCloseTo(1 / 0.3048, 6);
   });
+
+  it('manages measurement rulers, syncs linked placement moves, remaps on duplicate, and cleans dangling links on delete', () => {
+    let state = createInitialProjectState();
+    const active = selectActiveScenario(state);
+    const bedId = active.gardenBeds[0]!.id;
+    const customSpecies: PlantSpecies = {
+      ...STARTER_PLANT_CATALOG[0]!,
+      id: 'custom-ruler-sp',
+      code: 'CRS',
+      commonName: 'Ruler Test Species',
+      isCustom: true,
+    };
+
+    state = reduceProjectState(state, { type: 'ADD_CUSTOM_SPECIES', species: customSpecies });
+    state = reduceProjectState(state, {
+      type: 'ADD_PLANT_PLACEMENT',
+      placement: { id: 'rp-1', bedId, speciesId: customSpecies.id, x: 10, y: 12 },
+    });
+    state = reduceProjectState(state, {
+      type: 'ADD_PLANT_PLACEMENT',
+      placement: { id: 'rp-2', bedId, speciesId: STARTER_PLANT_CATALOG[0]!.id, x: 18, y: 12 },
+    });
+
+    // ADD_RULER selects ruler and clears placement selection
+    state = reduceProjectState(state, {
+      type: 'ADD_RULER',
+      ruler: {
+        id: 'ruler-test-1',
+        label: 'Path spacing',
+        p1: { x: 10, y: 12 },
+        p2: { x: 18, y: 12 },
+        startPlacementId: 'rp-1',
+        endPlacementId: 'rp-2',
+      },
+    });
+    expect(state.selectedRulerId).toBe('ruler-test-1');
+    expect(state.selectedPlacementId).toBeNull();
+    expect(selectActiveScenario(state).rulers).toHaveLength(1);
+
+    // MOVE_PLANT_PLACEMENT updates linked ruler endpoint
+    state = reduceProjectState(state, {
+      type: 'MOVE_PLANT_PLACEMENT',
+      placementId: 'rp-1',
+      point: { x: 11, y: 14 },
+    });
+    expect(selectActiveScenario(state).rulers?.[0]?.p1).toEqual({ x: 11, y: 14 });
+
+    // DUPLICATE_SCENARIO clones rulers and remaps linked placement IDs
+    const dupState = reduceProjectState(state, {
+      type: 'DUPLICATE_SCENARIO',
+      newName: 'Ruler Copy',
+    });
+    const dupScenario = selectActiveScenario(dupState);
+    expect(dupScenario.rulers).toHaveLength(1);
+    const dupRuler = dupScenario.rulers![0]!;
+    expect(dupRuler.id).not.toBe('ruler-test-1');
+    expect(dupRuler.startPlacementId).toBeDefined();
+    expect(dupRuler.startPlacementId).not.toBe('rp-1');
+    expect(dupScenario.plantPlacements.some((p) => p.id === dupRuler.startPlacementId)).toBe(true);
+
+    // DELETE_PLANT_PLACEMENT clears dangling endPlacementId while preserving ruler coords
+    state = reduceProjectState(state, { type: 'DELETE_PLANT_PLACEMENT', placementId: 'rp-2' });
+    const afterDelPlant = selectActiveScenario(state).rulers![0]!;
+    expect(afterDelPlant.endPlacementId).toBeUndefined();
+    expect(afterDelPlant.p2).toEqual({ x: 18, y: 12 });
+    expect(afterDelPlant.startPlacementId).toBe('rp-1');
+
+    // DELETE_CUSTOM_SPECIES clears dangling startPlacementId
+    state = reduceProjectState(state, {
+      type: 'DELETE_CUSTOM_SPECIES',
+      speciesId: customSpecies.id,
+    });
+    expect(selectActiveScenario(state).rulers![0]!.startPlacementId).toBeUndefined();
+
+    // UPDATE_RULER & DELETE_RULER
+    state = reduceProjectState(state, {
+      type: 'UPDATE_RULER',
+      rulerId: 'ruler-test-1',
+      patch: { label: 'Updated label' },
+    });
+    expect(selectActiveScenario(state).rulers![0]!.label).toBe('Updated label');
+
+    state = reduceProjectState(state, { type: 'DELETE_RULER', rulerId: 'ruler-test-1' });
+    expect(selectActiveScenario(state).rulers).toHaveLength(0);
+    expect(state.selectedRulerId).toBeNull();
+  });
 });

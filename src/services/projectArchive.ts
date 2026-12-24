@@ -371,6 +371,12 @@ const DesignScenarioSchema = z.object({
   rulers: z.array(MeasurementRulerSchema).optional(),
 }) satisfies z.ZodType<DesignScenario>;
 
+const _assertDesignScenarioKeys: AssertNoMissingKeys<
+  DesignScenario,
+  z.infer<typeof DesignScenarioSchema>
+> = true;
+void _assertDesignScenarioKeys;
+
 const PlantSpeciesSchema = z.object({
   id: z.string().min(1),
   code: z.string().min(1),
