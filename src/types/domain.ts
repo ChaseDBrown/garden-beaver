@@ -259,6 +259,16 @@ export interface ClearanceSettings {
   lotLineBufferFt: number;
 }
 
+export interface MeasurementRuler {
+  id: string;
+  label?: string;
+  p1: Point;
+  p2: Point;
+  /** Optional Plant Placement IDs when endpoints are snapped to plant centers. */
+  startPlacementId?: string;
+  endPlacementId?: string;
+}
+
 export interface DesignScenario {
   id: string;
   name: string;
@@ -269,6 +279,7 @@ export interface DesignScenario {
   sunOverrides: SunOverrideStroke[];
   obstacleHeightOverrides?: Record<string, number>;
   featureHeightOverrides?: Record<string, number>;
+  rulers?: MeasurementRuler[];
 }
 
 export interface SunMapGrid {

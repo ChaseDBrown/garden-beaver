@@ -35,6 +35,7 @@ import {
   HANDLE_STROKE_OPACITY,
 } from './handleStyles';
 import { type CanopyViewMode, PlacementsLayer } from './PlacementsLayer';
+import { RulersLayer } from './RulersLayer';
 import { SitePhotosLayer } from './SitePhotosLayer';
 import { SlopeZoneHandlesLayer, SlopeZonesCuesLayer, SlopeZonesLayer } from './SlopeZonesLayer';
 import { SunMapLayer } from './SunMapLayer';
@@ -75,6 +76,7 @@ export interface SiteCanvasProps {
   sunTimeframe?: SunTimeframe;
   sunMapOpacity?: number;
   showSlopeZones?: boolean;
+  showRulers?: boolean;
   showPlantLabels?: boolean;
   showStructureLabels?: boolean;
   showAreaLabels?: boolean;
@@ -88,8 +90,10 @@ export interface SiteCanvasProps {
   plantColorMode?: PlantColorMode;
   canopyViewMode?: CanopyViewMode;
   selectedPlacementId?: string | null;
+  selectedRulerId?: string | null;
   armedSpecies?: PlantSpecies | null;
   onSelectPlacement?: (placementId: string | null) => void;
+  onSelectRuler?: (rulerId: string | null) => void;
   onPlaceArmedPlant?: (pt: Point) => void;
   onDisarmSpecies?: () => void;
 }
@@ -127,6 +131,7 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = React.memo(({
   sunTimeframe = 'growing-season',
   sunMapOpacity = 0.62,
   showSlopeZones = true,
+  showRulers = true,
   showPlantLabels = false,
   showStructureLabels = false,
   showAreaLabels = false,
@@ -140,8 +145,10 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = React.memo(({
   plantColorMode = 'stratum',
   canopyViewMode = 'mature',
   selectedPlacementId = null,
+  selectedRulerId = null,
   armedSpecies = null,
   onSelectPlacement,
+  onSelectRuler,
   onPlaceArmedPlant,
   onDisarmSpecies,
 }) => {
@@ -271,6 +278,11 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = React.memo(({
   const handleDeleteSlopeZoneVertex = useCallback(
     (zoneId: string, index: number) =>
       dispatch({ type: 'DELETE_SLOPE_ZONE_VERTEX', zoneId, index }),
+    [dispatch],
+  );
+  const handleUpdateRuler = useCallback(
+    (rulerId: string, patch: Partial<import('../../types/domain').MeasurementRuler>) =>
+      dispatch({ type: 'UPDATE_RULER', rulerId, patch }),
     [dispatch],
   );
 
@@ -419,6 +431,21 @@ export const SiteCanvas: React.FC<SiteCanvasProps> = React.memo(({
           onStartPlacementDrag={handlers.onStartPlacementDrag}
           onHoverPlacement={handlers.onHoverPlacement}
         />
+
+        {activeTab === 'planting' && showRulers && (
+          <RulersLayer
+            rulers={activeScenario.rulers ?? []}
+            placements={activeScenario.plantPlacements}
+            speciesMap={speciesMap}
+            units={units}
+            selectedRulerId={selectedRulerId}
+            snapToGrid={snapToGrid}
+            gridStepFt={gridStepFt}
+            interactive={true}
+            onSelectRuler={onSelectRuler}
+            onUpdateRuler={handleUpdateRuler}
+          />
+        )}
 
         {activeTab === 'site-review' && surveyComparisonMode !== 'original-survey' && (
           <SitePhotosLayer

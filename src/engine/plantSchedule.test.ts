@@ -208,9 +208,10 @@ describe('Plant Schedule Engine', () => {
 
     const lines = csv.trim().split('\n');
     expect(lines[0]).toBe(
-      'Code,Common Name,Botanical Name,Vertical Stratum,Quantity,Mature Spread,Sun Hours,Garden Beds',
+      'Code,Common Name,Botanical Name,Vertical Stratum,Quantity,Mature Spread,Spacing,Sun Hours,Garden Beds',
     );
     expect(lines[1]).toContain('ECH,Purple Coneflower,Echinacea purpurea,Perennial,2,');
+    expect(lines[1]).toContain('4.2 ft o.c.');
     // Escapes embedded commas and double-quotes properly
     expect(lines[1]).toContain('"East, ""Sunny"" Bed"');
     expect(csv).toContain('Total Bulk Mulch');

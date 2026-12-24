@@ -7,6 +7,7 @@ import type {
   ExistingFeature,
   ExtractionRunMetadata,
   GardenBed,
+  MeasurementRuler,
   Obstacle,
   PlantPlacement,
   PlantSpecies,
@@ -348,6 +349,15 @@ const SunOverrideStrokeSchema = z.object({
   hours: z.number().finite().min(0).max(24),
 }) satisfies z.ZodType<SunOverrideStroke>;
 
+const MeasurementRulerSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().optional(),
+  p1: PointSchema,
+  p2: PointSchema,
+  startPlacementId: z.string().min(1).optional(),
+  endPlacementId: z.string().min(1).optional(),
+}) satisfies z.ZodType<MeasurementRuler>;
+
 const DesignScenarioSchema = z.object({
   id: z.string().min(1),
   name: z.string(),
@@ -358,6 +368,7 @@ const DesignScenarioSchema = z.object({
   sunOverrides: z.array(SunOverrideStrokeSchema),
   obstacleHeightOverrides: z.record(z.string(), z.number().finite().min(0)).optional(),
   featureHeightOverrides: z.record(z.string(), z.number().finite().min(0)).optional(),
+  rulers: z.array(MeasurementRulerSchema).optional(),
 }) satisfies z.ZodType<DesignScenario>;
 
 const PlantSpeciesSchema = z.object({

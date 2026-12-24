@@ -1705,14 +1705,20 @@ dialog::backdrop {
   }
 
   .floating-dock {
-    gap: 2px;
-    padding: 3px 5px;
+    gap: 1px;
+    padding: 3px 4px;
   }
 
   .dock-btn {
     gap: 3px;
-    padding: 4px 5px;
-    font-size: 0.6875rem;
+    padding: 4px 4px;
+    font-size: 0.65rem;
+  }
+
+  .dock-btn svg {
+    width: 12px;
+    height: 12px;
+    flex-shrink: 0;
   }
 
   .dock-sep {

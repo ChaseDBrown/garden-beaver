@@ -33,7 +33,13 @@ import {
   resolveObstacleLabelColors,
   wrapLabelLines,
 } from '../../utils/labelLayout';
+import {
+  computeRulerMetrics,
+  formatRulerReadout,
+  resolveRulerDisplayLabel,
+} from '../../engine/rulers';
 import { SvgWrappedLabel } from '../canvas/SvgWrappedLabel';
+import { RulersLayer } from '../canvas/RulersLayer';
 import { getPlantColor, STRATUM_COLORS, SUN_NEED_COLORS } from '../../utils/plantColors';
 import { formatLength, FT_TO_M } from '../../utils/units';
 import { PlantSchedulePanel } from '../overlays/PlantSchedulePanel';
@@ -105,20 +111,7 @@ export const PlantingPlanModal: React.FC<PlantingPlanModalProps> = ({
     });
   }, [scenario.plantPlacements, speciesMap]);
 
-  const keptFeatures = useMemo(
-    () =>
-      site.existingFeatures.filter(
-        (feat) => (scenario.featureStatuses[feat.id] ?? 'Keep') === 'Keep',
-      ),
-    [scenario.featureStatuses, site.existingFeatures],
-  );
-  const removedFeatures = useMemo(
-    () =>
-      site.existingFeatures.filter(
-        (feat) => (scenario.featureStatuses[feat.id] ?? 'Keep') === 'Remove',
-      ),
-    [scenario.featureStatuses, site.existingFeatures],
-  );
+  const rulers = useMemo(() => scenario.rulers ?? [], [scenario.rulers]);
 
   const handleDownloadPng = async () => {
     const svg = svgRef.current;
@@ -457,6 +450,15 @@ export const PlantingPlanModal: React.FC<PlantingPlanModalProps> = ({
                 );
               })}
 
+              {/* Saved Measurement Rulers */}
+              <RulersLayer
+                rulers={rulers}
+                placements={scenario.plantPlacements}
+                speciesMap={speciesMap}
+                units={units}
+                interactive={false}
+              />
+
               {/* Calibrated Scale Bar */}
               <g data-annotation="scale-bar" transform={`translate(${scaleX}, ${scaleY})`}>
                 <rect x={-0.6} y={-2.2} width={scaleWorldLen + 5.2} height={4.6} rx={0.6} fill="#FCFBF7" fillOpacity={0.92} stroke="#D5CFC0" strokeWidth={0.18} />
@@ -518,8 +520,8 @@ export const PlantingPlanModal: React.FC<PlantingPlanModalProps> = ({
             </svg>
           </div>
 
-          {/* Key & Existing Feature Callouts */}
-          <section className="plan-legend-row" aria-label="Planting Plan legend and existing feature callouts">
+          {/* Key & Saved Spacing Measurements */}
+          <section className="plan-legend-row" aria-label="Planting Plan legend and spacing measurements">
             <div className="plan-key-group">
               <span className="section-label">Symbol Color Key</span>
               <div className="plan-swatches">
@@ -553,19 +555,20 @@ export const PlantingPlanModal: React.FC<PlantingPlanModalProps> = ({
               </div>
             </div>
 
-            <div className="plan-callout-group">
-              <span className="section-label">Existing Features</span>
-              <p className="micro-caption">
-                <strong>Keep ({keptFeatures.length}):</strong>{' '}
-                {keptFeatures.length > 0 ? keptFeatures.map((f) => f.name).join(', ') : 'None'}
-              </p>
-              {removedFeatures.length > 0 && (
-                <p className="micro-caption plan-remove-note">
-                  <strong>Remove ({removedFeatures.length}):</strong>{' '}
-                  {removedFeatures.map((f) => f.name).join(', ')}
-                </p>
-              )}
-            </div>
+            {rulers.length > 0 && (
+              <div className="plan-callout-group" data-section="spacing-measurements">
+                <span className="section-label">Spacing Measurements</span>
+                {rulers.map((ruler, idx) => {
+                  const metrics = computeRulerMetrics(ruler, scenario.plantPlacements, speciesMap);
+                  return (
+                    <p key={ruler.id} className="micro-caption mono-val">
+                      <strong>{resolveRulerDisplayLabel(ruler, idx)}:</strong>{' '}
+                      {formatRulerReadout(metrics, units)}
+                    </p>
+                  );
+                })}
+              </div>
+            )}
           </section>
 
           {/* Embedded Plant Schedule */}

@@ -53,6 +53,7 @@ export interface BottomDockProps {
   onToggleLayersPopover?: () => void;
   onToggleSunBrush?: () => void;
   onToggleCatalog?: () => void;
+  onAddRuler?: () => void;
   onToggleCanopyViewMode?: () => void;
   onToggleBuffersPopover?: () => void;
   onToggleScheduleDrawer?: () => void;
@@ -94,6 +95,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   onToggleLayersPopover,
   onToggleSunBrush,
   onToggleCatalog,
+  onAddRuler,
   onToggleCanopyViewMode,
   onToggleBuffersPopover,
   onToggleScheduleDrawer,
@@ -368,6 +370,18 @@ export const BottomDock: React.FC<BottomDockProps> = ({
               >
                 <Flower2 size={14} aria-hidden="true" />
                 <span>Add Plant</span>
+              </button>
+            )}
+            {onAddRuler && (
+              <button
+                type="button"
+                className="dock-btn"
+                aria-label="Add Ruler"
+                title="Add a draggable spacing ruler"
+                onClick={onAddRuler}
+              >
+                <Ruler size={14} aria-hidden="true" />
+                <span>Ruler</span>
               </button>
             )}
             {onToggleCanopyViewMode && (

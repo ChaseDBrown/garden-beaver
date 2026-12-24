@@ -1,4 +1,9 @@
-import { buildPlantSchedule } from '../engine/plantSchedule';
+import { buildPlantSchedule, formatScheduleSpacing } from '../engine/plantSchedule';
+import {
+  computeRulerMetrics,
+  formatRulerReadout,
+  resolveRulerDisplayLabel,
+} from '../engine/rulers';
 import { BOTANICAL_ATLAS_THEME } from '../theme/botanicalAtlas';
 import type { DesignScenario, PlantSpecies, SiteBase, UnitSystem } from '../types/domain';
 import { formatLength, formatMulchBulk } from '../utils/units';
@@ -60,7 +65,9 @@ export async function renderPlantingPlanPngBlob(
   const drawingHeight = Math.round(drawingWidth * (vbH / vbW));
 
   const scheduleGap = 28;
-  const summaryBandHeight = schedule.removedExistingFeatures.length > 0 ? 104 : 68;
+  const hasRemoved = schedule.removedExistingFeatures.length > 0;
+  const hasRulers = schedule.rulers.length > 0;
+  const summaryBandHeight = 68 + (hasRemoved ? 36 : 0) + (hasRulers ? 36 : 0);
   const tableHeaderHeight = 44;
   const tableRowHeight = 38;
   const tableBodyHeight = Math.max(1, schedule.rows.length) * tableRowHeight;
@@ -135,22 +142,37 @@ export async function renderPlantingPlanPngBlob(
       innerWidth,
     );
 
+    let nextNoteY = sectionTop + 74;
     if (schedule.removedExistingFeatures.length > 0) {
       ctx.fillStyle = '#9e260e';
       ctx.font = '600 18px sans-serif';
       const removedNames = schedule.removedExistingFeatures.map((f) => f.name).join(', ');
-      ctx.fillText(`Remove Existing Features: ${removedNames}`, innerLeft, sectionTop + 74, innerWidth);
+      ctx.fillText(`Remove Existing Features: ${removedNames}`, innerLeft, nextNoteY, innerWidth);
+      nextNoteY += 34;
     }
 
-    // Column layout (Code, Plant, Stratum, Qty, Spread, Sun, Beds)
+    if (schedule.rulers.length > 0) {
+      ctx.fillStyle = '#1c3429';
+      ctx.font = '600 17px ui-monospace, monospace';
+      const rulerSummary = schedule.rulers
+        .map((ruler, idx) => {
+          const metrics = computeRulerMetrics(ruler, scenario.plantPlacements, speciesMap);
+          return `${resolveRulerDisplayLabel(ruler, idx)}: ${formatRulerReadout(metrics, units)}`;
+        })
+        .join('  ·  ');
+      ctx.fillText(`Spacing Measurements: ${rulerSummary}`, innerLeft, nextNoteY, innerWidth);
+    }
+
+    // Column layout (Code, Plant, Stratum, Qty, Spread, Spacing, Sun, Beds)
     const columns = [
       { label: 'Code', x: 0, width: Math.round(innerWidth * 0.06) },
-      { label: 'Plant', x: Math.round(innerWidth * 0.06), width: Math.round(innerWidth * 0.30) },
-      { label: 'Stratum', x: Math.round(innerWidth * 0.36), width: Math.round(innerWidth * 0.12) },
-      { label: 'Qty', x: Math.round(innerWidth * 0.48), width: Math.round(innerWidth * 0.06) },
-      { label: 'Spread', x: Math.round(innerWidth * 0.54), width: Math.round(innerWidth * 0.10) },
-      { label: 'Sun', x: Math.round(innerWidth * 0.64), width: Math.round(innerWidth * 0.10) },
-      { label: 'Beds', x: Math.round(innerWidth * 0.74), width: Math.round(innerWidth * 0.26) },
+      { label: 'Plant', x: Math.round(innerWidth * 0.06), width: Math.round(innerWidth * 0.27) },
+      { label: 'Stratum', x: Math.round(innerWidth * 0.33), width: Math.round(innerWidth * 0.11) },
+      { label: 'Qty', x: Math.round(innerWidth * 0.44), width: Math.round(innerWidth * 0.05) },
+      { label: 'Spread', x: Math.round(innerWidth * 0.49), width: Math.round(innerWidth * 0.09) },
+      { label: 'Spacing', x: Math.round(innerWidth * 0.58), width: Math.round(innerWidth * 0.12) },
+      { label: 'Sun', x: Math.round(innerWidth * 0.70), width: Math.round(innerWidth * 0.09) },
+      { label: 'Beds', x: Math.round(innerWidth * 0.79), width: Math.round(innerWidth * 0.21) },
     ] as const;
 
     const tableHeaderTop = sectionTop + summaryBandHeight;
@@ -200,14 +222,20 @@ export async function renderPlantingPlanPngBlob(
           columns[4].width - 10,
         );
         ctx.fillText(
-          `${row.species.sunMinHours}–${row.species.sunMaxHours}h`,
+          formatScheduleSpacing(row, units),
           innerLeft + columns[5].x,
           textY,
           columns[5].width - 10,
         );
+        ctx.fillText(
+          `${row.species.sunMinHours}–${row.species.sunMaxHours}h`,
+          innerLeft + columns[6].x,
+          textY,
+          columns[6].width - 10,
+        );
 
         ctx.font = '500 15px sans-serif';
-        ctx.fillText(row.bedNames.join(', '), innerLeft + columns[6].x, textY, columns[6].width - 10);
+        ctx.fillText(row.bedNames.join(', '), innerLeft + columns[7].x, textY, columns[7].width - 10);
 
         ctx.fillStyle = '#d5cfc0';
         ctx.fillRect(pad + 2, rowTop + tableRowHeight - 1, drawingWidth - 4, 1);

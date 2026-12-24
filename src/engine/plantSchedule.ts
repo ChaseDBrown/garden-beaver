@@ -1,13 +1,16 @@
 import type {
   DesignScenario,
   ExistingFeature,
+  MeasurementRuler,
+  PlantPlacement,
   PlantSpecies,
   SiteBase,
   UnitSystem,
   VerticalStratum,
 } from '../types/domain';
-import { CUFT_TO_CUM, formatLength, formatMulchBulk } from '../utils/units';
-import { bedAreaSqFt, estimateMulch } from './geometry';
+import { formatLength, CUFT_TO_CUM, formatMulchBulk } from '../utils/units';
+import { bedAreaSqFt, distance, estimateMulch } from './geometry';
+import { computeRulerMetrics, formatRulerReadout, resolveRulerDisplayLabel } from './rulers';
 
 export const SCHEDULE_STRATUM_RANK: Record<VerticalStratum, number> = {
   Tree: 1,
@@ -20,6 +23,11 @@ export interface PlantScheduleRow {
   species: PlantSpecies;
   quantity: number;
   bedNames: string[];
+  /** Measured nearest-neighbor on-center spacing range (ft) when ≥ 2 instances are placed. */
+  measuredSpacingFt?: {
+    min: number;
+    max: number;
+  };
 }
 
 export interface BedMulchBreakdown {
@@ -45,6 +53,38 @@ export interface PlantScheduleSummary {
   totalMulchCuYd: number;
   totalMulchCuM: number;
   totalMulchBags2CuFt: number;
+  rulers: MeasurementRuler[];
+}
+
+export function formatScheduleSpacing(row: PlantScheduleRow, units: UnitSystem): string {
+  if (!row.measuredSpacingFt) {
+    return `${formatLength(row.species.matureWidthFt, units, 1)} o.c.`;
+  }
+  const { min, max } = row.measuredSpacingFt;
+  if (Math.abs(max - min) < 0.15) {
+    return `${formatLength((min + max) / 2, units, 1)} o.c.`;
+  }
+  return `${formatLength(min, units, 1)}–${formatLength(max, units, 1)} o.c.`;
+}
+
+function computeMeasuredSpacingFt(
+  placements: readonly PlantPlacement[],
+): { min: number; max: number } | undefined {
+  if (placements.length < 2) return undefined;
+  let min = Infinity;
+  let max = 0;
+  for (let i = 0; i < placements.length; i++) {
+    let nearest = Infinity;
+    for (let j = 0; j < placements.length; j++) {
+      if (i === j) continue;
+      const d = distance(placements[i]!, placements[j]!);
+      if (d < nearest) nearest = d;
+    }
+    if (nearest < min) min = nearest;
+    if (nearest > max) max = nearest;
+  }
+  if (!Number.isFinite(min)) return undefined;
+  return { min, max };
 }
 
 /**
@@ -57,7 +97,15 @@ export function buildPlantSchedule(
   speciesMap: ReadonlyMap<string, PlantSpecies>,
 ): PlantScheduleSummary {
   const bedNameById = new Map(scenario.gardenBeds.map((bed) => [bed.id, bed.name]));
-  const grouped = new Map<string, { species: PlantSpecies; quantity: number; bedNames: Set<string> }>();
+  const grouped = new Map<
+    string,
+    {
+      species: PlantSpecies;
+      quantity: number;
+      bedNames: Set<string>;
+      placements: PlantPlacement[];
+    }
+  >();
 
   let totalPlants = 0;
   for (const placement of scenario.plantPlacements) {
@@ -72,11 +120,13 @@ export function buildPlantSchedule(
     if (existing) {
       existing.quantity += 1;
       existing.bedNames.add(bedName);
+      existing.placements.push(placement);
     } else {
       grouped.set(species.id, {
         species,
         quantity: 1,
         bedNames: new Set([bedName]),
+        placements: [placement],
       });
     }
   }
@@ -86,6 +136,7 @@ export function buildPlantSchedule(
       species: entry.species,
       quantity: entry.quantity,
       bedNames: Array.from(entry.bedNames),
+      measuredSpacingFt: computeMeasuredSpacingFt(entry.placements),
     }))
     .sort((a, b) => {
       const rankDiff =
@@ -135,6 +186,7 @@ export function buildPlantSchedule(
     totalMulchCuYd: totalMulchCuFt / 27,
     totalMulchCuM: totalMulchCuFt * CUFT_TO_CUM,
     totalMulchBags2CuFt: totalMulchCuFt > 0 ? Math.max(1, Math.ceil(totalMulchCuFt / 2)) : 0,
+    rulers: scenario.rulers ?? [],
   };
 }
 
@@ -168,6 +220,7 @@ export function formatPlantScheduleCsv(
       'Vertical Stratum',
       'Quantity',
       'Mature Spread',
+      'Spacing',
       'Sun Hours',
       'Garden Beds',
     ]),
@@ -182,6 +235,7 @@ export function formatPlantScheduleCsv(
         row.species.stratum,
         row.quantity,
         formatLength(row.species.matureWidthFt, units, 1),
+        formatScheduleSpacing(row, units),
         `${row.species.sunMinHours}-${row.species.sunMaxHours}h`,
         row.bedNames.join('; '),
       ]),
@@ -217,6 +271,16 @@ export function formatPlantScheduleCsv(
         formatLength(removed.canopyRadiusFt * 2, units, 1),
       ]),
     );
+  }
+
+  if (schedule.rulers.length > 0) {
+    const speciesMap = new Map(schedule.rows.map((r) => [r.species.id, r.species]));
+    lines.push('');
+    lines.push(csvRow(['Spacing Measurement', 'Length / Clearance']));
+    schedule.rulers.forEach((ruler, idx) => {
+      const metrics = computeRulerMetrics(ruler, scenario.plantPlacements, speciesMap);
+      lines.push(csvRow([resolveRulerDisplayLabel(ruler, idx), formatRulerReadout(metrics, units)]));
+    });
   }
 
   return `${lines.join('\n')}\n`;
