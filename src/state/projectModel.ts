@@ -17,6 +17,7 @@ import type {
   ExistingFeature,
   FeatureStatus,
   GardenBed,
+  MeasurementRuler,
   Obstacle,
   PlantPlacement,
   PlantSpecies,
@@ -106,6 +107,7 @@ export interface ProjectState {
   clearanceSettings: ClearanceSettings;
   selectedBedId: string | null;
   selectedPlacementId: string | null;
+  selectedRulerId: string | null;
   selectedSiteItem: SelectedSiteItem | null;
   draftPoints: Point[];
 }
@@ -203,6 +205,10 @@ export type ProjectAction =
   | { type: 'UPDATE_PLANT_PLACEMENT'; placementId: string; patch: Partial<PlantPlacement> }
   | { type: 'DUPLICATE_PLANT_PLACEMENT'; sourcePlacementId: string; newId?: string }
   | { type: 'DELETE_PLANT_PLACEMENT'; placementId: string }
+  | { type: 'SELECT_RULER'; rulerId: string | null }
+  | { type: 'ADD_RULER'; ruler: Omit<MeasurementRuler, 'id'> & { id?: string } }
+  | { type: 'UPDATE_RULER'; rulerId: string; patch: Partial<MeasurementRuler> }
+  | { type: 'DELETE_RULER'; rulerId: string }
   | { type: 'SET_CLEARANCE_SETTINGS'; settings: ClearanceSettings };
 
 export type ProjectDispatch = (action: ProjectAction) => void;
@@ -229,6 +235,12 @@ export function selectSelectedPlacement(state: ProjectState): PlantPlacement | n
   if (!state.selectedPlacementId) return null;
   const active = selectActiveScenario(state);
   return active.plantPlacements.find((p) => p.id === state.selectedPlacementId) ?? null;
+}
+
+export function selectSelectedRuler(state: ProjectState): MeasurementRuler | null {
+  if (!state.selectedRulerId) return null;
+  const active = selectActiveScenario(state);
+  return (active.rulers ?? []).find((r) => r.id === state.selectedRulerId) ?? null;
 }
 
 export function selectExportableProjectData(state: ProjectState): ExportableProjectData {
@@ -330,6 +342,7 @@ export function createInitialProjectState(): ProjectState {
     clearanceSettings: DEFAULT_CLEARANCE_SETTINGS,
     selectedBedId: null,
     selectedPlacementId: null,
+    selectedRulerId: null,
     selectedSiteItem: null,
     draftPoints: [],
   };
@@ -364,10 +377,28 @@ function cloneScenario(
     };
   });
 
-  const clonedPlacements = source.plantPlacements.map((p) => ({
-    ...p,
-    id: generateProjectId('plant'),
-    bedId: bedIdMap.get(p.bedId) ?? p.bedId,
+  const placementIdMap = new Map<string, string>();
+  const clonedPlacements = source.plantPlacements.map((p) => {
+    const nextId = generateProjectId('plant');
+    placementIdMap.set(p.id, nextId);
+    return {
+      ...p,
+      id: nextId,
+      bedId: bedIdMap.get(p.bedId) ?? p.bedId,
+    };
+  });
+
+  const clonedRulers = (source.rulers ?? []).map((r) => ({
+    ...r,
+    id: generateProjectId('ruler'),
+    p1: { ...r.p1 },
+    p2: { ...r.p2 },
+    ...(r.startPlacementId
+      ? { startPlacementId: placementIdMap.get(r.startPlacementId) }
+      : {}),
+    ...(r.endPlacementId
+      ? { endPlacementId: placementIdMap.get(r.endPlacementId) }
+      : {}),
   }));
 
   const clonedOverrides = source.sunOverrides.map((ov) => ({
@@ -383,6 +414,7 @@ function cloneScenario(
     gardenBeds: clonedBeds,
     plantPlacements: clonedPlacements,
     sunOverrides: clonedOverrides,
+    ...(clonedRulers.length > 0 ? { rulers: clonedRulers } : {}),
     ...(source.obstacleHeightOverrides
       ? { obstacleHeightOverrides: { ...source.obstacleHeightOverrides } }
       : {}),
@@ -670,6 +702,7 @@ export function reduceProjectState(state: ProjectState, action: ProjectAction): 
         activeScenarioId: action.scenarioId,
         selectedBedId: null,
         selectedPlacementId: null,
+        selectedRulerId: null,
         draftPoints: [],
         canvasTool:
           state.canvasTool === 'pan' || state.canvasTool === 'sun-brush'
@@ -700,6 +733,7 @@ export function reduceProjectState(state: ProjectState, action: ProjectAction): 
         clearanceSettings: DEFAULT_CLEARANCE_SETTINGS,
         selectedBedId: null,
         selectedPlacementId: null,
+        selectedRulerId: null,
         selectedSiteItem: null,
         draftPoints: [],
       };
@@ -722,6 +756,7 @@ export function reduceProjectState(state: ProjectState, action: ProjectAction): 
         activeScenarioId: created.id,
         selectedBedId: null,
         selectedPlacementId: null,
+        selectedRulerId: null,
         draftPoints: [],
       };
     }
@@ -739,6 +774,7 @@ export function reduceProjectState(state: ProjectState, action: ProjectAction): 
         activeScenarioId: duplicated.id,
         selectedBedId: null,
         selectedPlacementId: null,
+        selectedRulerId: null,
         draftPoints: [],
       };
     }
@@ -1534,10 +1570,27 @@ export function reduceProjectState(state: ProjectState, action: ProjectAction): 
       return {
         ...state,
         customSpecies: state.customSpecies.filter((sp) => sp.id !== action.speciesId),
-        scenarios: state.scenarios.map((sc) => ({
-          ...sc,
-          plantPlacements: sc.plantPlacements.filter((p) => p.speciesId !== action.speciesId),
-        })),
+        scenarios: state.scenarios.map((sc) => {
+          const removedIds = new Set(
+            sc.plantPlacements
+              .filter((p) => p.speciesId === action.speciesId)
+              .map((p) => p.id),
+          );
+          const nextRulers = sc.rulers?.map((r) => {
+            const clearStart = r.startPlacementId !== undefined && removedIds.has(r.startPlacementId);
+            const clearEnd = r.endPlacementId !== undefined && removedIds.has(r.endPlacementId);
+            if (!clearStart && !clearEnd) return r;
+            const next = { ...r };
+            if (clearStart) delete next.startPlacementId;
+            if (clearEnd) delete next.endPlacementId;
+            return next;
+          });
+          return {
+            ...sc,
+            plantPlacements: sc.plantPlacements.filter((p) => p.speciesId !== action.speciesId),
+            ...(nextRulers ? { rulers: nextRulers } : {}),
+          };
+        }),
         selectedPlacementId: state.selectedPlacementId
           ? state.scenarios.some((sc) =>
               sc.plantPlacements.some(
@@ -1553,6 +1606,7 @@ export function reduceProjectState(state: ProjectState, action: ProjectAction): 
       return {
         ...state,
         selectedPlacementId: action.placementId,
+        selectedRulerId: action.placementId ? null : state.selectedRulerId,
       };
     case 'ADD_PLANT_PLACEMENT': {
       const placement: PlantPlacement = {
@@ -1565,6 +1619,7 @@ export function reduceProjectState(state: ProjectState, action: ProjectAction): 
           plantPlacements: [...sc.plantPlacements, placement],
         })),
         selectedPlacementId: placement.id,
+        selectedRulerId: null,
       };
     }
     case 'MOVE_PLANT_PLACEMENT': {
@@ -1575,6 +1630,16 @@ export function reduceProjectState(state: ProjectState, action: ProjectAction): 
       }
       return updateActiveScenario(state, (sc) => {
         const containingBed = findContainingBed(action.point, sc.gardenBeds);
+        const nextRulers = sc.rulers?.map((r) => {
+          const matchStart = r.startPlacementId === action.placementId;
+          const matchEnd = r.endPlacementId === action.placementId;
+          if (!matchStart && !matchEnd) return r;
+          return {
+            ...r,
+            ...(matchStart ? { p1: { x: action.point.x, y: action.point.y } } : {}),
+            ...(matchEnd ? { p2: { x: action.point.x, y: action.point.y } } : {}),
+          };
+        });
         return {
           ...sc,
           plantPlacements: sc.plantPlacements.map((p) =>
@@ -1587,6 +1652,7 @@ export function reduceProjectState(state: ProjectState, action: ProjectAction): 
                 }
               : p,
           ),
+          ...(nextRulers ? { rulers: nextRulers } : {}),
         };
       });
     }
@@ -1619,6 +1685,7 @@ export function reduceProjectState(state: ProjectState, action: ProjectAction): 
           plantPlacements: [...sc.plantPlacements, duplicated],
         })),
         selectedPlacementId: duplicated.id,
+        selectedRulerId: null,
       };
     }
     case 'DELETE_PLANT_PLACEMENT':
@@ -1626,9 +1693,58 @@ export function reduceProjectState(state: ProjectState, action: ProjectAction): 
         ...updateActiveScenario(state, (sc) => ({
           ...sc,
           plantPlacements: sc.plantPlacements.filter((p) => p.id !== action.placementId),
+          ...(sc.rulers
+            ? {
+                rulers: sc.rulers.map((r) => {
+                  const clearStart = r.startPlacementId === action.placementId;
+                  const clearEnd = r.endPlacementId === action.placementId;
+                  if (!clearStart && !clearEnd) return r;
+                  const next = { ...r };
+                  if (clearStart) delete next.startPlacementId;
+                  if (clearEnd) delete next.endPlacementId;
+                  return next;
+                }),
+              }
+            : {}),
         })),
         selectedPlacementId:
           state.selectedPlacementId === action.placementId ? null : state.selectedPlacementId,
+      };
+    case 'SELECT_RULER':
+      return {
+        ...state,
+        selectedRulerId: action.rulerId,
+        selectedPlacementId: action.rulerId ? null : state.selectedPlacementId,
+      };
+    case 'ADD_RULER': {
+      const ruler: MeasurementRuler = {
+        ...action.ruler,
+        id: action.ruler.id ?? generateProjectId('ruler'),
+      };
+      return {
+        ...updateActiveScenario(state, (sc) => ({
+          ...sc,
+          rulers: [...(sc.rulers ?? []), ruler],
+        })),
+        selectedRulerId: ruler.id,
+        selectedPlacementId: null,
+      };
+    }
+    case 'UPDATE_RULER':
+      return updateActiveScenario(state, (sc) => ({
+        ...sc,
+        rulers: (sc.rulers ?? []).map((r) =>
+          r.id === action.rulerId ? { ...r, ...action.patch } : r,
+        ),
+      }));
+    case 'DELETE_RULER':
+      return {
+        ...updateActiveScenario(state, (sc) => ({
+          ...sc,
+          rulers: (sc.rulers ?? []).filter((r) => r.id !== action.rulerId),
+        })),
+        selectedRulerId:
+          state.selectedRulerId === action.rulerId ? null : state.selectedRulerId,
       };
     case 'SET_CLEARANCE_SETTINGS':
       return {

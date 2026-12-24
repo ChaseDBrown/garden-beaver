@@ -39,6 +39,7 @@ export const LayersPopup: React.FC<LayersPopupProps> = ({
   const gridId = useId();
   const sunMapId = useId();
   const slopeZonesId = useId();
+  const rulersId = useId();
   const plantsId = useId();
   const structuresId = useId();
   const areasId = useId();
@@ -141,6 +142,17 @@ export const LayersPopup: React.FC<LayersPopupProps> = ({
             />
             <span>Slope Zones</span>
           </label>
+          {activeTab === 'planting' && (
+            <label className="check-row" htmlFor={rulersId}>
+              <input
+                id={rulersId}
+                type="checkbox"
+                checked={prefs.showRulers}
+                onChange={() => onChangePrefs({ showRulers: !prefs.showRulers })}
+              />
+              <span>Rulers</span>
+            </label>
+          )}
         </div>
 
         <div className="layers-group">

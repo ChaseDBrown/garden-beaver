@@ -7,6 +7,7 @@ import {
 import type {
   DesignScenario,
   GardenBed,
+  MeasurementRuler,
   PlantPlacement,
   PlantSpecies,
 } from '../types/domain';
@@ -18,6 +19,7 @@ import {
   selectExportableProjectData,
   selectSelectedBed,
   selectSelectedPlacement,
+  selectSelectedRuler,
   type ProjectAction,
   type ProjectDispatch,
   type ProjectState,
@@ -39,6 +41,7 @@ export interface UseProjectStateResult {
   selectedBed: GardenBed | null;
   allSpecies: PlantSpecies[];
   selectedPlacement: PlantPlacement | null;
+  selectedRuler: MeasurementRuler | null;
 }
 
 export function useProjectState(options: UseProjectStateOptions = {}): UseProjectStateResult {
@@ -123,6 +126,7 @@ export function useProjectState(options: UseProjectStateOptions = {}): UseProjec
   const selectedBed = useMemo(() => selectSelectedBed(state), [state]);
   const allSpecies = useMemo(() => selectAllSpecies(state), [state]);
   const selectedPlacement = useMemo(() => selectSelectedPlacement(state), [state]);
+  const selectedRuler = useMemo(() => selectSelectedRuler(state), [state]);
 
   return {
     state,
@@ -134,5 +138,6 @@ export function useProjectState(options: UseProjectStateOptions = {}): UseProjec
     selectedBed,
     allSpecies,
     selectedPlacement,
+    selectedRuler,
   };
 }

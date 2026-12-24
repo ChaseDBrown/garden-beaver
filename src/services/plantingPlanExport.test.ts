@@ -139,7 +139,7 @@ describe('Planting Plan Export Helpers', () => {
         });
 
         const renderedTexts = fillText.mock.calls.map((c) => String(c[0]));
-        for (const header of ['Code', 'Plant', 'Stratum', 'Qty', 'Spread', 'Sun', 'Beds']) {
+        for (const header of ['Code', 'Plant', 'Stratum', 'Qty', 'Spread', 'Spacing', 'Sun', 'Beds']) {
           expect(renderedTexts).toContain(header);
         }
         for (const sp of allSpecies) {

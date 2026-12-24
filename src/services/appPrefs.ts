@@ -101,6 +101,7 @@ export interface CanvasViewPrefs {
   showGrid: boolean;
   showSunMap: boolean;
   showSlopeZones: boolean;
+  showRulers: boolean;
   showPlantLabels: boolean;
   showStructureLabels: boolean;
   showAreaLabels: boolean;
@@ -110,6 +111,7 @@ export const DEFAULT_CANVAS_VIEW_PREFS: CanvasViewPrefs = {
   showGrid: true,
   showSunMap: true,
   showSlopeZones: true,
+  showRulers: true,
   showPlantLabels: false,
   showStructureLabels: false,
   showAreaLabels: false,
@@ -134,6 +136,10 @@ export function loadCanvasViewPrefs(storage?: StorageLike): CanvasViewPrefs {
         typeof parsed.showSlopeZones === 'boolean'
           ? parsed.showSlopeZones
           : defaults.showSlopeZones,
+      showRulers:
+        typeof parsed.showRulers === 'boolean'
+          ? parsed.showRulers
+          : defaults.showRulers,
       showPlantLabels:
         typeof parsed.showPlantLabels === 'boolean'
           ? parsed.showPlantLabels

@@ -175,6 +175,22 @@ export async function assertHudLayout(page: Page, stateLabel: string): Promise<v
     }
   }
 
+  // Flag multi-row wrapping on bottom-dock directly (at 1024px+ when no chip bar is open)
+  if (viewport.width >= 1024) {
+    const dockWrapMsg = await page.evaluate(() => {
+      const dock = document.querySelector<HTMLElement>('[data-hud="bottom-dock"] .floating-dock');
+      if (!dock) return null;
+      const rect = dock.getBoundingClientRect();
+      if (rect.height > 46) {
+        return `DOCK WRAPPED (height=${rect.height.toFixed(1)}px > 46px): check .dock-cluster max-inline-size and .floating-dock compact styles in src/styles/overlays.css`;
+      }
+      return null;
+    });
+    if (dockWrapMsg) {
+      failures.push(dockWrapMsg);
+    }
+  }
+
   expect(
     failures,
     `HUD layout issues in "${stateLabel}" at ${viewport.width}×${viewport.height}:\n${failures.join('\n')}`,

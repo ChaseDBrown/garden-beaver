@@ -128,4 +128,44 @@ describe('PlantingPlanModal', () => {
     );
     expect(wrappedTexts.length).toBeGreaterThanOrEqual(2);
   });
+
+  it('omits the Existing Features legend section and renders saved rulers and Spacing column', () => {
+    const speciesMap = buildSpeciesMap();
+    const baseScenario = INITIAL_SCENARIOS[0]!;
+    const scenarioWithRuler = {
+      ...baseScenario,
+      rulers: [
+        {
+          id: 'ruler-front-1',
+          label: 'Entry bed width',
+          p1: { x: 10, y: 10 },
+          p2: { x: 18, y: 10 },
+        },
+      ],
+    };
+
+    const { container } = render(
+      <PlantingPlanModal
+        isOpen={true}
+        site={INITIAL_SITE_BASE}
+        scenario={scenarioWithRuler}
+        speciesMap={speciesMap}
+        units="imperial"
+        plantColorMode="stratum"
+        onClose={vi.fn()}
+      />,
+    );
+
+    const dialog = container.querySelector('dialog') as HTMLDialogElement;
+    const legendSection = dialog.querySelector('section.plan-legend-row') as HTMLElement;
+    expect(within(legendSection).queryByText(/Existing Features/i)).not.toBeInTheDocument();
+    expect(within(legendSection).getByText(/Spacing Measurements/i)).toBeInTheDocument();
+    expect(within(legendSection).getByText(/Entry bed width/i)).toBeInTheDocument();
+
+    const planSvg = dialog.querySelector('svg[data-canvas="planting-plan-svg"]') as SVGSVGElement;
+    expect(planSvg.querySelector('[data-ruler-id="ruler-front-1"]')).toBeInTheDocument();
+
+    const table = within(dialog).getByRole('table');
+    expect(within(table).getByRole('columnheader', { name: 'Spacing' })).toBeInTheDocument();
+  });
 });

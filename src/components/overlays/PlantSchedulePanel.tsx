@@ -1,6 +1,6 @@
 import React, { useId, useMemo } from 'react';
 import { ClipboardList, Download, FileSpreadsheet, Trash2, X } from 'lucide-react';
-import { buildPlantSchedule } from '../../engine/plantSchedule';
+import { buildPlantSchedule, formatScheduleSpacing } from '../../engine/plantSchedule';
 import type { DesignScenario, PlantSpecies, SiteBase, UnitSystem } from '../../types/domain';
 import { formatLength, formatMulchBulk, formatMulchDepth } from '../../utils/units';
 
@@ -40,8 +40,9 @@ export const PlantSchedulePanel: React.FC<PlantSchedulePanelProps> = ({
     '--label-3': '"Vertical Stratum"',
     '--label-4': '"Quantity"',
     '--label-5': '"Mature Spread"',
-    '--label-6': '"Sun Range"',
-    '--label-7': '"Garden Beds"',
+    '--label-6': '"Spacing"',
+    '--label-7': '"Sun Range"',
+    '--label-8': '"Garden Beds"',
   } as React.CSSProperties;
 
   const content = (
@@ -147,6 +148,7 @@ export const PlantSchedulePanel: React.FC<PlantSchedulePanelProps> = ({
                 <th scope="col">Vertical Stratum</th>
                 <th scope="col">Qty</th>
                 <th scope="col">Mature Spread</th>
+                <th scope="col">Spacing</th>
                 <th scope="col">Sun Range</th>
                 <th scope="col">Garden Beds</th>
               </tr>
@@ -162,6 +164,7 @@ export const PlantSchedulePanel: React.FC<PlantSchedulePanelProps> = ({
                   <td>{row.species.stratum}</td>
                   <td className="mono-val">{row.quantity}</td>
                   <td className="mono-val">{formatLength(row.species.matureWidthFt, units, 1)}</td>
+                  <td className="mono-val">{formatScheduleSpacing(row, units)}</td>
                   <td className="mono-val">
                     {row.species.sunMinHours}–{row.species.sunMaxHours}h
                   </td>

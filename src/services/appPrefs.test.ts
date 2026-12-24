@@ -87,6 +87,7 @@ describe('AppPrefs', () => {
       showGrid: false,
       showSunMap: false,
       showSlopeZones: false,
+      showRulers: false,
       showPlantLabels: true,
       showStructureLabels: true,
       showAreaLabels: false,

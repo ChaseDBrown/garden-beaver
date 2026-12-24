@@ -17,6 +17,7 @@ import { LayersPopup } from './components/overlays/LayersPopup';
 import { PlantCatalogPopup } from './components/overlays/PlantCatalogPopup';
 import { PlantColorLegend } from './components/overlays/PlantColorLegend';
 import { PlantInspectorPopup } from './components/overlays/PlantInspectorPopup';
+import { RulerInspectorPopup } from './components/overlays/RulerInspectorPopup';
 import { PlantSchedulePanel } from './components/overlays/PlantSchedulePanel';
 import { QuickTourOverlay } from './components/overlays/QuickTourOverlay';
 import { QUICK_TOUR_STEPS } from './constants/quickTourSteps';
@@ -83,6 +84,7 @@ export function App(): React.ReactElement {
     selectedBed,
     allSpecies,
     selectedPlacement,
+    selectedRuler,
   } = useProjectState({ persistPaused: isDraggingCanvas });
 
   const {
@@ -98,6 +100,7 @@ export function App(): React.ReactElement {
     clearanceSettings,
     selectedBedId,
     selectedPlacementId,
+    selectedRulerId,
     selectedSiteItem,
     draftPoints,
   } = state;
@@ -412,6 +415,62 @@ export function App(): React.ReactElement {
     }
   };
 
+  const handleSelectRuler = useCallback(
+    (rulerId: string | null) => {
+      if (rulerId) {
+        setShowCatalog(false);
+        setShowBuffersPopover(false);
+        setActiveDockPopover('none');
+      }
+      dispatch({ type: 'SELECT_RULER', rulerId });
+    },
+    [dispatch],
+  );
+
+  const handleAddRuler = useCallback(() => {
+    setShowCatalog(false);
+    setShowBuffersPopover(false);
+    setActiveDockPopover('none');
+    setArmedSpeciesId(null);
+    if (!canvasViewPrefs.showRulers) {
+      handleChangeViewPrefs({ showRulers: true });
+    }
+    const existingCount = activeScenario.rulers?.length ?? 0;
+    const offset = (existingCount % 5) * 3;
+    const cx = Math.max(10, site.lotWidthFt / 2);
+    const cy = Math.max(10, Math.min(site.lotHeightFt - 10, site.lotHeightFt / 2 + offset));
+    const halfLen = Math.min(8, Math.max(4, site.lotWidthFt * 0.1));
+    dispatch({
+      type: 'ADD_RULER',
+      ruler: {
+        p1: { x: Math.round((cx - halfLen) * 10) / 10, y: Math.round(cy * 10) / 10 },
+        p2: { x: Math.round((cx + halfLen) * 10) / 10, y: Math.round(cy * 10) / 10 },
+      },
+    });
+  }, [activeScenario.rulers?.length, canvasViewPrefs.showRulers, dispatch, site.lotHeightFt, site.lotWidthFt]);
+
+  // Delete selected ruler with Delete / Backspace when no text input is focused
+  useEffect(() => {
+    if (activeTab !== 'planting' || !selectedRulerId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Delete' && e.key !== 'Backspace') return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      e.preventDefault();
+      dispatch({ type: 'DELETE_RULER', rulerId: selectedRulerId });
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeTab, dispatch, selectedRulerId]);
+
   const handlePlaceArmedPlant = useCallback(
     (pt: Point) => {
       if (!armedSpecies) return;
@@ -436,6 +495,7 @@ export function App(): React.ReactElement {
         next.showGrid === prev.showGrid &&
         next.showSunMap === prev.showSunMap &&
         next.showSlopeZones === prev.showSlopeZones &&
+        next.showRulers === prev.showRulers &&
         next.showPlantLabels === prev.showPlantLabels &&
         next.showStructureLabels === prev.showStructureLabels &&
         next.showAreaLabels === prev.showAreaLabels
@@ -669,6 +729,7 @@ export function App(): React.ReactElement {
             sunTimeframe={sunTimeframe}
             sunMapOpacity={sunMapOpacity}
             showSlopeZones={canvasViewPrefs.showSlopeZones}
+            showRulers={canvasViewPrefs.showRulers}
             showPlantLabels={canvasViewPrefs.showPlantLabels}
             showStructureLabels={canvasViewPrefs.showStructureLabels}
             showAreaLabels={canvasViewPrefs.showAreaLabels}
@@ -682,8 +743,10 @@ export function App(): React.ReactElement {
             plantColorMode={plantColorMode}
             canopyViewMode={canopyViewMode}
             selectedPlacementId={selectedPlacementId}
+            selectedRulerId={selectedRulerId}
             armedSpecies={armedSpecies}
             onSelectPlacement={handleSelectPlacement}
+            onSelectRuler={handleSelectRuler}
             onPlaceArmedPlant={handlePlaceArmedPlant}
             onDisarmSpecies={handleDisarmSpecies}
           />
@@ -957,6 +1020,26 @@ export function App(): React.ReactElement {
             );
           })()}
 
+          {activeTab === 'planting' && selectedRuler && (() => {
+            const rulerIndex = (activeScenario.rulers ?? []).findIndex(
+              (r) => r.id === selectedRuler.id,
+            );
+            return (
+              <RulerInspectorPopup
+                ruler={selectedRuler}
+                rulerIndex={rulerIndex >= 0 ? rulerIndex : 0}
+                placements={activeScenario.plantPlacements}
+                speciesMap={speciesMap}
+                units={units}
+                onUpdateRuler={(rulerId, patch) =>
+                  dispatch({ type: 'UPDATE_RULER', rulerId, patch })
+                }
+                onDelete={(rulerId) => dispatch({ type: 'DELETE_RULER', rulerId })}
+                onClose={() => dispatch({ type: 'SELECT_RULER', rulerId: null })}
+              />
+            );
+          })()}
+
           {activeTab === 'planting' && showBuffersPopover && (
             <BuffersPopup
               settings={clearanceSettings}
@@ -1011,6 +1094,7 @@ export function App(): React.ReactElement {
             onToggleLayersPopover={handleToggleLayersPopover}
             onToggleSunBrush={handleToggleSunBrush}
             onToggleCatalog={handleToggleCatalog}
+            onAddRuler={handleAddRuler}
             onToggleCanopyViewMode={() =>
               setCanopyViewMode((m) => (m === 'mature' ? 'year-1' : 'mature'))
             }
