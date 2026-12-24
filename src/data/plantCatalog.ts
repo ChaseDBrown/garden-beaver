@@ -1,4 +1,5 @@
 import type { PlantSpecies, VerticalStratum } from '../types/domain';
+import { ORNAMENTAL_CULTIVARS } from './plantCatalogOrnamentals';
 import { ZONE_7_STARTER_SPECIES } from './plantCatalogZone7';
 
 export const STRATUM_ORDER: Record<VerticalStratum, number> = {
@@ -2914,7 +2915,12 @@ export const STARTER_PLANT_CATALOG: readonly PlantSpecies[] = [
   ...BASE_STARTER_PLANT_CATALOG,
   ...ADDITIONAL_STARTER_SPECIES,
   ...ZONE_7_STARTER_SPECIES,
-];
+  ...ORNAMENTAL_CULTIVARS,
+].sort((a, b) => {
+  const stratumDiff = STRATUM_ORDER[a.stratum] - STRATUM_ORDER[b.stratum];
+  if (stratumDiff !== 0) return stratumDiff;
+  return a.commonName.localeCompare(b.commonName, 'en', { sensitivity: 'base' });
+});
 
 export function buildSpeciesMap(
   customSpecies: readonly PlantSpecies[] = [],

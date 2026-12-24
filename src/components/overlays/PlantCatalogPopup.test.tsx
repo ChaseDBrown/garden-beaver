@@ -28,18 +28,28 @@ describe('PlantCatalogPopup zone filter', () => {
     const select = screen.getByLabelText('Hardiness Zone') as HTMLSelectElement;
     expect(select.value).toBe('7');
     const hardy = STARTER_PLANT_CATALOG.filter((s) => s.zoneMin <= 7 && 7 <= s.zoneMax);
-    expect(listedCount()).toBe(hardy.length);
+    const expectedCaption =
+      hardy.length === STARTER_PLANT_CATALOG.length
+        ? `${STARTER_PLANT_CATALOG.length} curated & custom Plant Species`
+        : `${hardy.length} of ${STARTER_PLANT_CATALOG.length} Plant Species`;
+    expect(screen.getByText(expectedCaption)).toBeInTheDocument();
+    expect(listedCount()).toBe(Math.min(80, hardy.length));
   });
 
   it('shows every species with All zones and narrows when another zone is picked', () => {
     renderPopup(7);
     const select = screen.getByLabelText('Hardiness Zone');
     fireEvent.change(select, { target: { value: 'All' } });
-    expect(listedCount()).toBe(STARTER_PLANT_CATALOG.length);
+    expect(
+      screen.getByText(`${STARTER_PLANT_CATALOG.length} curated & custom Plant Species`),
+    ).toBeInTheDocument();
+    expect(listedCount()).toBe(80);
+    fireEvent.click(screen.getByRole('button', { name: /Show 80 more/i }));
+    expect(listedCount()).toBe(160);
 
     fireEvent.change(select, { target: { value: '2' } });
     const zone2 = STARTER_PLANT_CATALOG.filter((s) => s.zoneMin <= 2 && 2 <= s.zoneMax);
-    expect(listedCount()).toBe(zone2.length);
+    expect(listedCount()).toBe(Math.min(80, zone2.length));
   });
 
   it('starts on All zones when no site zone is provided', () => {

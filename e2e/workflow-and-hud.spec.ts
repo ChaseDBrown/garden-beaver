@@ -179,7 +179,7 @@ test.describe('GardenBeaver Core-Loop E2E Smoke Test', () => {
 
     // Search and arm Eastern Redbud (wide canopy ensures a Clearance Violation near house)
     await catalogPopup.getByLabel(/Search Plant Species/i).fill('Eastern Redbud');
-    await catalogPopup.getByRole('button', { name: /Place Eastern Redbud/i }).click();
+    await catalogPopup.getByRole('button', { name: 'Place Eastern Redbud', exact: true }).click();
     await expect(page.locator('[data-hud="armed-pill"]')).toBeVisible();
 
     const beforeIds = await page

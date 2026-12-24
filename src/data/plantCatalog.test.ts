@@ -7,6 +7,7 @@ import {
   STARTER_PLANT_CATALOG,
   STRATUM_ORDER,
 } from './plantCatalog';
+import { ORNAMENTAL_CULTIVARS } from './plantCatalogOrnamentals';
 import { ZONE_7_STARTER_SPECIES } from './plantCatalogZone7';
 
 describe('Starter Plant Species Catalog', () => {
@@ -42,6 +43,70 @@ describe('Starter Plant Species Catalog', () => {
     expect(strata).toEqual(new Set(['Tree', 'Shrub', 'Perennial', 'Groundcover']));
     // Some narrow ranges (e.g. Zones 6–8 or 7–9) keep the Zone filter meaningful.
     expect(ZONE_7_STARTER_SPECIES.some((p) => p.zoneMax - p.zoneMin <= 3)).toBe(true);
+  });
+
+  it('adds at least 200 Zone 7-hardy named ornamental cultivars in each Vertical Stratum', () => {
+    const counts = new Map<VerticalStratum, number>();
+    for (const plant of ORNAMENTAL_CULTIVARS) {
+      expect(plant.zoneMin).toBeLessThanOrEqual(7);
+      expect(plant.zoneMax).toBeGreaterThanOrEqual(7);
+      expect(plant.commonName).toMatch(/'[^']+'/);
+      expect(plant.botanicalName).toMatch(/'[^']+'/);
+      counts.set(plant.stratum, (counts.get(plant.stratum) ?? 0) + 1);
+    }
+    expect(counts.get('Groundcover') ?? 0).toBeGreaterThanOrEqual(200);
+    expect(counts.get('Perennial') ?? 0).toBeGreaterThanOrEqual(200);
+    expect(counts.get('Shrub') ?? 0).toBeGreaterThanOrEqual(200);
+    expect(counts.get('Tree') ?? 0).toBeGreaterThanOrEqual(200);
+  });
+
+  it('orders STARTER_PLANT_CATALOG by Vertical Stratum then commonName (A-Z)', () => {
+    for (let i = 1; i < STARTER_PLANT_CATALOG.length; i += 1) {
+      const prev = STARTER_PLANT_CATALOG[i - 1]!;
+      const curr = STARTER_PLANT_CATALOG[i]!;
+      const prevRank = STRATUM_ORDER[prev.stratum];
+      const currRank = STRATUM_ORDER[curr.stratum];
+      expect(prevRank).toBeLessThanOrEqual(currRank);
+      if (prevRank === currRank) {
+        expect(prev.commonName.localeCompare(curr.commonName, 'en', { sensitivity: 'base' })).toBeLessThanOrEqual(0);
+      }
+    }
+  });
+
+  it('excludes regionally invasive species (except documented legacy starter IDs)', () => {
+    const bannedTaxa = [
+      /\bBerberis thunbergii\b/i,
+      /\bPyrus calleryana\b/i,
+      /\bHedera helix\b/i,
+      /\bLigustrum\b/i,
+      /\bNandina domestica\b/i,
+      /\bMiscanthus sinensis\b/i,
+      /\bEuonymus alatus\b/i,
+      /\bAcer platanoides\b/i,
+      /\bAlbizia julibrissin\b/i,
+      /\bBuddleja davidii\b/i,
+      /\bLiriope spicata\b/i,
+      /\bVinca (minor|major)\b/i,
+      /\bEuonymus fortunei\b/i,
+      /\bImperata cylindrica\b/i,
+      /\bCortaderia selloana\b/i,
+      /\bPennisetum setaceum\b/i,
+    ];
+    // Pre-existing legacy entries kept to avoid breaking saved projects that reference their IDs.
+    const legacyExemptCommonNames = new Set([
+      'bowles dwarf periwinkle',
+      'sunshine ligustrum',
+      "maiden grass 'morning light'",
+    ]);
+    for (const plant of STARTER_PLANT_CATALOG) {
+      if (legacyExemptCommonNames.has(plant.commonName.toLowerCase())) continue;
+      for (const pattern of bannedTaxa) {
+        expect(
+          pattern.test(plant.botanicalName),
+          `Banned invasive taxon matched for ${plant.commonName} (${plant.botanicalName})`,
+        ).toBe(false);
+      }
+    }
   });
 
   it('has unique IDs, valid 3-letter architectural codes, hex colors, and consistent dimensions/ranges', () => {
