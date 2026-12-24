@@ -118,3 +118,9 @@ vite-plugin-vision-proxy.ts  # Local companion proxy for /api/vision/*
   - [CODING_STANDARDS.md](CODING_STANDARDS.md) — Security and domain invariants for code review
   - [AGENTS.md](AGENTS.md) — Agent workflow rules and issue-tracker references
   - Branch `prototype/phase-1` archives the Phase 1 throwaway prototype for visual and interaction reference only.
+
+## License
+
+Copyright (C) 2026 Chase D. Brown
+
+GardenBeaver is licensed under the GNU Affero General Public License v3.0 or later (`AGPL-3.0-or-later`). See [LICENSE](LICENSE) for the full license text.
