@@ -4,7 +4,7 @@ import {
   type ProxyRequest,
   type ProxyResponse,
 } from '../../vite-plugin-vision-proxy';
-import { lookupPlantSpeciesSpecs } from './plantLookup';
+import { lookupPlantSpeciesSpecs, lookupPlantSpeciesWithAi } from './plantLookup';
 import { getDefaultVisionSettings } from './appPrefs';
 
 function createMiddlewareFetch(upstreamFetchImpl: typeof fetch): typeof fetch {
@@ -130,7 +130,7 @@ describe('plantLookup <-> visionProxyPlugin contract', () => {
       localModel: 'Qwen4-35B-A3B-GGUF',
     };
 
-    const result = await lookupPlantSpeciesSpecs('Oakleaf Hydrangea', {
+    const result = await lookupPlantSpeciesSpecs('Zzyzx Hydrangea', {
       visionSettings: settings,
       fetchFn: createMiddlewareFetch(upstreamFetch),
     });
@@ -140,6 +140,65 @@ describe('plantLookup <-> visionProxyPlugin contract', () => {
     expect(result.warning).toBeUndefined();
     expect(result.draft.code).toBe('OAK');
     expect(result.draft.botanicalName).toBe('Hydrangea quercifolia');
+  });
+
+  it('short-circuits exact Starter Catalog matches before calling the proxy, unless forced via lookupPlantSpeciesWithAi', async () => {
+    const upstreamFetch = vi.fn<typeof fetch>(async () => {
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  commonName: 'Oakleaf Hydrangea',
+                  botanicalName: 'Hydrangea quercifolia',
+                  code: 'OHY',
+                  stratum: 'Shrub',
+                  foliage: 'Deciduous',
+                  matureWidthFt: 7,
+                  yearOneWidthFt: 2.5,
+                  matureHeightFt: 6,
+                  sunMinHours: 3,
+                  sunMaxHours: 6,
+                  zoneMin: 5,
+                  zoneMax: 9,
+                  moisture: ['Medium'],
+                  bloomSeason: 'Summer',
+                  bloomColor: '#FFFFFF',
+                  foliageColor: '#3E6B42',
+                  notes: 'AI override result.',
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    });
+
+    const settings = {
+      ...getDefaultVisionSettings(),
+      mode: 'local-openai' as const,
+      localEndpointUrl: 'http://127.0.0.1:8080/v1',
+      localModel: 'Qwen4-35B-A3B-GGUF',
+    };
+
+    const localRes = await lookupPlantSpeciesSpecs("Oakleaf Hydrangea 'Alice'", {
+      visionSettings: settings,
+      fetchFn: createMiddlewareFetch(upstreamFetch),
+    });
+    expect(localRes.source).toBe('catalog-match');
+    expect(upstreamFetch).not.toHaveBeenCalled();
+
+    const forcedRes = await lookupPlantSpeciesWithAi("Oakleaf Hydrangea 'Alice'", {
+      visionSettings: settings,
+      fetchFn: createMiddlewareFetch(upstreamFetch),
+    });
+    expect(forcedRes.ok).toBe(true);
+    expect(upstreamFetch).toHaveBeenCalledTimes(1);
+    if (forcedRes.ok) {
+      expect(forcedRes.draft.notes).toBe('AI override result.');
+    }
   });
 
   it('surfaces a warning and falls back when upstream proxy returns HTTP 502', async () => {

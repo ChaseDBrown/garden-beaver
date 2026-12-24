@@ -5,3 +5,5 @@ test-results/
 *.tsbuildinfo
 .DS_Store
 *.local
+__pycache__/
+*.pyc

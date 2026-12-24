@@ -4,7 +4,8 @@ import {
   saveVisionSettings,
   type VisionSettings,
 } from './appPrefs';
-import { lookupPlantSpeciesSpecs } from './plantLookup';
+import { lookupPlantSpeciesSpecs, lookupPlantSpeciesWithAi } from './plantLookup';
+import type { PlantSpecies } from '../types/domain';
 
 describe('plantLookup', () => {
   beforeEach(() => {
@@ -375,5 +376,107 @@ describe('plantLookup', () => {
     expect(res.draft.code).toMatch(/^[A-Z]{3}$/);
     expect(res.draft.code).not.toBe('ZOA');
     expect(res.draft.code).not.toBe('ZOB');
+  });
+
+  it('short-circuits exact saved custom species before Starter Catalog and AI, assigns unique code, and excludes edited species', async () => {
+    const customOakleaf: PlantSpecies = {
+      id: 'custom-oakleaf-1',
+      isCustom: true,
+      code: 'OKL',
+      commonName: "Oakleaf Hydrangea 'Alice'",
+      botanicalName: "Hydrangea quercifolia 'Alice'",
+      stratum: 'Shrub',
+      foliage: 'Deciduous',
+      matureWidthFt: 9,
+      yearOneWidthFt: 3,
+      matureHeightFt: 7,
+      sunMinHours: 2,
+      sunMaxHours: 6,
+      zoneMin: 5,
+      zoneMax: 9,
+      moisture: ['Medium'],
+      bloomSeason: 'Summer',
+      bloomColor: '#FFFFFF',
+      foliageColor: '#3E6B42',
+      notes: 'User custom Oakleaf note.',
+    };
+
+    const localSettings: VisionSettings = {
+      ...getDefaultVisionSettings(),
+      mode: 'local-openai',
+    };
+    const fetchSpy = vi.fn();
+
+    const customHit = await lookupPlantSpeciesSpecs("Oakleaf Hydrangea 'Alice'", {
+      visionSettings: localSettings,
+      customSpecies: [customOakleaf],
+      fetchFn: fetchSpy as unknown as typeof fetch,
+    });
+    expect(customHit.source).toBe('custom-species');
+    expect(customHit.draft.notes).toBe('User custom Oakleaf note.');
+    expect(customHit.draft.code).not.toBe('OKL');
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // Excluding the species being edited skips the custom copy and matches Starter Catalog instead
+    const excludedHit = await lookupPlantSpeciesSpecs("Oakleaf Hydrangea 'Alice'", {
+      visionSettings: localSettings,
+      customSpecies: [customOakleaf],
+      excludeSpeciesId: customOakleaf.id,
+      fetchFn: fetchSpy as unknown as typeof fetch,
+    });
+    expect(excludedHit.source).toBe('catalog-match');
+    expect(excludedHit.draft.notes).not.toBe('User custom Oakleaf note.');
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('calls AI before weaker substring matches and returns error on forced AI failure', async () => {
+    const localSettings: VisionSettings = {
+      ...getDefaultVisionSettings(),
+      mode: 'local-openai',
+    };
+
+    const okFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        ok: true,
+        rawText: JSON.stringify({
+          commonName: 'Hydrangea',
+          botanicalName: 'Hydrangea spp.',
+          code: 'HYD',
+          stratum: 'Shrub',
+          foliage: 'Deciduous',
+          matureWidthFt: 5,
+          yearOneWidthFt: 2,
+          matureHeightFt: 5,
+          sunMinHours: 3,
+          sunMaxHours: 6,
+          zoneMin: 5,
+          zoneMax: 9,
+          moisture: ['Medium'],
+        }),
+      }),
+    });
+
+    const subRes = await lookupPlantSpeciesSpecs('Hydrangea', {
+      visionSettings: localSettings,
+      fetchFn: okFetch as unknown as typeof fetch,
+    });
+    expect(okFetch).toHaveBeenCalledTimes(1);
+    expect(subRes.source).toBe('ai-provider');
+
+    const failFetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 503,
+      json: async () => ({ ok: false, error: { message: 'VLM down' } }),
+    });
+    const forcedFail = await lookupPlantSpeciesWithAi('Oakleaf Hydrangea', {
+      visionSettings: localSettings,
+      fetchFn: failFetch as unknown as typeof fetch,
+    });
+    expect(forcedFail.ok).toBe(false);
+    if (!forcedFail.ok) {
+      expect(forcedFail.warning).toMatch(/VLM down/i);
+    }
   });
 });

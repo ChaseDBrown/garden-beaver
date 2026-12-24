@@ -12,5 +12,6 @@ The starter catalog is `STARTER_PLANT_CATALOG` in `src/data/plantCatalog.ts`. It
 - **Vines** use the `Shrub` stratum; there is no vine stratum.
 - **Test selectors**: use exact strings (`name: 'Place Eastern Redbud', exact: true` in Playwright or exact string in Testing Library) when targeting a straight species button, since cultivar siblings share the same prefix.
 - Never write tests that assume a real species is absent from the catalog; use an invented name (e.g. `Zzyzx Oak`).
+- When a test needs an exact catalog match, import from `STARTER_PLANT_CATALOG` rather than hardcoding a real common name string (straight species may only exist as cultivar entries).
 
 `src/data/plantCatalog.test.ts` enforces unique IDs, codes and common names, valid ranges, the Zone 7 invariant, the ≥200-per-stratum ornamental cultivar counts, the `STRATUM_ORDER` + alphabetical `commonName` ordering, and banned invasive-taxa exclusions (with documented legacy exemptions).

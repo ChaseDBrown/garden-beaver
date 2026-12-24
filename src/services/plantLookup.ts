@@ -1,3 +1,14 @@
+/**
+ * Custom Plant Species horticultural lookup pipeline.
+ *
+ * Sections:
+ * - Code generation (`makeThreeLetterCode`, `buildTakenCodeSet`, `makeUniqueThreeLetterCode`)
+ * - Offline heuristic inference (`inferOfflineHeuristic`)
+ * - Local library & cultivar matching (`findSpeciesMatch`, `findExactLocalMatch`, `findHorticulturalIndexMatch`)
+ * - Public botanical API fallback (`lookupPublicBotanicalApi` — Wikipedia Search + Wikidata)
+ * - AI proxy / direct BYOK transport (`attemptDirectByokLookup`, `tryAiPlantLookup`, `lookupPlantSpeciesWithAi`)
+ * - Orchestration entry point (`lookupPlantSpeciesSpecs`)
+ */
 import { STARTER_PLANT_CATALOG } from '../data/plantCatalog';
 import type { FoliageType, MoistureLevel, PlantSpecies, VerticalStratum } from '../types/domain';
 import {
@@ -17,12 +28,15 @@ export interface PlantLookupOptions {
   visionSettings?: VisionSettings;
   fetchFn?: typeof fetch;
   existingCodes?: Iterable<string>;
+  customSpecies?: readonly PlantSpecies[];
+  excludeSpeciesId?: string;
 }
 
 export type PlantSpeciesDraft = Omit<PlantSpecies, 'id' | 'isCustom'>;
 
 export interface PlantLookupResult {
   source:
+    | 'custom-species'
     | 'catalog-match'
     | 'horticultural-index'
     | 'ai-provider'
@@ -59,10 +73,20 @@ function makeThreeLetterCode(name: string): string {
   return (single + 'PLT').slice(0, 3);
 }
 
-function buildTakenCodeSet(existingCodes?: Iterable<string>): Set<string> {
+function buildTakenCodeSet(
+  existingCodes?: Iterable<string>,
+  customSpecies?: readonly PlantSpecies[],
+  excludeSpeciesId?: string,
+): Set<string> {
   const taken = new Set<string>();
   for (const sp of STARTER_PLANT_CATALOG) {
     if (sp.code) taken.add(sp.code.toUpperCase());
+  }
+  if (customSpecies) {
+    for (const sp of customSpecies) {
+      if (excludeSpeciesId && sp.id === excludeSpeciesId) continue;
+      if (sp.code) taken.add(sp.code.toUpperCase());
+    }
   }
   if (existingCodes) {
     for (const code of existingCodes) {
@@ -255,17 +279,50 @@ function inferOfflineHeuristic(query: string): PlantSpeciesDraft {
   };
 }
 
-function findCatalogMatch(query: string): PlantSpecies | undefined {
+function toUniqueSpeciesDraft(
+  species: PlantSpecies,
+  takenCodes: ReadonlySet<string>,
+): PlantSpeciesDraft {
+  const { id: _id, isCustom: _c, ...rest } = species;
+  void _id;
+  void _c;
+  return {
+    ...rest,
+    code: makeUniqueThreeLetterCode(rest.code, rest.commonName, takenCodes),
+  };
+}
+
+function findSpeciesMatch(
+  list: readonly PlantSpecies[],
+  query: string,
+  mode: 'exact' | 'substring',
+): PlantSpecies | undefined {
   const q = query.trim().toLowerCase();
   if (q.length < 3) return undefined;
-  return (
-    STARTER_PLANT_CATALOG.find(
+  if (mode === 'exact') {
+    return list.find(
       (s) => s.commonName.toLowerCase() === q || s.botanicalName.toLowerCase() === q,
-    ) ??
-    STARTER_PLANT_CATALOG.find(
-      (s) => s.commonName.toLowerCase().includes(q) || s.botanicalName.toLowerCase().includes(q),
-    )
+    );
+  }
+  return list.find(
+    (s) => s.commonName.toLowerCase().includes(q) || s.botanicalName.toLowerCase().includes(q),
   );
+}
+
+function findCatalogMatch(query: string): PlantSpecies | undefined {
+  return (
+    findSpeciesMatch(STARTER_PLANT_CATALOG, query, 'exact') ??
+    findSpeciesMatch(STARTER_PLANT_CATALOG, query, 'substring')
+  );
+}
+
+function filterCustomSpecies(
+  customSpecies?: readonly PlantSpecies[],
+  excludeSpeciesId?: string,
+): readonly PlantSpecies[] {
+  if (!customSpecies || customSpecies.length === 0) return [];
+  if (!excludeSpeciesId) return customSpecies;
+  return customSpecies.filter((s) => s.id !== excludeSpeciesId);
 }
 
 interface ParsedCultivarQuery {
@@ -372,10 +429,52 @@ interface IndexMatchResult {
   matchedParentName?: string;
 }
 
+async function findExactLocalMatch(
+  query: string,
+  takenCodes: ReadonlySet<string>,
+  customSpecies: readonly PlantSpecies[],
+): Promise<PlantLookupResult | null> {
+  const parsed = parseCultivarQuery(query);
+  const customHit = findSpeciesMatch(customSpecies, parsed.cleanedQuery, 'exact');
+  if (customHit) {
+    return {
+      source: 'custom-species',
+      draft: toUniqueSpeciesDraft(customHit, takenCodes),
+    };
+  }
+
+  const starterHit = findSpeciesMatch(STARTER_PLANT_CATALOG, parsed.cleanedQuery, 'exact');
+  if (starterHit) {
+    return {
+      source: 'catalog-match',
+      draft: toUniqueSpeciesDraft(starterHit, takenCodes),
+    };
+  }
+
+  const entries = await loadHorticulturalIndex();
+  if (entries.length > 0) {
+    const indexHit = matchIndexEntry(entries, parsed.cleanedQuery, true);
+    if (indexHit) {
+      const { aliases: _a, ...rest } = indexHit;
+      void _a;
+      return {
+        source: 'horticultural-index',
+        draft: {
+          ...rest,
+          code: makeUniqueThreeLetterCode(makeThreeLetterCode(rest.commonName), rest.commonName, takenCodes),
+        },
+      };
+    }
+  }
+
+  return null;
+}
+
 async function findHorticulturalIndexMatch(
   query: string,
   takenCodes: ReadonlySet<string>,
   allowParentFallback = true,
+  customSpecies: readonly PlantSpecies[] = [],
 ): Promise<IndexMatchResult | null> {
   const entries = await loadHorticulturalIndex();
   if (entries.length === 0) return null;
@@ -396,13 +495,19 @@ async function findHorticulturalIndexMatch(
   if (!allowParentFallback) return null;
 
   if (parsed.strippedParent) {
+    const parentCustom =
+      findSpeciesMatch(customSpecies, parsed.strippedParent, 'exact') ??
+      findSpeciesMatch(customSpecies, parsed.strippedParent, 'substring');
+    if (parentCustom) {
+      return {
+        draft: toUniqueSpeciesDraft(parentCustom, takenCodes),
+        matchedParentName: parentCustom.commonName,
+      };
+    }
     const parentCatalog = findCatalogMatch(parsed.strippedParent);
     if (parentCatalog) {
-      const { id: _id, isCustom: _c, ...rest } = parentCatalog;
-      void _id;
-      void _c;
       return {
-        draft: rest,
+        draft: toUniqueSpeciesDraft(parentCatalog, takenCodes),
         matchedParentName: parentCatalog.commonName,
       };
     }
@@ -422,16 +527,17 @@ async function findHorticulturalIndexMatch(
 
   // Only match exact parent species/aliases for unquoted multi-word queries when explicit cultivar or post-API fallback
   for (const candidate of parsed.exactParentCandidates) {
-    const q = candidate.toLowerCase();
-    const exactCatalog = STARTER_PLANT_CATALOG.find(
-      (s) => s.commonName.toLowerCase() === q || s.botanicalName.toLowerCase() === q,
-    );
-    if (exactCatalog) {
-      const { id: _id, isCustom: _c, ...rest } = exactCatalog;
-      void _id;
-      void _c;
+    const exactCustom = findSpeciesMatch(customSpecies, candidate, 'exact');
+    if (exactCustom) {
       return {
-        draft: rest,
+        draft: toUniqueSpeciesDraft(exactCustom, takenCodes),
+        matchedParentName: exactCustom.commonName,
+      };
+    }
+    const exactCatalog = findSpeciesMatch(STARTER_PLANT_CATALOG, candidate, 'exact');
+    if (exactCatalog) {
+      return {
+        draft: toUniqueSpeciesDraft(exactCatalog, takenCodes),
         matchedParentName: exactCatalog.commonName,
       };
     }
@@ -1004,26 +1110,135 @@ async function attemptDirectByokLookup(
   }
 }
 
+async function tryAiPlantLookup(
+  settings: VisionSettings,
+  trimmed: string,
+  fetchFn: typeof fetch,
+  heuristic: PlantSpeciesDraft,
+): Promise<{ draft: PlantSpeciesDraft; error?: undefined } | { draft?: undefined; error: string }> {
+  const provider = toProviderTargetConfig(settings);
+  try {
+    const response = await fetchFn('/api/vision/plant-lookup', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ provider, query: trimmed }),
+    });
+
+    let json: PlantLookupProxyResponse | null = null;
+    try {
+      json = (await response.json()) as PlantLookupProxyResponse;
+    } catch {
+      json = null;
+    }
+
+    const extractError = () => {
+      if (typeof json?.error === 'string' && json.error.trim()) return json.error.trim();
+      if (
+        json?.error &&
+        typeof json.error === 'object' &&
+        typeof json.error.message === 'string' &&
+        json.error.message.trim()
+      ) {
+        return json.error.message.trim();
+      }
+      return null;
+    };
+
+    if (response.ok && json?.ok && typeof json.rawText === 'string') {
+      const parsed = parseRawLookupJson(json.rawText);
+      return { draft: sanitizeDraft(parsed, heuristic) };
+    }
+
+    const detail = extractError() ?? `HTTP ${response.status}`;
+
+    // On static hosted builds (no /api/vision/* proxy), try direct browser fetch for BYOK
+    if (settings.mode === 'byok' && (response.status === 404 || response.status === 405 || !json)) {
+      const directDraft = await attemptDirectByokLookup(settings, trimmed, fetchFn, heuristic);
+      if (directDraft) {
+        return { draft: directDraft };
+      }
+    }
+
+    return { error: `AI plant lookup failed (${detail})` };
+  } catch (err) {
+    if (settings.mode === 'byok') {
+      const directDraft = await attemptDirectByokLookup(settings, trimmed, fetchFn, heuristic);
+      if (directDraft) {
+        return { draft: directDraft };
+      }
+    }
+    const detail = err instanceof Error && err.message ? `: ${err.message}` : '';
+    return { error: `AI plant lookup unreachable${detail}` };
+  }
+}
+
+export async function lookupPlantSpeciesWithAi(
+  query: string,
+  options: PlantLookupOptions = {},
+): Promise<{ ok: true; draft: PlantSpeciesDraft } | { ok: false; warning: string }> {
+  const trimmed = query.trim();
+  const heuristic = inferOfflineHeuristic(trimmed);
+  const settings = options.visionSettings ?? loadVisionSettings();
+  const fetchFn = options.fetchFn ?? globalThis.fetch;
+
+  if (settings.mode !== 'local-openai' && settings.mode !== 'byok') {
+    return { ok: false, warning: 'No AI provider is configured.' };
+  }
+  if (typeof fetchFn !== 'function') {
+    return { ok: false, warning: 'AI plant lookup unreachable: fetch is unavailable.' };
+  }
+
+  const aiResult = await tryAiPlantLookup(settings, trimmed, fetchFn, heuristic);
+  if (aiResult.draft) {
+    return { ok: true, draft: aiResult.draft };
+  }
+  return { ok: false, warning: aiResult.error };
+}
+
 async function buildFallbackResult(
   trimmedQuery: string,
   heuristic: PlantSpeciesDraft,
   reasonPrefix: string,
   takenCodes: ReadonlySet<string>,
+  customSpecies: readonly PlantSpecies[],
 ): Promise<PlantLookupResult> {
-  const catalogHit = findCatalogMatch(trimmedQuery);
-  if (catalogHit) {
-    const { id: _id, isCustom: _c, ...rest } = catalogHit;
-    void _id;
-    void _c;
+  const exactHit = await findExactLocalMatch(trimmedQuery, takenCodes, customSpecies);
+  if (exactHit) {
+    const label =
+      exactHit.source === 'custom-species'
+        ? 'loaded matching saved custom Plant Species.'
+        : exactHit.source === 'catalog-match'
+          ? 'loaded matching offline catalog template.'
+          : 'loaded matching horticultural index entry.';
+    return {
+      ...exactHit,
+      warning: reasonPrefix ? `${reasonPrefix}; ${label}` : undefined,
+    };
+  }
+
+  const customSub = findSpeciesMatch(customSpecies, trimmedQuery, 'substring');
+  if (customSub) {
+    return {
+      source: 'custom-species',
+      draft: toUniqueSpeciesDraft(customSub, takenCodes),
+      warning: reasonPrefix
+        ? `${reasonPrefix}; loaded matching saved custom Plant Species.`
+        : undefined,
+    };
+  }
+
+  const catalogSub = findSpeciesMatch(STARTER_PLANT_CATALOG, trimmedQuery, 'substring');
+  if (catalogSub) {
     return {
       source: 'catalog-match',
-      draft: rest,
+      draft: toUniqueSpeciesDraft(catalogSub, takenCodes),
       warning: reasonPrefix
         ? `${reasonPrefix}; loaded matching offline catalog template.`
         : undefined,
     };
   }
-  const indexHit = await findHorticulturalIndexMatch(trimmedQuery, takenCodes);
+
+  const indexHit = await findHorticulturalIndexMatch(trimmedQuery, takenCodes, true, customSpecies);
   if (indexHit) {
     const parentNote = indexHit.matchedParentName
       ? `Matched parent species (${indexHit.matchedParentName}) — cultivar mature height/spread may differ.`
@@ -1051,10 +1266,11 @@ async function buildFallbackResult(
 /**
  * Looks up horticultural specifications for a custom Plant Species.
  * Chain:
- * 1. Configured AI (proxy `/api/vision/plant-lookup`, or direct BYOK fetch on static hosts)
- * 2. Starter Catalog match
- * 3. Lazy-loaded Horticultural Index (cultivars, flowers, trees, parent-species fallback)
+ * 1. Exact local library match (saved custom species -> Starter Catalog -> Horticultural Index)
+ * 2. Configured AI (proxy `/api/vision/plant-lookup`, or direct BYOK fetch on static hosts)
+ * 3. Weaker local matches (substring custom/starter -> Horticultural Index & explicit cultivar parent)
  * 4. Keyless CORS-enabled public botanical API (Wikipedia Search + Wikidata)
+ * 4b. Post-API parent-species fallback for unquoted multi-word nursery names
  * 5. Deterministic offline botanical heuristics
  */
 export async function lookupPlantSpeciesSpecs(
@@ -1063,104 +1279,70 @@ export async function lookupPlantSpeciesSpecs(
 ): Promise<PlantLookupResult> {
   const trimmed = query.trim();
   const heuristic = inferOfflineHeuristic(trimmed);
-  const takenCodes = buildTakenCodeSet(options.existingCodes);
+  const customSpecies = filterCustomSpecies(options.customSpecies, options.excludeSpeciesId);
+  const takenCodes = buildTakenCodeSet(
+    options.existingCodes,
+    options.customSpecies,
+    options.excludeSpeciesId,
+  );
 
   const requestedProvider = options.provider ?? 'auto';
   const fetchFn = options.fetchFn ?? globalThis.fetch;
 
   if (requestedProvider === 'offline' || typeof fetchFn !== 'function') {
-    return buildFallbackResult(trimmed, heuristic, 'Using offline lookup', takenCodes);
+    return buildFallbackResult(trimmed, heuristic, 'Using offline lookup', takenCodes, customSpecies);
+  }
+
+  // 1. Exact local library match short-circuits before AI or external network calls
+  const exactLocalHit = await findExactLocalMatch(trimmed, takenCodes, customSpecies);
+  if (exactLocalHit) {
+    return exactLocalHit;
   }
 
   const settings = options.visionSettings ?? loadVisionSettings();
   let aiFailureReason: string | null = null;
 
+  // 2. Configured AI provider
   if (settings.mode === 'local-openai' || settings.mode === 'byok') {
-    const provider = toProviderTargetConfig(settings);
-    try {
-      const response = await fetchFn('/api/vision/plant-lookup', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ provider, query: trimmed }),
-      });
-
-      let json: PlantLookupProxyResponse | null = null;
-      try {
-        json = (await response.json()) as PlantLookupProxyResponse;
-      } catch {
-        json = null;
-      }
-
-      const extractError = () => {
-        if (typeof json?.error === 'string' && json.error.trim()) return json.error.trim();
-        if (
-          json?.error &&
-          typeof json.error === 'object' &&
-          typeof json.error.message === 'string' &&
-          json.error.message.trim()
-        ) {
-          return json.error.message.trim();
-        }
-        return null;
+    const aiResult = await tryAiPlantLookup(settings, trimmed, fetchFn, heuristic);
+    if (aiResult.draft) {
+      return {
+        source: 'ai-provider',
+        draft: aiResult.draft,
       };
-
-      if (response.ok && json?.ok && typeof json.rawText === 'string') {
-        const parsed = parseRawLookupJson(json.rawText);
-        return {
-          source: 'ai-provider',
-          draft: sanitizeDraft(parsed, heuristic),
-        };
-      }
-
-      const detail = extractError() ?? `HTTP ${response.status}`;
-      aiFailureReason = `AI plant lookup failed (${detail})`;
-
-      // On static hosted builds (no /api/vision/* proxy), try direct browser fetch for BYOK
-      if (settings.mode === 'byok' && (response.status === 404 || response.status === 405 || !json)) {
-        const directDraft = await attemptDirectByokLookup(settings, trimmed, fetchFn, heuristic);
-        if (directDraft) {
-          return {
-            source: 'ai-provider',
-            draft: directDraft,
-          };
-        }
-      }
-    } catch (err) {
-      if (settings.mode === 'byok') {
-        const directDraft = await attemptDirectByokLookup(settings, trimmed, fetchFn, heuristic);
-        if (directDraft) {
-          return {
-            source: 'ai-provider',
-            draft: directDraft,
-          };
-        }
-      }
-      const detail = err instanceof Error && err.message ? `: ${err.message}` : '';
-      aiFailureReason = `AI plant lookup unreachable${detail}`;
     }
+    aiFailureReason = aiResult.error;
   }
 
-  // 2. Starter Catalog match before horticultural index / external API
-  const catalogHit = findCatalogMatch(trimmed);
-  if (catalogHit) {
-    const { id: _id, isCustom: _c, ...rest } = catalogHit;
-    void _id;
-    void _c;
+  // 3. Weaker local matches (substring custom/starter -> Horticultural Index & explicit cultivar parent)
+  const customSub = findSpeciesMatch(customSpecies, trimmed, 'substring');
+  if (customSub) {
+    return {
+      source: 'custom-species',
+      draft: toUniqueSpeciesDraft(customSub, takenCodes),
+      warning: aiFailureReason
+        ? `${aiFailureReason}; loaded matching saved custom Plant Species.`
+        : undefined,
+    };
+  }
+
+  const catalogSub = findSpeciesMatch(STARTER_PLANT_CATALOG, trimmed, 'substring');
+  if (catalogSub) {
     return {
       source: 'catalog-match',
-      draft: rest,
+      draft: toUniqueSpeciesDraft(catalogSub, takenCodes),
       warning: aiFailureReason
         ? `${aiFailureReason}; loaded matching offline catalog template.`
         : undefined,
     };
   }
 
-  // 3. Lazy-loaded Horticultural Index (exact/substring match, plus explicit cultivar parent fallback)
   const parsedQuery = parseCultivarQuery(trimmed);
   const indexHit = await findHorticulturalIndexMatch(
     trimmed,
     takenCodes,
     parsedQuery.hasExplicitCultivar,
+    customSpecies,
   );
   if (indexHit) {
     const parentNote = indexHit.matchedParentName
@@ -1193,7 +1375,7 @@ export async function lookupPlantSpeciesSpecs(
 
   // 4b. Post-API parent-species fallback for unquoted multi-word nursery names
   if (!parsedQuery.hasExplicitCultivar && parsedQuery.exactParentCandidates.length > 0) {
-    const postApiParentHit = await findHorticulturalIndexMatch(trimmed, takenCodes, true);
+    const postApiParentHit = await findHorticulturalIndexMatch(trimmed, takenCodes, true, customSpecies);
     if (postApiParentHit) {
       const parentNote = postApiParentHit.matchedParentName
         ? `Matched parent species (${postApiParentHit.matchedParentName}) — cultivar mature height/spread may differ.`
