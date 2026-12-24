@@ -35,6 +35,7 @@ const SUN_FILTERS: readonly ('All' | SunBand)[] = [
 ];
 
 const ZONE_OPTIONS: readonly number[] = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+const CATALOG_PAGE_SIZE = 80;
 
 export const PlantCatalogPopup: React.FC<PlantCatalogPopupProps> = ({
   speciesCatalog,
@@ -54,10 +55,11 @@ export const PlantCatalogPopup: React.FC<PlantCatalogPopupProps> = ({
   const [stratumFilter, setStratumFilter] = useState<'All' | VerticalStratum>('All');
   const [sunFilter, setSunFilter] = useState<'All' | SunBand>('All');
   const [zoneFilter, setZoneFilter] = useState<'All' | number>(siteZone ?? 'All');
+  const [visibleCount, setVisibleCount] = useState(CATALOG_PAGE_SIZE);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return speciesCatalog.filter((sp) => {
+    const matches = speciesCatalog.filter((sp) => {
       if (stratumFilter !== 'All' && sp.stratum !== stratumFilter) return false;
       if (sunFilter !== 'All' && getSunRequirementBand(sp).band !== sunFilter) return false;
       if (zoneFilter !== 'All' && (zoneFilter < sp.zoneMin || zoneFilter > sp.zoneMax)) {
@@ -71,7 +73,14 @@ export const PlantCatalogPopup: React.FC<PlantCatalogPopupProps> = ({
         sp.notes.toLowerCase().includes(q)
       );
     });
+    const custom = matches.filter((sp) => sp.isCustom);
+    if (custom.length === 0) return matches;
+    const starter = matches.filter((sp) => !sp.isCustom);
+    return [...custom, ...starter];
   }, [query, speciesCatalog, stratumFilter, sunFilter, zoneFilter]);
+
+  const visible = filtered.slice(0, visibleCount);
+  const remaining = filtered.length - visible.length;
 
   return (
     <aside
@@ -82,7 +91,11 @@ export const PlantCatalogPopup: React.FC<PlantCatalogPopupProps> = ({
       <div className="popup-head">
         <div>
           <h3>Add Plant</h3>
-          <p className="micro-caption">{speciesCatalog.length} curated & custom Plant Species</p>
+          <p className="micro-caption">
+            {filtered.length === speciesCatalog.length
+              ? `${speciesCatalog.length} curated & custom Plant Species`
+              : `${filtered.length} of ${speciesCatalog.length} Plant Species`}
+          </p>
         </div>
         <div className="catalog-head-actions">
           <button type="button" className="btn-secondary" onClick={onOpenCustomModal}>
@@ -110,7 +123,10 @@ export const PlantCatalogPopup: React.FC<PlantCatalogPopupProps> = ({
           type="text"
           placeholder="Search name, botanical, or code…"
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setVisibleCount(CATALOG_PAGE_SIZE);
+          }}
         />
       </div>
 
@@ -121,7 +137,10 @@ export const PlantCatalogPopup: React.FC<PlantCatalogPopupProps> = ({
             type="button"
             className="filter-pill"
             aria-pressed={stratumFilter === st}
-            onClick={() => setStratumFilter(st)}
+            onClick={() => {
+              setStratumFilter(st);
+              setVisibleCount(CATALOG_PAGE_SIZE);
+            }}
           >
             {st}
           </button>
@@ -135,7 +154,10 @@ export const PlantCatalogPopup: React.FC<PlantCatalogPopupProps> = ({
         <select
           id={sunFilterId}
           value={sunFilter}
-          onChange={(e) => setSunFilter(e.target.value as 'All' | SunBand)}
+          onChange={(e) => {
+            setSunFilter(e.target.value as 'All' | SunBand);
+            setVisibleCount(CATALOG_PAGE_SIZE);
+          }}
         >
           {SUN_FILTERS.map((sf) => (
             <option key={sf} value={sf}>
@@ -152,9 +174,10 @@ export const PlantCatalogPopup: React.FC<PlantCatalogPopupProps> = ({
         <select
           id={zoneFilterId}
           value={String(zoneFilter)}
-          onChange={(e) =>
-            setZoneFilter(e.target.value === 'All' ? 'All' : Number(e.target.value))
-          }
+          onChange={(e) => {
+            setZoneFilter(e.target.value === 'All' ? 'All' : Number(e.target.value));
+            setVisibleCount(CATALOG_PAGE_SIZE);
+          }}
         >
           <option value="All">All zones</option>
           {ZONE_OPTIONS.map((z) => (
@@ -170,7 +193,8 @@ export const PlantCatalogPopup: React.FC<PlantCatalogPopupProps> = ({
         {filtered.length === 0 ? (
           <p className="drawer-hint">No Plant Species match the active filters.</p>
         ) : (
-          filtered.map((sp) => {
+          <>
+            {visible.map((sp) => {
             const isArmed = armedSpeciesId === sp.id;
             const swatch = getPlantColor(sp, 'stratum');
             return (
@@ -236,7 +260,17 @@ export const PlantCatalogPopup: React.FC<PlantCatalogPopupProps> = ({
                 </button>
               </div>
             );
-          })
+            })}
+            {remaining > 0 && (
+              <button
+                type="button"
+                className="btn-secondary catalog-show-more"
+                onClick={() => setVisibleCount((c) => c + CATALOG_PAGE_SIZE)}
+              >
+                Show {Math.min(CATALOG_PAGE_SIZE, remaining)} more ({remaining} remaining)
+              </button>
+            )}
+          </>
         )}
       </div>
     </aside>

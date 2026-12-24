@@ -83,7 +83,7 @@ describe('Planting Mode Workflow: Catalog, Placement, Inspection & Validation', 
     expect(within(catalogPopup).getByText('Eastern Redbud')).toBeInTheDocument();
 
     // Arm Eastern Redbud
-    fireEvent.click(within(catalogPopup).getByRole('button', { name: /Place Eastern Redbud/i }));
+    fireEvent.click(within(catalogPopup).getByRole('button', { name: 'Place Eastern Redbud' }));
     const armedPill = container.querySelector('[data-hud="armed-pill"]') as HTMLElement;
     expect(armedPill).toBeInTheDocument();
     expect(within(armedPill).getByText(/Eastern Redbud/i)).toBeInTheDocument();
@@ -173,7 +173,8 @@ describe('Planting Mode Workflow: Catalog, Placement, Inspection & Validation', 
     await createCustomSpecies(container, 'Test Elderberry', 'TEL');
 
     const catalogPopup = container.querySelector('[data-hud="catalog-popup"]') as HTMLElement;
-    const entryCount = within(catalogPopup).getAllByRole('listitem').length;
+    const captionBefore = catalogPopup.querySelector('.micro-caption')?.textContent;
+    const totalBefore = Number(captionBefore?.match(/\d+/)?.[0] ?? 0);
     const placementCountBefore = container.querySelectorAll('[data-placement-id]').length;
 
     // Creating a species arms it, so the toggle already shows the armed state;
@@ -213,7 +214,8 @@ describe('Planting Mode Workflow: Catalog, Placement, Inspection & Validation', 
     expect(container.querySelector('[data-hud="inspector-popup"]')).toBeNull();
     expect(container.querySelectorAll('[data-placement-id]').length).toBe(placementCountBefore);
     expect(within(catalogPopup).queryByText('Test Elderberry')).toBeNull();
-    expect(within(catalogPopup).getAllByRole('listitem').length).toBe(entryCount - 1);
+    const captionAfter = catalogPopup.querySelector('.micro-caption')?.textContent;
+    expect(Number(captionAfter?.match(/\d+/)?.[0] ?? 0)).toBe(totalBefore - 1);
   });
 
   it('inspects, drags, duplicates, deletes, hovers for tooltip, toggles Year 1 canopy, and edits Clearance Buffers', () => {
