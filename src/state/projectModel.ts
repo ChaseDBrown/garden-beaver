@@ -114,6 +114,12 @@ export interface ProjectState {
   drawBedSmooth: boolean;
 }
 
+const RESET_DRAFT_STATE: Pick<ProjectState, 'draftPoints' | 'draftPointSmooth' | 'drawBedSmooth'> = {
+  draftPoints: [],
+  draftPointSmooth: [],
+  drawBedSmooth: true,
+};
+
 export type ProjectAction =
   | { type: 'SELECT_SCENARIO'; scenarioId: string }
   | { type: 'CREATE_BLANK_SITE' }
@@ -347,9 +353,7 @@ export function createInitialProjectState(): ProjectState {
     selectedPlacementId: null,
     selectedRulerId: null,
     selectedSiteItem: null,
-    draftPoints: [],
-    draftPointSmooth: [],
-    drawBedSmooth: true,
+    ...RESET_DRAFT_STATE,
   };
 }
 
@@ -607,8 +611,7 @@ function applyVisionExtractionPatch(
     site: nextSite,
     scenarios: nextScenarios,
     selectedSiteItem: null,
-    draftPoints: [],
-    draftPointSmooth: [],
+    ...RESET_DRAFT_STATE,
   };
 }
 
@@ -709,8 +712,7 @@ export function reduceProjectState(state: ProjectState, action: ProjectAction): 
         selectedBedId: null,
         selectedPlacementId: null,
         selectedRulerId: null,
-        draftPoints: [],
-        draftPointSmooth: [],
+        ...RESET_DRAFT_STATE,
         canvasTool:
           state.canvasTool === 'pan' || state.canvasTool === 'sun-brush'
             ? state.canvasTool
@@ -742,8 +744,7 @@ export function reduceProjectState(state: ProjectState, action: ProjectAction): 
         selectedPlacementId: null,
         selectedRulerId: null,
         selectedSiteItem: null,
-        draftPoints: [],
-        draftPointSmooth: [],
+        ...RESET_DRAFT_STATE,
       };
     }
     case 'CREATE_SCENARIO': {
@@ -765,8 +766,7 @@ export function reduceProjectState(state: ProjectState, action: ProjectAction): 
         selectedBedId: null,
         selectedPlacementId: null,
         selectedRulerId: null,
-        draftPoints: [],
-        draftPointSmooth: [],
+        ...RESET_DRAFT_STATE,
       };
     }
     case 'DUPLICATE_SCENARIO': {
@@ -784,8 +784,7 @@ export function reduceProjectState(state: ProjectState, action: ProjectAction): 
         selectedBedId: null,
         selectedPlacementId: null,
         selectedRulerId: null,
-        draftPoints: [],
-        draftPointSmooth: [],
+        ...RESET_DRAFT_STATE,
       };
     }
     case 'RENAME_SCENARIO': {
@@ -813,8 +812,7 @@ export function reduceProjectState(state: ProjectState, action: ProjectAction): 
         activeScenarioId: nextActive,
         selectedBedId: null,
         selectedPlacementId: null,
-        draftPoints: [],
-        draftPointSmooth: [],
+        ...RESET_DRAFT_STATE,
       };
     }
     case 'SET_PROPERTY_SURVEY':
@@ -1274,8 +1272,7 @@ export function reduceProjectState(state: ProjectState, action: ProjectAction): 
         selectedBedId: null,
         selectedPlacementId: null,
         selectedSiteItem: null,
-        draftPoints: [],
-        draftPointSmooth: [],
+        ...RESET_DRAFT_STATE,
         canvasTool:
           state.canvasTool === 'pan' ||
           (state.activeTab === action.tab &&
@@ -1296,9 +1293,7 @@ export function reduceProjectState(state: ProjectState, action: ProjectAction): 
       return {
         ...state,
         canvasTool: action.tool,
-        draftPoints: [],
-        draftPointSmooth: [],
-        drawBedSmooth: true,
+        ...RESET_DRAFT_STATE,
         selectedBedId: action.tool === 'draw-bed' ? null : state.selectedBedId,
         selectedSiteItem:
           action.tool === 'draw-obstacle' ||
@@ -1311,9 +1306,7 @@ export function reduceProjectState(state: ProjectState, action: ProjectAction): 
       return {
         ...state,
         canvasTool: state.canvasTool === 'pan' ? 'select' : 'pan',
-        draftPoints: [],
-        draftPointSmooth: [],
-        drawBedSmooth: true,
+        ...RESET_DRAFT_STATE,
       };
     case 'SET_SITE_REVIEW_COMPLETE':
       return { ...state, siteReviewComplete: action.complete };
@@ -1342,9 +1335,7 @@ export function reduceProjectState(state: ProjectState, action: ProjectAction): 
         selectedBedId: null,
         selectedPlacementId: null,
         selectedSiteItem: null,
-        draftPoints: [],
-        draftPointSmooth: [],
-        drawBedSmooth: true,
+        ...RESET_DRAFT_STATE,
       };
     }
     case 'SET_FEATURE_STATUS':
@@ -1400,18 +1391,14 @@ export function reduceProjectState(state: ProjectState, action: ProjectAction): 
     case 'CANCEL_DRAFT':
       return {
         ...state,
-        draftPoints: [],
-        draftPointSmooth: [],
-        drawBedSmooth: true,
+        ...RESET_DRAFT_STATE,
         canvasTool: 'select',
       };
     case 'FINISH_DRAFT': {
       if (state.draftPoints.length < 3) {
         return {
           ...state,
-          draftPoints: [],
-          draftPointSmooth: [],
-          drawBedSmooth: true,
+          ...RESET_DRAFT_STATE,
           canvasTool: 'select',
         };
       }
@@ -1437,9 +1424,7 @@ export function reduceProjectState(state: ProjectState, action: ProjectAction): 
             gardenBeds: [...sc.gardenBeds, newBed],
           })),
           selectedBedId: newBed.id,
-          draftPoints: [],
-          draftPointSmooth: [],
-          drawBedSmooth: true,
+          ...RESET_DRAFT_STATE,
           canvasTool: 'select',
         };
       }
@@ -1453,8 +1438,7 @@ export function reduceProjectState(state: ProjectState, action: ProjectAction): 
               cutouts: [...bed.cutouts, hole],
             })),
           ),
-          draftPoints: [],
-          draftPointSmooth: [],
+          ...RESET_DRAFT_STATE,
           canvasTool: 'select',
         };
       }
@@ -1475,8 +1459,7 @@ export function reduceProjectState(state: ProjectState, action: ProjectAction): 
             obstacles: [...state.site.obstacles, newObs],
           },
           selectedSiteItem: { kind: 'obstacle', id: newObs.id },
-          draftPoints: [],
-          draftPointSmooth: [],
+          ...RESET_DRAFT_STATE,
           canvasTool: 'select',
         };
       }
@@ -1497,16 +1480,13 @@ export function reduceProjectState(state: ProjectState, action: ProjectAction): 
             slopeZones: [...state.site.slopeZones, newZone],
           },
           selectedSiteItem: { kind: 'slope-zone', id: newZone.id },
-          draftPoints: [],
-          draftPointSmooth: [],
+          ...RESET_DRAFT_STATE,
           canvasTool: 'select',
         };
       }
       return {
         ...state,
-        draftPoints: [],
-        draftPointSmooth: [],
-        drawBedSmooth: true,
+        ...RESET_DRAFT_STATE,
         canvasTool: 'select',
       };
     }
@@ -1523,9 +1503,7 @@ export function reduceProjectState(state: ProjectState, action: ProjectAction): 
           plantPlacements: sc.plantPlacements.filter((p) => p.bedId !== action.bedId),
         })),
         selectedBedId: state.selectedBedId === action.bedId ? null : state.selectedBedId,
-        draftPoints: state.selectedBedId === action.bedId ? [] : state.draftPoints,
-        draftPointSmooth:
-          state.selectedBedId === action.bedId ? [] : state.draftPointSmooth,
+        ...(state.selectedBedId === action.bedId ? RESET_DRAFT_STATE : null),
         canvasTool:
           state.selectedBedId === action.bedId && state.canvasTool === 'draw-cutout'
             ? 'select'
